@@ -1,0 +1,10 @@
+# 行尾统一为 LF：仓库在 Windows 上开发、在 Linux 容器里构建与运行。
+# 没有这一条时，core.autocrlf=true 会把工作区里的 .sh 检出成 CRLF，
+# 在容器里 `sh scripts/check-env.sh` 会报 `\r: not found`。
+* text=auto eol=lf
+
+# 二进制文件不参与行尾转换。
+*.png binary
+*.ico binary
+*.jpg binary
+*.woff2 binary

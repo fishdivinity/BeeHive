@@ -1,0 +1,9 @@
+.git
+.gitignore
+.beehive.env
+bin
+data
+web/dist
+*.db
+*.db-wal
+*.db-shm

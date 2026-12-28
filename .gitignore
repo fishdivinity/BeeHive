@@ -1,0 +1,25 @@
+# 运行期数据
+/data/
+.beehive.env
+*.db
+*.db-wal
+*.db-shm
+# 合成 ETL 夹具随测试入库，不按运行期数据库忽略
+!/internal/etl/testdata/*.db
+
+# 构建产物
+/bin/
+/web/dist/
+/.gocache/
+*.exe
+*.test
+*.out
+__pycache__/
+*.pyc
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
