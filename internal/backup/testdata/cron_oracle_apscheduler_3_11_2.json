@@ -1,0 +1,1355 @@
+{
+  "oracle": "APScheduler CronTrigger.from_crontab",
+  "apscheduler_version": "3.11.2",
+  "anchors_utc": [
+    "2026-06-02T00:00:30Z",
+    "2026-06-01T00:00:00Z",
+    "2026-06-02T00:00:00Z",
+    "2026-06-02T00:00:00.500000Z",
+    "2026-01-01T00:00:00Z",
+    "2024-02-29T12:34:56Z"
+  ],
+  "cases": [
+    {
+      "expr": "* * * * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T00:01:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-02T00:01:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-02-29T12:35:00Z"
+      ]
+    },
+    {
+      "expr": "*/15 * * * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*/15",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T00:15:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-02T00:15:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-02-29T12:45:00Z"
+      ]
+    },
+    {
+      "expr": "0 4 * * mon-fri",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "mon-fri",
+        "4",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T04:00:00Z",
+        "2026-06-01T04:00:00Z",
+        "2026-06-02T04:00:00Z",
+        "2026-06-02T04:00:00Z",
+        "2026-01-01T04:00:00Z",
+        "2024-03-01T04:00:00Z"
+      ]
+    },
+    {
+      "expr": "5,10 0-2 1,15 * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "1,15",
+        "*",
+        "*",
+        "0-2",
+        "5,10",
+        "0"
+      ],
+      "next": [
+        "2026-06-15T00:05:00Z",
+        "2026-06-01T00:05:00Z",
+        "2026-06-15T00:05:00Z",
+        "2026-06-15T00:05:00Z",
+        "2026-01-01T00:05:00Z",
+        "2024-03-01T00:05:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 * mon",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "1",
+        "*",
+        "mon",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2027-02-01T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2027-02-01T00:00:00Z",
+        "2027-02-01T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2024-04-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * mon",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "mon",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-08T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+        "2024-03-04T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * 0",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-08T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+        "2024-03-04T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "5/2 * * * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "5/2",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T00:05:00Z",
+        "2026-06-01T00:05:00Z",
+        "2026-06-02T00:05:00Z",
+        "2026-06-02T00:05:00Z",
+        "2026-01-01T00:05:00Z",
+        "2024-02-29T12:35:00Z"
+      ]
+    },
+    {
+      "expr": "* * * jan-mar mon-fri",
+      "accepted": true,
+      "fields": [
+        "*",
+        "jan-mar",
+        "*",
+        "*",
+        "mon-fri",
+        "*",
+        "*",
+        "0"
+      ],
+      "next": [
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-02-29T12:35:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 last * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "last",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-01-31T00:00:00Z",
+        "2024-03-31T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 29 2 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "29",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2028-02-29T00:00:00Z",
+        "2028-02-29T00:00:00Z",
+        "2028-02-29T00:00:00Z",
+        "2028-02-29T00:00:00Z",
+        "2028-02-29T00:00:00Z",
+        "2028-02-29T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 29 2 mon",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "29",
+        "*",
+        "mon",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 29 2 wed",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "29",
+        "*",
+        "wed",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2040-02-29T00:00:00Z",
+        "2040-02-29T00:00:00Z",
+        "2040-02-29T00:00:00Z",
+        "2040-02-29T00:00:00Z",
+        "2040-02-29T00:00:00Z",
+        "2040-02-29T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 29 2 thu",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "29",
+        "*",
+        "thu",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2052-02-29T00:00:00Z",
+        "2052-02-29T00:00:00Z",
+        "2052-02-29T00:00:00Z",
+        "2052-02-29T00:00:00Z",
+        "2052-02-29T00:00:00Z",
+        "2052-02-29T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 29 2 sat",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "29",
+        "*",
+        "sat",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2048-02-29T00:00:00Z",
+        "2048-02-29T00:00:00Z",
+        "2048-02-29T00:00:00Z",
+        "2048-02-29T00:00:00Z",
+        "2048-02-29T00:00:00Z",
+        "2048-02-29T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 29 2 mon/wed/thu/sat",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "29",
+        "*",
+        "mon",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z",
+        "2044-02-29T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 29 2 0/2/3/5",
+      "accepted": false,
+      "error": "Unrecognized expression \"0/2/3/5\" for field \"day_of_week\""
+    },
+    {
+      "expr": "0 0 31 2 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "31",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "expr": "0 0 31 4 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "4",
+        "31",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "expr": "0 0 30 2 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "2",
+        "30",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "expr": "0 0 * * mon/2",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "mon",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-08T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+        "2024-03-04T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 mar-dec/3 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "mar-dec",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-07-01T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-03-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 jan-dec/3 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "jan-dec",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-07-01T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * mon-fri/2",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "mon-fri",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-03T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-03T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 jan-mar/2 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "jan-mar",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 jan/2 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "jan",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2025-01-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 jan-dec-extra *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "jan-dec",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-07-01T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 jan-foo/2 *",
+      "accepted": false,
+      "error": "Invalid month name \"foo\""
+    },
+    {
+      "expr": "0 0 * * mon-foo/2",
+      "accepted": false,
+      "error": "Invalid weekday name \"foo\""
+    },
+    {
+      "expr": "0 0 * * mon2",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "mon",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-08T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+        "2024-03-04T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * fri-mon",
+      "accepted": false,
+      "error": "The minimum value in a range must not be higher than the maximum"
+    },
+    {
+      "expr": "0 0 1 january *",
+      "accepted": false,
+      "error": "Invalid month name \"january\""
+    },
+    {
+      "expr": "0 0 1 jan-feb-mar *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "jan-feb",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2025-01-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 dec-jan *",
+      "accepted": false,
+      "error": "The minimum value in a range must not be higher than the maximum"
+    },
+    {
+      "expr": "0 0 * * jan/2",
+      "accepted": false,
+      "error": "Invalid weekday name \"jan\""
+    },
+    {
+      "expr": "0 0 * * SAT/3",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "sat",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-06T00:00:00Z",
+        "2026-06-06T00:00:00Z",
+        "2026-06-06T00:00:00Z",
+        "2026-06-06T00:00:00Z",
+        "2026-01-03T00:00:00Z",
+        "2024-03-02T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 JAN-DEC/3 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "jan-dec",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-07-01T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "*/60 * * * *",
+      "accepted": false,
+      "error": "Error validating expression '*/60': the step value (60) is higher than the total range of the expression (59)"
+    },
+    {
+      "expr": "5/55 * * * *",
+      "accepted": false,
+      "error": "Error validating expression '5/55': the step value (55) is higher than the total range of the expression (54)"
+    },
+    {
+      "expr": "1-10/20 * * * *",
+      "accepted": false,
+      "error": "Error validating expression '1-10/20': the step value (20) is higher than the total range of the expression (9)"
+    },
+    {
+      "expr": "0 */24 * * *",
+      "accepted": false,
+      "error": "Error validating expression '*/24': the step value (24) is higher than the total range of the expression (23)"
+    },
+    {
+      "expr": "0 0 * */13 *",
+      "accepted": false,
+      "error": "Error validating expression '*/13': the step value (13) is higher than the total range of the expression (11)"
+    },
+    {
+      "expr": "0 0 * * */7",
+      "accepted": false,
+      "error": "Error validating expression '*/7': the step value (7) is higher than the total range of the expression (6)"
+    },
+    {
+      "expr": "0 0 1-31/31 * *",
+      "accepted": false,
+      "error": "Error validating expression '1-31/31': the step value (31) is higher than the total range of the expression (30)"
+    },
+    {
+      "expr": "0 0 * * 0-6/7",
+      "accepted": false,
+      "error": "Error validating expression '0-6/7': the step value (7) is higher than the total range of the expression (6)"
+    },
+    {
+      "expr": "*/59 * * * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*/59",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T00:59:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-02T00:59:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-02-29T12:59:00Z"
+      ]
+    },
+    {
+      "expr": "0 */23 * * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*/23",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T23:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-02T23:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-02-29T23:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 */12 *",
+      "accepted": false,
+      "error": "Error validating expression '*/12': the step value (12) is higher than the total range of the expression (11)"
+    },
+    {
+      "expr": "0 0 1 */11 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*/11",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-12-01T00:00:00Z",
+        "2026-12-01T00:00:00Z",
+        "2026-12-01T00:00:00Z",
+        "2026-12-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-12-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1 1-12/12 *",
+      "accepted": false,
+      "error": "Error validating expression '1-12/12': the step value (12) is higher than the total range of the expression (11)"
+    },
+    {
+      "expr": "0 0 1 1-12/11 *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "1-12/11",
+        "1",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-12-01T00:00:00Z",
+        "2026-12-01T00:00:00Z",
+        "2026-12-01T00:00:00Z",
+        "2026-12-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-12-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "+5 * * * *",
+      "accepted": false,
+      "error": "Unrecognized expression \"+5\" for field \"minute\""
+    },
+    {
+      "expr": "0 +5 * * *",
+      "accepted": false,
+      "error": "Unrecognized expression \"+5\" for field \"hour\""
+    },
+    {
+      "expr": "0 0 +5 * *",
+      "accepted": false,
+      "error": "Unrecognized expression \"+5\" for field \"day\""
+    },
+    {
+      "expr": "0 0 * +5 *",
+      "accepted": false,
+      "error": "Unrecognized expression \"+5\" for field \"month\""
+    },
+    {
+      "expr": "0 0 * * +5",
+      "accepted": false,
+      "error": "Unrecognized expression \"+5\" for field \"day_of_week\""
+    },
+    {
+      "expr": "50-70/30 * * * *",
+      "accepted": false,
+      "error": "Error validating expression '50-70/30': the last value (70) is higher than the maximum value (59)"
+    },
+    {
+      "expr": "60 * * * *",
+      "accepted": false,
+      "error": "Error validating expression '60': the last value (60) is higher than the maximum value (59)"
+    },
+    {
+      "expr": "* 24 * * *",
+      "accepted": false,
+      "error": "Error validating expression '24': the last value (24) is higher than the maximum value (23)"
+    },
+    {
+      "expr": "* * 32 * *",
+      "accepted": false,
+      "error": "Error validating expression '32': the last value (32) is higher than the maximum value (31)"
+    },
+    {
+      "expr": "* * * 13 *",
+      "accepted": false,
+      "error": "Error validating expression '13': the last value (13) is higher than the maximum value (12)"
+    },
+    {
+      "expr": "* * * * 7",
+      "accepted": false,
+      "error": "Error validating expression '7': the last value (7) is higher than the maximum value (6)"
+    },
+    {
+      "expr": "*/0 * * * *",
+      "accepted": false,
+      "error": "Increment must be higher than 0"
+    },
+    {
+      "expr": "5/0 * * * *",
+      "accepted": false,
+      "error": "Increment must be higher than 0"
+    },
+    {
+      "expr": "*/00 * * * *",
+      "accepted": false,
+      "error": "Increment must be higher than 0"
+    },
+    {
+      "expr": "5-2 * * * *",
+      "accepted": false,
+      "error": "The minimum value in a range must not be higher than the maximum"
+    },
+    {
+      "expr": "1,,2 * * * *",
+      "accepted": false,
+      "error": "Unrecognized expression \"\" for field \"minute\""
+    },
+    {
+      "expr": "not a cron",
+      "accepted": false,
+      "error": "Wrong number of fields; got 3, expected 5"
+    },
+    {
+      "expr": "* * * *",
+      "accepted": false,
+      "error": "Wrong number of fields; got 4, expected 5"
+    },
+    {
+      "expr": "* * * * * *",
+      "accepted": false,
+      "error": "Wrong number of fields; got 6, expected 5"
+    },
+    {
+      "expr": "@daily",
+      "accepted": false,
+      "error": "Wrong number of fields; got 1, expected 5"
+    },
+    {
+      "expr": " 0 4 * * * extra ",
+      "accepted": false,
+      "error": "Wrong number of fields; got 6, expected 5"
+    },
+    {
+      "expr": "0 0 59/1 * *",
+      "accepted": false,
+      "error": "Error validating expression '59/1': the step value (1) is higher than the total range of the expression (-28)"
+    },
+    {
+      "expr": "0 0 * * 59/1",
+      "accepted": false,
+      "error": "Error validating expression '59/1': the step value (1) is higher than the total range of the expression (-53)"
+    },
+    {
+      "expr": "0 0 * * 0-0/6",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "0/6",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-08T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-06-08T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+        "2024-03-04T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * 0-0/7",
+      "accepted": false,
+      "error": "Error validating expression '0-0/7': the step value (7) is higher than the total range of the expression (6)"
+    },
+    {
+      "expr": "0 0 * * 0/6",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "0/6",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-07T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-07T00:00:00Z",
+        "2026-06-07T00:00:00Z",
+        "2026-01-04T00:00:00Z",
+        "2024-03-03T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * 0/7",
+      "accepted": false,
+      "error": "Error validating expression '0/7': the step value (7) is higher than the total range of the expression (6)"
+    },
+    {
+      "expr": "0 0 1/30 * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "1/30",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-07-01T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-07-01T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1/31 * *",
+      "accepted": false,
+      "error": "Error validating expression '1/31': the step value (31) is higher than the total range of the expression (30)"
+    },
+    {
+      "expr": "0 0 2/31 * *",
+      "accepted": false,
+      "error": "Error validating expression '2/31': the step value (31) is higher than the total range of the expression (30)"
+    },
+    {
+      "expr": "0 0 31/31 * *",
+      "accepted": false,
+      "error": "Error validating expression '31/31': the step value (31) is higher than the total range of the expression (30)"
+    },
+    {
+      "expr": "0 0 last/2 * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "last",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-01-31T00:00:00Z",
+        "2024-03-31T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 lastxyz * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "last",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-01-31T00:00:00Z",
+        "2024-03-31T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 LAST * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "last",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+        "2026-01-31T00:00:00Z",
+        "2024-03-31T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 last,15 * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "last,15",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-15T00:00:00Z",
+        "2026-06-15T00:00:00Z",
+        "2026-06-15T00:00:00Z",
+        "2026-06-15T00:00:00Z",
+        "2026-01-15T00:00:00Z",
+        "2024-03-15T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 15,last * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "15,last",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-15T00:00:00Z",
+        "2026-06-15T00:00:00Z",
+        "2026-06-15T00:00:00Z",
+        "2026-06-15T00:00:00Z",
+        "2026-01-15T00:00:00Z",
+        "2024-03-15T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "60 24 32 13 7",
+      "accepted": false,
+      "error": "Error validating expression '13': the last value (13) is higher than the maximum value (12)"
+    },
+    {
+      "expr": "0 0 32 13 7",
+      "accepted": false,
+      "error": "Error validating expression '13': the last value (13) is higher than the maximum value (12)"
+    },
+    {
+      "expr": "0 24 32 * 7",
+      "accepted": false,
+      "error": "Error validating expression '32': the last value (32) is higher than the maximum value (31)"
+    },
+    {
+      "expr": "60 24 * * 7",
+      "accepted": false,
+      "error": "Error validating expression '7': the last value (7) is higher than the maximum value (6)"
+    },
+    {
+      "expr": "0 24 32 * *",
+      "accepted": false,
+      "error": "Error validating expression '32': the last value (32) is higher than the maximum value (31)"
+    },
+    {
+      "expr": "0 0 * * 7",
+      "accepted": false,
+      "error": "Error validating expression '7': the last value (7) is higher than the maximum value (6)"
+    },
+    {
+      "expr": "60 0 * * 7",
+      "accepted": false,
+      "error": "Error validating expression '7': the last value (7) is higher than the maximum value (6)"
+    },
+    {
+      "expr": "0 0 0 1 *",
+      "accepted": false,
+      "error": "Error validating expression '0': the first value (0) is lower than the minimum value (1)"
+    },
+    {
+      "expr": "0 0 * 0 *",
+      "accepted": false,
+      "error": "Error validating expression '0': the first value (0) is lower than the minimum value (1)"
+    },
+    {
+      "expr": "0 0 * 13 *",
+      "accepted": false,
+      "error": "Error validating expression '13': the last value (13) is higher than the maximum value (12)"
+    },
+    {
+      "expr": "* * 0 * *",
+      "accepted": false,
+      "error": "Error validating expression '0': the first value (0) is lower than the minimum value (1)"
+    },
+    {
+      "expr": "* * * * 8",
+      "accepted": false,
+      "error": "Error validating expression '8': the last value (8) is higher than the maximum value (6)"
+    },
+    {
+      "expr": "\t0\t0\t*\t*\t*",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-03T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-03T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * mon,wed,fri",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "mon,wed,fri",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-03T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-03T00:00:00Z",
+        "2026-06-03T00:00:00Z",
+        "2026-01-02T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 1-31/2 * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "1-31/2",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-03T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-03T00:00:00Z",
+        "2026-06-03T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    },
+    {
+      "expr": " 0 4 * * * ",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "4",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T04:00:00Z",
+        "2026-06-01T04:00:00Z",
+        "2026-06-02T04:00:00Z",
+        "2026-06-02T04:00:00Z",
+        "2026-01-01T04:00:00Z",
+        "2024-03-01T04:00:00Z"
+      ]
+    },
+    {
+      "expr": "*/1 * * * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "*/1",
+        "0"
+      ],
+      "next": [
+        "2026-06-02T00:01:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-02T00:01:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-02-29T12:35:00Z"
+      ]
+    },
+    {
+      "expr": "0 0 * * *",
+      "accepted": true,
+      "fields": [
+        "*",
+        "*",
+        "*",
+        "*",
+        "*",
+        "0",
+        "0",
+        "0"
+      ],
+      "next": [
+        "2026-06-03T00:00:00Z",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        "2026-06-03T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        "2024-03-01T00:00:00Z"
+      ]
+    }
+  ]
+}
