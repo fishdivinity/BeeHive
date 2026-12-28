@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [dev, main]
+    tags: ["v*"]
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v4
+
+      - name: 装 Go
+        uses: actions/setup-go@v5
+        with:
+          # 与 Dockerfile builder 的 Go 版本保持一致；go.mod 只声明最低版本。
+          go-version: '1.27.5'
+          cache: true
+
+      - name: 环境自检
+        run: sh scripts/check-env.sh
+
+      - name: 格式
+        run: test -z "$(gofmt -l .)"
+
+      - name: vet
+        run: go vet ./...
+
+      - name: 测试（含竞态）
+        run: go test -race ./...
+
+      # 生成物新鲜度不依赖外部文档：spec 是提交进仓库的中间规格。
+      - name: 生成物新鲜度
+        run: |
+          go run ./cmd/contractgen gen -check \
+            -spec internal/contract/spec/contract.json -out internal/contract
+          go run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
+          go run ./cmd/changelog check

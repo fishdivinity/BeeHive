@@ -1,0 +1,20 @@
+# 反代样例：TLS 由 Caddy 终结，BeeHive 只监听回环。
+# ACME_EMAIL 必填（未设置时 email 为空，Caddyfile 解析失败）；BEEHIVE_HOST 默认 beehive.example.com。
+# 直接跑：ACME_EMAIL=ops@example.com BEEHIVE_HOST=beehive.example.com caddy run --config deploy/Caddyfile
+{
+	email {$ACME_EMAIL}
+}
+
+{$BEEHIVE_HOST:beehive.example.com} {
+	encode zstd gzip
+
+	# 附件与备份上传都可能到 64 MiB 量级，反代默认限制会先于服务端拒绝。
+	request_body {
+		max_size 128MB
+	}
+
+	reverse_proxy 127.0.0.1:8080 {
+		# WebSocket 与 MCP Streamable HTTP 都需要不被缓冲的长连接。
+		flush_interval -1
+	}
+}

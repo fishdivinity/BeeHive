@@ -1,0 +1,97 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  IMAGE: ${{ vars.IMAGE || format('ghcr.io/{0}', github.repository) }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      # SHA-256 仓库需要 checkout@v7。
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          # 与 Dockerfile builder 的 Go 版本保持一致；go.mod 只声明最低版本。
+          go-version: '1.27.5'
+          cache: true
+
+      # 更新日志对不上、或缺 releases/<tag>.md，都在推镜像之前失败。
+      - name: 生成 Release 正文
+        run: |
+          go run ./cmd/changelog check
+          go run ./cmd/changelog notes \
+            -version "$GITHUB_REF_NAME" \
+            -repo "$GITHUB_REPOSITORY" \
+            -ref "$GITHUB_REF_NAME" \
+            -out "$RUNNER_TEMP/release-notes.md"
+
+      - name: 测试
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...
+          go run ./cmd/contractgen gen -check \
+            -spec internal/contract/spec/contract.json -out internal/contract
+
+      - name: 登录镜像仓库
+        env:
+          REGISTRY: ${{ vars.REGISTRY || 'ghcr.io' }}
+          USER: ${{ vars.REGISTRY_USER || github.actor }}
+          PASS: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+        run: echo "$PASS" | docker login "$REGISTRY" -u "$USER" --password-stdin
+
+      - name: 版本 tag 不可覆盖
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "镜像 $IMAGE:${GITHUB_REF_NAME} 已存在，版本 tag 不允许覆盖"; exit 1
+          fi
+
+      - name: 构建与推送
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            *-alpha.*) rolling="alpha" ;;
+            *)         rolling="latest" ;;
+          esac
+          docker buildx create --use --name beehive || true
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="$tag" \
+            --build-arg COMMIT="${GITHUB_SHA::7}" \
+            --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t "$IMAGE:$tag" -t "$IMAGE:$rolling" .
+
+      # 正文 = releases/<tag>.md（相对链接已展开）+ 镜像与升级尾巴。
+      - name: 建 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            *-alpha.*) extra="--prerelease" ;;
+            *)         extra="" ;;
+          esac
+          {
+            cat "$RUNNER_TEMP/release-notes.md"
+            printf '\n---\n\n**镜像**：`%s:%s`' "$IMAGE" "$tag"
+            case "$tag" in
+              *-alpha.*) printf '（滚动 tag：`%s:alpha`）' "$IMAGE" ;;
+              *)         printf '（滚动 tag：`%s:latest`）' "$IMAGE" ;;
+            esac
+            printf '\n\n**升级**：`docker compose pull && docker compose up -d`。数据目录不用动，除非上面「升级须知」另有交代。\n'
+          } > release-notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$tag" --notes-file release-notes.md $extra
+          else
+            gh release create "$tag" --title "$tag" --notes-file release-notes.md --verify-tag $extra
+          fi

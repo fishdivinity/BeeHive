@@ -1,0 +1,23 @@
+# Pin the base image digest for reproducible gate runs:
+# PYTHON_BASE_IMAGE=python:3.12-slim@sha256:<digest>
+ARG PYTHON_BASE_IMAGE=python:3.12-slim
+FROM ${PYTHON_BASE_IMAGE}
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# tzdata is used by the app's scheduler/time zone conversion.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY alembic.ini /app/alembic.ini
+COPY alembic /app/alembic
+COPY src /app/src
+COPY server.py /app/server.py
+
+# Runs inside the dedicated benchmark container; /bench/data is bind-mounted writable.

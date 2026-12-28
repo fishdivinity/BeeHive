@@ -1,0 +1,104 @@
+# 从 BeeCount Cloud 迁移
+
+标准 BeeHive 镜像同时包含：
+
+- `/usr/local/bin/beehive`：正常启动的服务，仍是镜像默认入口；
+- `/usr/local/bin/beecount-cloud-migrate`：把 BeeCount Cloud 的 SQLite 数据卷转换到 BeeHive schema 并校验的离线工具；
+- `/usr/local/libexec/beecount-cloud-migrate-container`：一次性迁移入口，负责准备目标资产并调用上面的工具。
+
+迁移是维护窗内的离线操作：**先人工停止旧 BeeCount Cloud 服务**，再把旧数据卷以只读方式交给迁移入口，把结果写进一个新的空 BeeHive 数据卷。入口不会停止、启动或重启任何容器；旧数据卷不会被修改，回滚时可以继续使用它。
+
+## 准备
+
+- 停止旧 BeeCount Cloud 服务与全部写入方，并确认没有容器或定时任务仍在写入旧数据卷。
+- 源库需为 BeeCount Cloud **1.13.0**（Alembic `0030_annual_reminders`）的数据目录。仍停留在 1.12.0 或更早的实例，先用官方 1.13.0 镜像完成升级并停服，再执行本迁移；旧 revision 的源库会被拒绝。
+- 准备一个新的空目标卷或空目标目录；已有数据库或其他数据的目标会被拒绝。目标卷不存在时，下面的封装脚本会自动创建。
+- 旧数据卷根目录下需要有 `beecount.db`；`attachments/` 与 `backups/` 存在时会一并复制。旧 `attachments/.thumbnails/` 缓存不复制，BeeHive 会按需重新生成。
+- 迁移入口以镜像内的 UID `65532` 运行，需要能读取旧数据卷；宿主目标目录需要能让 UID `65532` 写入（命名卷由镜像初始化，无需额外授权）。
+- 准备与之后启动 BeeHive 时一致的 `.beehive.env`，并复用旧服务的 `JWT_SECRET`。迁移不复制 `rclone.conf`、RAG 缓存或旧服务环境变量，这些按新部署单独配置。
+
+## 方式一：宿主封装脚本
+
+需要 Docker CLI 和本地已构建或已拉取的 `beehive:latest` 镜像。脚本只做编排和校验，不会操作容器生命周期。
+
+Windows PowerShell：
+
+```powershell
+# 命名卷 → 新命名卷
+pwsh -NoProfile -File scripts/beecount-cloud-migrate.ps1 `
+  -SourceVolume beecount-cloud-data -TargetVolume beehive-data
+
+# 宿主目录 → 新的空宿主目录（目标目录须先存在）
+pwsh -NoProfile -File scripts/beecount-cloud-migrate.ps1 `
+  -SourceDir D:\beehive\beecloud-data -TargetDir D:\beehive\data
+```
+
+Linux / macOS：
+
+```bash
+# 命名卷 → 新命名卷
+sh scripts/beecount-cloud-migrate.sh \
+  --source-volume beecount-cloud-data --target-volume beehive-data
+
+# 宿主目录 → 新的空宿主目录（目标目录须先存在）
+sh scripts/beecount-cloud-migrate.sh \
+  --source-dir /srv/beehive/beecloud-data --target-dir /srv/beehive/data
+```
+
+源和目标可以各自选择命名卷或宿主目录，但每一边必须恰好指定一种。`-Image` / `--image` 可指定镜像，默认 `beehive:latest`。
+
+成功时退出码为 `0`，并提示报告位置：命名卷目标在 `/data/migration-report.json`，宿主目录目标在 `<目标目录>/migration-report.json`。完整报告包含 `ok` 与 `verify.checks`；退出码非零时不要启动 BeeHive，按报错处理并换一个新的空目标重试。
+
+## 方式二：Docker Compose
+
+已有 `deploy/docker-compose.yml`、`.beehive.env`，并且旧 BeeCount Cloud 数据卷是命名卷时，可叠加一次性迁移 overlay。先查出旧数据卷的真实名称（Compose 常会给卷加项目前缀）：
+
+```bash
+docker volume ls --format '{{.Name}}'
+```
+
+然后停止旧服务并运行迁移：
+
+```bash
+BEEHIVE_CLOUD_SOURCE_VOLUME=<旧数据卷名> \
+  docker compose --env-file .beehive.env \
+  -f deploy/docker-compose.yml \
+  -f deploy/docker-compose.beecount-cloud-migrate.yml \
+  run --rm beecount-cloud-migrate
+```
+
+PowerShell：
+
+```powershell
+$env:BEEHIVE_CLOUD_SOURCE_VOLUME = '<旧数据卷名>'
+docker compose --env-file .beehive.env `
+  -f deploy/docker-compose.yml `
+  -f deploy/docker-compose.beecount-cloud-migrate.yml `
+  run --rm beecount-cloud-migrate
+```
+
+overlay 把旧卷只读挂到 `/source`，把 base compose 的 `beehive-data` 目标卷挂到 `/data`。`BEEHIVE_CLOUD_SOURCE_VOLUME` 要填旧数据卷名，不能填服务或容器名。若 base compose 的 `../web/dist` 静态目录缺失，`compose run` 也会因挂载源不存在失败，此时先准备好 Web 产物，或改用上面的封装脚本。
+
+## 校验与启动
+
+迁移成功后，目标卷（或目标目录）包含：
+
+```text
+beecount.db
+beecount.db.source-backup.db
+attachments/
+backups/
+migration-report.json
+```
+
+确认报告 `verify.ok` 为 `true`、命令退出码为 `0` 后，用该目标卷正常启动 BeeHive；不要把旧 Python 数据卷同时挂到这个 Go 容器。Compose 目标卷已有 `beehive-data` 时直接启动：
+
+```bash
+docker compose --env-file .beehive.env -f deploy/docker-compose.yml up -d beehive
+```
+
+若用 `docker run`，沿用原来的 `JWT_SECRET` 与部署参数，把命名卷或宿主目录挂到 `/data`，镜像默认入口会启动 `beehive`。迁移完成后不要再对同一个目标重复运行迁移脚本。
+
+需要回滚时，停止 BeeHive，然后用原来的旧 BeeCount Cloud 数据卷启动旧服务。旧卷在迁移过程中保持只读，未被改写；如果切换后已经在 Go 侧产生了新写入，直接回退只能看到切换时点的数据，反向导出与损失说明见 [根目录更新日志](../CHANGELOG.md) 的「升级须知」。
+
+高级场景可直接调用转换工具：镜像内 `/usr/local/bin/beecount-cloud-migrate --help`。上述入口与脚本已经覆盖一次性的标准迁移流程。

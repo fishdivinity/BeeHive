@@ -1,0 +1,288 @@
+{
+  "version": 1,
+  "title": "双实现对拍 allowlist（数据库 JSON 列键序按语义对拍；文件/checksum/size/排序 JSON/HTTP 硬项不豁免）",
+  "compare_modes": {
+    "db_semantic": "SQLite JSON/TEXT 列文本按解析后的语义比较：严格区分整数与浮点（5 != 5.0）、null 与缺键、数组顺序、字符串/转义内容；仅对象键顺序按本 allowlist 允许差异。",
+    "exact_bytes": "UTF-8 字节逐字比较（Python json.dumps 参数在用例中注明）。",
+    "http_json_semantic": "HTTP JSON 信封/字段语义比较，数字仍须保持 int/float 类型（响应原始 JSON 用 UseNumber 断言）。"
+  },
+  "hard_not_allowlisted": [
+    "文件产物字节（admin upload-snapshot 文件、upload-db 文件内容等）",
+    "checksum_sha256 与 size_bytes / 响应 size",
+    "排序 JSON（sort_keys=True 的文件字节）",
+    "admin upload-snapshot metadata_json/snapshot_json、upload-db metadata_json 的已对齐落盘字节",
+    "HTTP 响应信封与语义（含数字 int/float 类型）",
+    "/sync/full 内嵌 content（低风险 ordered 后逐字节对齐 snapshot_builder 插入序）",
+    "数字类型/值：任何 .0 回归、整数丢精度、float 被写成 int 都不在 allowlist 内"
+  ],
+  "entries": [
+    {
+      "id": "JSON-KEY-ORDER-001",
+      "domain": "sync/write change payload",
+      "columns": [
+        "change_log.payload",
+        "entity.payload"
+      ],
+      "endpoints": [
+        "POST /api/v1/sync/push",
+        "POST/PATCH/DELETE /api/v1/write/ledgers/{ledger_id}/...",
+        "POST /api/v1/admin/backups/restore"
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "Go map 无插入序，pyjson 对 map 按 key 升序输出；Python dict 保持插入序。解析后的数据、数字类型、null/缺键与数组顺序一致。",
+      "owner": "maintainers / data-layer",
+      "review_condition": "上游 change/entity payload 结构或写入顶点新增/变更、ETL 与全量 ordered 方案重评，或到期复查时重核；同时确认 Golden 仍严格区分数字 token（int/float）",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "sync_push_payload",
+        "sync_push_changed_fields_replay",
+        "write_create_transaction",
+        "write_patch_untouched_attachments"
+      ]
+    },
+    {
+      "id": "JSON-KEY-ORDER-002",
+      "domain": "write/sync idempotency receipt",
+      "columns": [
+        "sync_push_idempotency.response_json"
+      ],
+      "endpoints": [
+        "POST /api/v1/write/ledgers/{ledger_id}/..."
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "幂等回执 JSON 列由结构体/map 序列化，对象键序与上游 Pydantic dict 不保证相同；数字字段为整数，必须保持 int。",
+      "owner": "maintainers / data-layer",
+      "review_condition": "写幂等回执结构（CommitMeta/BatchCreateResult 等）新增字段或上游模型变更时复查",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "write_idempotency_response_json"
+      ]
+    },
+    {
+      "id": "JSON-KEY-ORDER-003",
+      "domain": "transaction projection JSON columns",
+      "columns": [
+        "read_tx_projection.attachments_json",
+        "read_tx_projection.pending_attachment_gc_json"
+      ],
+      "endpoints": [
+        "POST /api/v1/sync/push",
+        "POST/PATCH /api/v1/write/ledgers/{ledger_id}/transactions",
+        "POST /api/v1/admin/backups/restore",
+        "attachment GC"
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "投影 JSON 列的外层/由 map 重建的对象键序可能不同；write DTO 与投影回读的低风险 ordered 改进已使附件内层常见路径保持请求序（Golden 仍逐字节断言），allowlist 仅兜底对象键序，不豁免数字类型。",
+      "owner": "maintainers / data-layer",
+      "review_condition": "投影 JSON 列结构、附件解析/GC 或 ordered 覆盖变化时复查；pending hold 的 fileId 键序按语义比较但 fileId 数组顺序与内容不得变",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "sync_push_payload",
+        "sync_push_changed_fields_replay",
+        "write_create_transaction",
+        "write_patch_untouched_attachments",
+        "admin_restore"
+      ]
+    },
+    {
+      "id": "JSON-KEY-ORDER-004",
+      "domain": "audit metadata",
+      "columns": [
+        "audit_logs.metadata_json"
+      ],
+      "endpoints": [
+        "admin/sync/write/shared/MCP 审计写入点"
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "审计 metadata 在 Go 侧多为 map，键按升序落盘；上游 dict 按插入序。SQLAlchemy 默认 ensure_ascii=True 与整数类型仍严格校验（中文转义、int 不是 int.0）。",
+      "owner": "maintainers / data-layer",
+      "review_condition": "审计日志 metadata 结构或日志脱敏/转义策略变化时复查；ensure_ascii/整数/中文转义不得回退",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "admin_upload_snapshot_content",
+        "admin_upload_snapshot_wrap",
+        "admin_upload_db",
+        "audit_metadata"
+      ]
+    },
+    {
+      "id": "JSON-KEY-ORDER-005",
+      "domain": "MCP write operations",
+      "columns": [
+        "mcp_write_operations.plan_json",
+        "mcp_write_operations.results_json",
+        "mcp_write_operations.error_json"
+      ],
+      "endpoints": [
+        "POST /api/v1/mcp tools/call（写工具）",
+        "GET/POST /api/v1/mcp"
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "MCP 计划/结果/错误对象由 Go struct/map 序列化，键序与上游 Python dict 不同；数字语义（amount 12.0、base_change_id/new_change_id/step 整数、request_hash 精确）不在豁免范围。",
+      "owner": "maintainers / mcp-write",
+      "review_condition": "MCP 写操作 plan/results/error 结构变化或上游 FastMCP/transaction_service 升级时复查；request_hash 仍须精确匹配 Python SHA-256",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "mcp_plan_results_error"
+      ],
+      "pending_cases": [
+        "mcp_password（待补对拍；parity_cases.json 尚未定义该用例，不计当前覆盖）"
+      ]
+    },
+    {
+      "id": "JSON-KEY-ORDER-006",
+      "domain": "MCP workflow state",
+      "columns": [
+        "mcp_state_records.data_json"
+      ],
+      "endpoints": [
+        "POST /api/v1/mcp tools/call（workflow/规则/导入计划工具）"
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "state data 是嵌套 dict，Go map 排序输出；创建与更新（decode→修改→encode）都必须保数字类型（int 不变成 .0、float 不丢 .0）与中文 ensure_ascii=True 默认转义。",
+      "owner": "maintainers / mcp-workflow",
+      "review_condition": "workflow/规则状态结构变更、decodeJSONObject/cloneMapJSON 路径调整或上游 state service 更新时复查",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "mcp_state_data"
+      ]
+    },
+    {
+      "id": "JSON-KEY-ORDER-007",
+      "domain": "MCP source reference metadata",
+      "columns": [
+        "mcp_source_references.metadata_json"
+      ],
+      "endpoints": [
+        "POST /api/v1/mcp tools/call（link_transaction_source/preview_import_file 等）"
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "source metadata dict 在 Go 由 map 生成并按键升序输出；row_number 等整数类型与 source identity 不得变化。",
+      "owner": "maintainers / mcp-workflow",
+      "review_condition": "来源引用 metadata 字段或导入来源记录逻辑变化时复查",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "mcp_source_metadata"
+      ]
+    },
+    {
+      "id": "JSON-KEY-ORDER-008",
+      "domain": "rates/backup config JSON columns",
+      "columns": [
+        "exchange_rate_cache.payload_json",
+        "backup_remotes.config_summary"
+      ],
+      "endpoints": [
+        "GET/PUT rates",
+        "admin backup remotes"
+      ],
+      "compare": "db_semantic",
+      "diff_type": "object_key_order",
+      "reason": "缓存/远端配置为 JSON map，键序不影响读取语义；数值/字符串内容与秘密脱敏规则仍严格比较。",
+      "owner": "maintainers / data-layer",
+      "review_condition": "汇率缓存/远端配置结构或读取逻辑变化时复查",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "rates_exchange_rate_cache_payload",
+        "backup_remotes_config_summary"
+      ],
+      "coverage_note": "两个 case 已在 parity_cases.json 显式登记 compare=db_semantic 且 status=pending_implementation（tests 为空，尚未实现对拍；映射登记不等于已验证）"
+    }
+  ],
+  "encoder_limitations": [
+    {
+      "id": "ENCODER-LIMIT-001",
+      "diff_type": "encoder_limitation",
+      "subtype": "lone_surrogate_escape",
+      "description": "pyjson.DecodeOrdered 拒绝孤立代理项转义（如 \\ud800）；CPython json 保留并输出 \\ud800。",
+      "owner": "maintainers / json-encoder",
+      "review_condition": "上游/客户端持久化或请求出现孤立代理项转义样本时升级为必修并补 oracle 向量",
+      "expires_at": "2027-06-30"
+    },
+    {
+      "id": "ENCODER-LIMIT-002",
+      "diff_type": "encoder_limitation",
+      "subtype": "integer_digit_limit",
+      "description": "Go *big.Int 整数位数不限；Python 3.11+ 默认 int_max_str_digits=4300 会拒绝超长整数文本。",
+      "owner": "maintainers / json-encoder",
+      "review_condition": "上游/客户端出现超长整数输入或上游改变数字解析限制时复查",
+      "expires_at": "2027-06-30"
+    },
+    {
+      "id": "ENCODER-LIMIT-003",
+      "diff_type": "encoder_limitation",
+      "subtype": "indent_zero_and_empty_separator",
+      "description": "Options.Indent<=0 表示 indent=None，无法表达 Python indent=0；Separators 空串哨兵无法表达空串分隔符。",
+      "owner": "maintainers / json-encoder",
+      "review_condition": "出现调用方需要 indent=0 或空串分隔符的真实落盘/文件点时复查",
+      "expires_at": "2027-06-30"
+    },
+    {
+      "id": "ENCODER-LIMIT-004",
+      "diff_type": "encoder_limitation",
+      "subtype": "max_depth_and_project_extensions",
+      "description": "编码/解码嵌套上限 10000（Python 递归界更低，属 DoS 边界）；Raw/json.RawMessage 不调用自定义 json.Marshaler；time.Time 按项目扩展输出 str(datetime)，不声称任意输入与 CPython 完全等价。",
+      "owner": "maintainers / json-encoder",
+      "review_condition": "若上游/客户端出现深度边界输入、自定义 Marshaler 或 time.Time JSON 形状差异时复查并升级",
+      "expires_at": "2027-06-30"
+    }
+  ],
+  "exemptions": [
+    {
+      "id": "EMPTY-ATTACHMENTS",
+      "domain": "transaction attachments empty list",
+      "columns": [
+        "read_tx_projection.attachments_json",
+        "change_log.payload attachments"
+      ],
+      "endpoints": [
+        "write/sync transaction 写入与投影回读"
+      ],
+      "compare": "contract_exempt",
+      "diff_type": "intentional_contract_deviation",
+      "subtype": "attachments_empty_list_as_json_text",
+      "go_behavior": "attachments=[] 在投影列落字符串 \"[]\"（有值数组 JSON 文本）",
+      "python_behavior": "上游同路径可能落 SQL NULL/缺省（见附件空数组契约）",
+      "contract": "附件空数组契约（明确记录的有意偏离）",
+      "reason": "空数组落 \"[]\" 是明确记录的 Go 故意偏离，按契约豁免单列，不是本次对拍新缺陷；不得因此改 LWW / merge / 写路径语义。",
+      "owner": "maintainers / contract",
+      "review_condition": "附件空数组契约条目更新，或客户端改为依赖空附件 NULL 语义时复查",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "attachments_empty_exemption"
+      ]
+    },
+    {
+      "id": "VIEWER-READONLY",
+      "domain": "shared ledger viewer write permission",
+      "columns": [],
+      "endpoints": [
+        "POST /api/v1/import/upload",
+        "POST /api/v1/import/{token}/preview",
+        "POST /api/v1/import/{token}/execute",
+        "POST /api/v1/attachments/upload",
+        "POST /api/v1/mcp tools/call upload_attachment"
+      ],
+      "compare": "contract_exempt",
+      "diff_type": "intentional_contract_deviation",
+      "subtype": "shared_ledger_viewer_strict_read_only",
+      "go_behavior": "仅这 5 个入口对共享账本 viewer 收紧：HTTP 导入 upload/preview/execute 在既有请求/文件解析校验通过后按目标账本返回 404 顶层 error_code=IMPORT_LEDGER_NOT_FOUND；HTTP /attachments/upload 在表单/账本解析校验后返回 404 Ledger not found；MCP upload_attachment 在文件名校验、Base64/大小校验通过并解析到目标 viewer 账本后返回 Insufficient ledger role；被拒均无 token/业务数据/附件行/物理文件副作用；个人账本 owner 与共享 owner/editor 正常。MCP 导入工具 preview_import_file/preview_import/execute_import_plan/undo_import_plan 不在本豁免范围：上游与 Go 原本都要求 owner/editor，其中 execute_import_plan/undo_import_plan 在 confirm=false 时先返回 confirmation_required，preview_import_file 在文件映射/数据错误时先返回 mapping_or_data_errors，不是无条件 Insufficient ledger role。",
+      "python_behavior": "仅这 5 个入口上游放行：HTTP 导入 _resolve_target_ledger 不传 roles（viewer 可 upload/preview/execute）、HTTP /attachments/upload 与 MCP upload_attachment 走 roles=set()（_resolve_write_ledger 无角色校验，viewer 可上传附件，以现有契约为准）。MCP 导入工具 preview_import_file/preview_import/execute_import_plan/undo_import_plan 上游同样要求 owner/editor（不属于本豁免/偏离）；其中 execute_import_plan/undo_import_plan 在 confirm=false 时先返回 confirmation_required，preview_import_file 在文件映射/数据错误时先返回 mapping_or_data_errors。",
+      "contract": "API / 同步 / 客户端契约：共享账本 viewer 只读边界",
+      "reason": "有意实施的安全收紧，范围仅为上述 5 个真实偏离入口（共享账本 viewer 不得通过 HTTP 导入/附件上传或 MCP upload_attachment 改写数据与附件），不是数据库 JSON 编码差异；对拍出现这 5 个入口的权限响应差异时按本豁免记录，不得静默当作 Go 缺陷或把上游 viewer 写入行为回灌；不得扩展到上下游原本一致的 MCP 导入工具。",
+      "owner": "maintainers / access-control",
+      "review_condition": "上游权限模型（roles）变更、或共享账本角色扩展时复查；不得借此豁免无关 HTTP/MCP 响应语义或数据库字段/类型差异；MCP 导入工具 owner/editor 语义变化时按普通回归复查而非本豁免",
+      "expires_at": "2027-06-30",
+      "cases": [
+        "shared_ledger_viewer_strict_read_only"
+      ]
+    }
+  ]
+}

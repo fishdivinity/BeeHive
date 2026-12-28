@@ -1,0 +1,467 @@
+{
+  "version": 1,
+  "title": "双实现对拍用例与比较模式（数据库 JSON 列按语义对拍，文件/checksum/size/排序 JSON/HTTP 硬项严格）",
+  "python_oracle": {
+    "reference_version": "3.13.17",
+    "reference_implementation": "CPython",
+    "command": "python scripts/qa/gen_parity_goldens.py",
+    "generators": [
+      "scripts/qa/gen_parity_goldens.py",
+      "internal/pyjson/testdata/gen_vectors.py"
+    ],
+    "pyjson_vectors_sha256": "2b0f59f716f3fecda45ab0a3f7c494ba6fc995d9c8a5ecb801b47ff7fee6bf8a",
+    "generated_at": "2026-12-22",
+    "notes": "脚本仅依赖 Python 标准库；测试中的期望值以硬编码 Golden 保存，运行测试不要求安装 Python。"
+  },
+  "compare_modes": {
+    "db_semantic": "数据库 JSON/TEXT 列解析后比较：严格区分 int/float、null/缺键、数组顺序、字符串/转义；仅对象键序按 parity_allowlist.json 允许差异。",
+    "exact_bytes": "UTF-8 逐字节比较。",
+    "exact_hash": "SHA-256 十六进制精确比较。",
+    "http_json_semantic": "HTTP JSON 响应按语义比较，数字类型用 json.Decoder.UseNumber 检查 int/float token。",
+    "contract_exempt": "按契约单列的故意偏离（不得计为对拍回归）。"
+  },
+  "cases": [
+    {
+      "id": "sync_push_payload",
+      "domain": "sync push 落盘",
+      "entry": "POST /api/v1/sync/push（HTTP JSON，raw payload）",
+      "storage": [
+        "change_log.payload",
+        "entity.payload",
+        "read_tx_projection.attachments_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-001",
+        "JSON-KEY-ORDER-003"
+      ],
+      "assertions": [
+        "amount=12/startDay=5/count=7/big=9007199254740993 保持整数 token，ratio=1.5 保持浮点",
+        "attachments 内层 sizeBytes=123 为整数、ratio=1.5 为浮点",
+        "SQLAlchemy 默认 ensure_ascii=True（中文转义、<&> 不转义）",
+        "actor 注入 createdByUserId/updatedByUserId"
+      ],
+      "tests": [
+        "internal/routers parity integration: sync push numbers/changed fields"
+      ]
+    },
+    {
+      "id": "sync_push_changed_fields_replay",
+      "domain": "sync changed_fields 合并与重放",
+      "entry": "POST /api/v1/sync/push（changed_fields + 同 operation_id 重放）",
+      "storage": [
+        "change_log.payload",
+        "entity.payload",
+        "read_tx_projection.attachments_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-001",
+        "JSON-KEY-ORDER-003"
+      ],
+      "assertions": [
+        "patch amount=20 为整数 20 而非 20.0；note 为 更新<&>",
+        "未触碰附件重编码后 sizeBytes 仍为 123；投影 attachments_json 不漂移",
+        "重放 accepted=1 且不新增 change_log 行",
+        "/sync/pull 回读 payload amount token 为整数 20"
+      ],
+      "tests": [
+        "internal/routers parity integration: sync push numbers/changed fields"
+      ]
+    },
+    {
+      "id": "write_create_transaction",
+      "domain": "write 创建交易",
+      "entry": "POST /api/v1/write/ledgers/L01/transactions（HTTP JSON）",
+      "storage": [
+        "change_log.payload",
+        "entity.payload",
+        "read_tx_projection.attachments_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-001",
+        "JSON-KEY-ORDER-003"
+      ],
+      "assertions": [
+        "amount=12.0、happenedAt ISO 输出、int 附件 sizeBytes=123",
+        "附件内层键序保持请求序 cloudFileId,sizeBytes,ratio,note（低风险 ordered 改进，逐字节断言）",
+        "projection attachments_json 逐字节等于 Python oracle"
+      ],
+      "tests": [
+        "internal/routers parity integration: write attachment numbers"
+      ]
+    },
+    {
+      "id": "write_patch_untouched_attachments",
+      "domain": "write PATCH 未触碰附件",
+      "entry": "PATCH /api/v1/write/ledgers/L01/transactions/{tx}（仅 note）",
+      "storage": [
+        "change_log.payload",
+        "read_tx_projection.attachments_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-001",
+        "JSON-KEY-ORDER-003"
+      ],
+      "assertions": [
+        "投影回读（ordered）再编码后 amount=12.0、sizeBytes=123、ratio=1.5 类型不丢",
+        "attachments_json 重编码后逐字节不变（键序与整数保持）",
+        "change_log.payload 附件片段逐字节等于 Python oracle"
+      ],
+      "tests": [
+        "internal/routers parity integration: write attachment numbers"
+      ]
+    },
+    {
+      "id": "write_idempotency_response_json",
+      "domain": "写幂等回执",
+      "entry": "POST /api/v1/write/ledgers/L01/transactions + Idempotency-Key（含重放）",
+      "storage": [
+        "sync_push_idempotency.response_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-002"
+      ],
+      "assertions": [
+        "base_change_id=0、new_change_id=2 为整数 token，idempotency_replayed=false",
+        "重放返回 idempotency_replayed=true 且不重写 response_json / 不新增 change"
+      ],
+      "tests": [
+        "internal/routers parity integration: write attachment numbers"
+      ]
+    },
+    {
+      "id": "sync_full_content",
+      "domain": "/sync/full 内嵌 content",
+      "entry": "GET /api/v1/sync/full?ledger_id=LEF",
+      "storage": [
+        "HTTP 响应 snapshot.payload.content"
+      ],
+      "compare": "exact_bytes",
+      "allowlist": [],
+      "assertions": [
+        "snapshot 顶层/items/accounts/categories/tags/budgets 按 snapshot_builder 插入序构造 pyjson.Object",
+        "content 逐字节等于 Python json.dumps(snapshot, ensure_ascii=False)",
+        "数字：amount/native/budget/initialBalance 保留 12.0/100.0/1000.0，sortOrder/level/startDay/txIndex 为 int"
+      ],
+      "tests": [
+        "internal/routers parity integration: sync full content HTTP oracle"
+      ]
+    },
+    {
+      "id": "admin_upload_snapshot_content",
+      "domain": "admin upload-snapshot（带 content）",
+      "entry": "POST /api/v1/admin/backups/upload-snapshot（HTTP JSON）",
+      "storage": [
+        "backup_artifacts.storage_path 文件字节",
+        "backup_artifacts.metadata_json",
+        "backup_snapshots.snapshot_json",
+        "backup_snapshots.note",
+        "audit_logs.metadata_json"
+      ],
+      "compare": "db_semantic",
+      "strict_paths": [
+        "uploaded file bytes",
+        "checksum_sha256",
+        "size_bytes",
+        "snapshot_json bytes",
+        "metadata_json bytes"
+      ],
+      "allowlist": [
+        "JSON-KEY-ORDER-004"
+      ],
+      "assertions": [
+        "文件字节 = json.dumps(normalized, ensure_ascii=False, sort_keys=True)，sha256=192ee9a4...bc22f，size=253",
+        "payload ordered 保留 content,extra；metadata 合并保持 m,f,note,zh 且 note 覆盖为 备注<&>",
+        "snapshot_json 保留有序内容（ensure_ascii=False）；metadata_json 默认 ensure_ascii=True 转义中文",
+        "响应 metadata.m=2(int)、f=1.5(float)、zh=中文，且移除 note",
+        "audit metadata_json 4 键 db_semantic（JSON-KEY-ORDER-004），size token 为整数 253"
+      ],
+      "tests": [
+        "internal/routers parity integration: admin backup HTTP oracle"
+      ]
+    },
+    {
+      "id": "admin_upload_snapshot_wrap",
+      "domain": "admin upload-snapshot（无 content 自动包装）",
+      "entry": "POST /api/v1/admin/backups/upload-snapshot（payload 无 content，含中文 ledger + audit）",
+      "storage": [
+        "备份文件字节",
+        "backup_artifacts.metadata_json",
+        "backup_snapshots.snapshot_json",
+        "audit_logs.metadata_json"
+      ],
+      "compare": "db_semantic",
+      "strict_paths": [
+        "uploaded file bytes",
+        "checksum_sha256",
+        "size_bytes",
+        "snapshot_json bytes",
+        "metadata_json bytes"
+      ],
+      "allowlist": [
+        "JSON-KEY-ORDER-004"
+      ],
+      "assertions": [
+        "content 包装为 json.dumps({\"a\": 1}, ensure_ascii=False)=\"{\\\"a\\\": 1}\"",
+        "文件字节/校验/size：958f4cc3...d5dee / 61",
+        "metadata_json 逐字节为 {\"m\": 2, \"note\": \"n2\"}（整数 2 非 2.0）",
+        "中文 ledger 审计 metadata 默认 ensure_ascii=True 转义为 \\u4e2d\\u6587 且 size=61 为整数"
+      ],
+      "tests": [
+        "internal/routers parity integration: admin backup HTTP oracle",
+        "TestAdminBackupsUploadListCreate"
+      ]
+    },
+    {
+      "id": "admin_upload_db",
+      "domain": "admin upload-db",
+      "entry": "POST /api/v1/admin/backups/upload-db（multipart/form-data）",
+      "storage": [
+        "上传文件字节",
+        "backup_artifacts.metadata_json",
+        "backup_artifacts.checksum_sha256/size_bytes"
+      ],
+      "compare": "db_semantic",
+      "strict_paths": [
+        "metadata_json bytes",
+        "checksum_sha256",
+        "size_bytes"
+      ],
+      "allowlist": [
+        "JSON-KEY-ORDER-004"
+      ],
+      "assertions": [
+        "metadata_json 逐字节 = {\"k\": 3, \"ratio\": 1.5, \"zh\": \"\\u4e2d\\u6587\", \"note\": \"db\\u5907\\u6ce8<&>\"}",
+        "响应 metadata 数字 k=3(int)、ratio=1.5(float)、zh=中文；note 移除；checksum/size 与原始字节一致"
+      ],
+      "tests": [
+        "internal/routers parity integration: admin backup HTTP oracle"
+      ]
+    },
+    {
+      "id": "admin_restore",
+      "domain": "admin restore 重建投影",
+      "entry": "POST /api/v1/admin/backups/restore（HTTP JSON）",
+      "storage": [
+        "change_log.payload",
+        "read_tx_projection.attachments_json",
+        "read_tx_projection.amount/tx_index"
+      ],
+      "compare": "exact_bytes",
+      "allowlist": [
+        "JSON-KEY-ORDER-003"
+      ],
+      "assertions": [
+        "restore change_log.payload 逐字节等于 Python json.dumps(normalized)（默认 ensure_ascii=True；ordered 改进）",
+        "read_tx_projection.attachments_json 逐字节 = [{\"cloudFileId\": \"f1\", \"sizeBytes\": 123}]（整数 123、内层键序保留）",
+        "投影数值列 amount=12.5、tx_index=2"
+      ],
+      "tests": [
+        "internal/routers parity integration: admin backup HTTP oracle"
+      ]
+    },
+    {
+      "id": "audit_metadata",
+      "domain": "审计 metadata_json",
+      "entry": "admin/sync/write 审计写入（backup_upload_snapshot 等）",
+      "storage": [
+        "audit_logs.metadata_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-004"
+      ],
+      "assertions": [
+        "SQLAlchemy 默认 ensure_ascii=True（中文转义、<&> 不转义）",
+        "size 等整数 token 保持 int；4 键对象语义完整",
+        "键序差异仅按 JSON-KEY-ORDER-004 允许"
+      ],
+      "tests": [
+        "internal/routers parity integration: admin backup HTTP oracle"
+      ]
+    },
+    {
+      "id": "mcp_request_hash",
+      "domain": "MCP 写操作请求指纹",
+      "entry": "POST /api/v1/mcp tools/call create_transaction",
+      "storage": [
+        "mcp_write_operations.request_hash"
+      ],
+      "compare": "exact_hash",
+      "allowlist": [],
+      "assertions": [
+        "amount 12 经 schema number 规范化为 12.0 后参与 canonical JSON",
+        "request_hash = 4e84982d4b49114ac6693abe0b520916c29096fd60f5711c202e0d2cca53ad92"
+      ],
+      "tests": [
+        "internal/routers parity integration: MCP numbers HTTP and state"
+      ]
+    },
+    {
+      "id": "mcp_plan_results_error",
+      "domain": "MCP 写操作 plan/results/error",
+      "entry": "POST /api/v1/mcp tools/call create_transaction / manage_account（失败）",
+      "storage": [
+        "mcp_write_operations.plan_json",
+        "mcp_write_operations.results_json",
+        "mcp_write_operations.error_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-005"
+      ],
+      "assertions": [
+        "plan body amount=12.0(float)、base_change_id=0(int)、tag_ids 字符串数组",
+        "results base_change_id=0、new_change_id=3 为整数，entity_id/ledger_id 字符串",
+        "error_json step=0(int)、code=HTTP_400、retryable=false；成功时 error_json 为 NULL"
+      ],
+      "tests": [
+        "internal/routers parity integration: MCP numbers HTTP and state"
+      ]
+    },
+    {
+      "id": "mcp_source_metadata",
+      "domain": "MCP 来源引用 metadata",
+      "entry": "POST /api/v1/mcp tools/call link_transaction_source",
+      "storage": [
+        "mcp_source_references.metadata_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-007"
+      ],
+      "assertions": [
+        "row_number=7 保持整数 token；order_id 字符串保持"
+      ],
+      "tests": [
+        "internal/routers parity integration: MCP numbers HTTP and state"
+      ]
+    },
+    {
+      "id": "mcp_state_data",
+      "domain": "MCP workflow state 创建/更新",
+      "entry": "POST /api/v1/mcp tools/call manage_recurring_rule（create → pause）",
+      "storage": [
+        "mcp_state_records.data_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-006"
+      ],
+      "assertions": [
+        "rule.interval=3 为 int（不是 3.0），rule.transaction.amount=100.0 为 float（不是 100）",
+        "中文 name/note 默认 ensure_ascii=True 转义（\\u79df\\u91d1<&> 等）",
+        "pause 更新经 decodeJSONObject/cloneMapJSON 回写后 int/float 类型与中文转义不漂移"
+      ],
+      "tests": [
+        "internal/routers parity integration: MCP numbers HTTP and state"
+      ]
+    },
+    {
+      "id": "attachments_empty_exemption",
+      "domain": "attachments 空数组三态",
+      "entry": "write/sync transaction 写入与投影回读",
+      "storage": [
+        "read_tx_projection.attachments_json"
+      ],
+      "compare": "contract_exempt",
+      "allowlist": [
+        "EMPTY-ATTACHMENTS"
+      ],
+      "assertions": [
+        "attachments=[] → 投影文本 \"[]\"（契约明确偏离，不计对拍回归）"
+      ],
+      "tests": [
+        "TestAttachmentsTriState",
+        "TestSyncPushAttachmentGCAndPendingHold"
+      ]
+    },
+    {
+      "id": "shared_ledger_viewer_strict_read_only",
+      "domain": "共享账本 viewer 写入权限（有意安全收紧）",
+      "entry": "HTTP POST /api/v1/import/{upload,{token}/preview,{token}/execute}、POST /api/v1/attachments/upload；MCP upload_attachment",
+      "storage": [
+        "无落库副作用",
+        "attachment_files（viewer 拒绝后不新增行/文件）"
+      ],
+      "compare": "contract_exempt",
+      "allowlist": [
+        "VIEWER-READONLY"
+      ],
+      "assertions": [
+        "共享 owner/editor 可导入/上传附件；viewer 严格只读被拒（HTTP 导入 404 IMPORT_LEDGER_NOT_FOUND、HTTP 附件 404 Ledger not found；MCP upload_attachment 仅在输入合法且解析到 viewer 账本时 Insufficient ledger role）且无 token/数据/附件行/物理文件副作用",
+        "个人账本 owner 正常；非成员不泄露存在性（IMPORT_LEDGER_NOT_FOUND / Ledger not found / ledger_not_found 状态字典）"
+      ],
+      "tests": [
+        "TestImportSharedLedgerEditorAndRollback/owner_import_succeeds",
+        "TestImportSharedLedgerEditorAndRollback/editor_own_entities_import_succeeds",
+        "TestImportSharedLedgerEditorAndRollback/viewer_import_rejected",
+        "TestAttachmentsHTTPFlow",
+        "TestUploadDedupStorageAndErrors",
+        "TestMCPSharedLedgerPermissionMatrix"
+      ]
+    },
+    {
+      "id": "rates_exchange_rate_cache_payload",
+      "domain": "汇率缓存 payload_json",
+      "entry": "GET /api/v1/read/exchange-rates?base=USD（rates 代理写缓存；上游 GET/PUT rates）",
+      "storage": [
+        "exchange_rate_cache.payload_json"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-008"
+      ],
+      "owner": "maintainers / data-layer",
+      "expires_at": "2027-06-30",
+      "status": "pending_implementation",
+      "assertions": [
+        "待补真实 HTTP/provider 缓存写入对拍：exchange_rate_cache.payload_json 按 db_semantic 比较（严格数字/字符串/数组顺序，仅对象键序按 JSON-KEY-ORDER-008）",
+        "当前仅登记比较口径与 allowlist 映射，tests 为空，未实现/未伪造对拍用例"
+      ],
+      "tests": []
+    },
+    {
+      "id": "backup_remotes_config_summary",
+      "domain": "backup remotes config_summary",
+      "entry": "POST/PATCH /api/v1/admin/backup/remotes（admin backup remotes）",
+      "storage": [
+        "backup_remotes.config_summary"
+      ],
+      "compare": "db_semantic",
+      "allowlist": [
+        "JSON-KEY-ORDER-008"
+      ],
+      "owner": "maintainers / data-layer",
+      "expires_at": "2027-06-30",
+      "status": "pending_implementation",
+      "assertions": [
+        "待补 admin backup remotes 对拍：config_summary 按 db_semantic 比较（秘密脱敏、数字/字符串类型与数组顺序严格，仅对象键序按 JSON-KEY-ORDER-008）",
+        "当前仅登记比较口径与 allowlist 映射，tests 为空，未实现/未伪造对拍用例"
+      ],
+      "tests": []
+    }
+  ],
+  "ordered_improvements_done": [
+    "/sync/full：buildSnapshot 全树按 snapshot_builder 字面量插入序构造 pyjson.Object；tagIds/attachments 用 DecodeOrdered 保留数字与内层键序；content 逐字节对齐",
+    "write DTO attachments 解码为 pyjson.Object 保内层键序；投影回读 encodeWirePayload/attachmentsJSON 保序保型",
+    "admin upload-snapshot payload/metadata ordered 解码，snapshot_json/metadata_json 保序",
+    "admin upload-db metadata ordered 解码，metadata_json 保序",
+    "admin restore snapshot payload 用 DecodeOrdered，change_log.payload 与重建附件内层保序；extractSnapshotContent 有序树",
+    "admin restore_projection 接受 pyjson.Object 列表项与附件对象（attach GC 兼容 map/Object）"
+  ],
+  "residual_go_map_sorted": [
+    "sync push / write 经 Go map 序列化的 change_log.payload、entity.payload 根对象与嵌套 map（allowlist JSON-KEY-ORDER-001）",
+    "sync_push_idempotency.response_json（allowlist JSON-KEY-ORDER-002）",
+    "read_tx_projection.attachments_json（sync push 侧嵌套 map）与 pending_attachment_gc_json（JSON-KEY-ORDER-003）",
+    "audit_logs.metadata_json（JSON-KEY-ORDER-004）",
+    "mcp_write_operations.plan_json/results_json/error_json（JSON-KEY-ORDER-005）",
+    "mcp_state_records.data_json（JSON-KEY-ORDER-006）",
+    "mcp_source_references.metadata_json（JSON-KEY-ORDER-007）",
+    "exchange_rate_cache.payload_json、backup_remotes.config_summary（JSON-KEY-ORDER-008）"
+  ]
+}

@@ -1,0 +1,26 @@
+# 一次性迁移 overlay，与 deploy/docker-compose.yml 叠加使用：
+#
+#   BEEHIVE_CLOUD_SOURCE_VOLUME=<旧 BeeCount Cloud 数据卷名> \
+#     docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.beecount-cloud-migrate.yml \
+#     run --rm beecount-cloud-migrate
+#
+# 运行前请先手动停止旧 Python 服务。本 overlay 只新增一次性迁移服务，不启停 base 里的任何服务。
+services:
+  beecount-cloud-migrate:
+    image: ${BEEHIVE_IMAGE:-beehive:latest}
+    entrypoint: ["/usr/local/libexec/beecount-cloud-migrate-container"]
+    network_mode: none
+    restart: "no"
+    volumes:
+      - type: volume
+        source: beehive-cloud-source
+        target: /source
+        read_only: true
+      - type: volume
+        source: beehive-data
+        target: /data
+
+volumes:
+  beehive-cloud-source:
+    external: true
+    name: "${BEEHIVE_CLOUD_SOURCE_VOLUME:?必须设置 BEEHIVE_CLOUD_SOURCE_VOLUME 为旧 BeeCount Cloud 数据卷名}"

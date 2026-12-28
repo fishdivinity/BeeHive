@@ -1,0 +1,37 @@
+# 无根部署：安装到 ~/.config/systemd/user/ 后 systemctl --user enable --now beehive.service
+# 目录由 systemd 建好并归属当前用户，因此不需要任何 chown。
+[Unit]
+Description=BeeHive（BeeCount 同步服务端）
+Documentation=https://github.com/fishdivinity/BeeHive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/beehive -listen 127.0.0.1:8080
+# 原生二进制的默认相对路径（./beecount.db、./data/*）落在 StateDirectory 下，数据库与附件都可写。
+# %S 是 $XDG_STATE_HOME（默认 ~/.local/state），与 StateDirectory=beehive 创建的目录一致。
+WorkingDirectory=%S/beehive
+Environment=DATA_DIR=%S/beehive
+Environment=WEB_STATIC_DIR=%h/.local/share/beehive/web
+# JWT_SECRET 放在 EnvironmentFile 里更合适，权限设 0600；对外部署同时写 APP_ENV=production：
+# EnvironmentFile=%h/.config/beehive/env
+StateDirectory=beehive
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=3
+
+# 无根硬化：挂载类设置（ProtectSystem/ProtectHome/ReadWritePaths/PrivateTmp）依赖非特权用户命名空间；
+# 系统不支持时 systemd 会跳过这些加固（NoNewPrivileges、RestrictSUIDSGID 等仍生效）。
+# 生效时持久化写权限限于 state 目录，PrivateTmp 另给私有 /tmp。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=%S/beehive
+
+[Install]
+WantedBy=default.target

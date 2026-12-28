@@ -1,0 +1,100 @@
+# 部署样例
+
+`deploy/` 是同一份镜像/二进制的编排样例：镜像以 UID `65532` 运行，可写内容都在 `/data`，镜像默认 `APP_ENV=production`。配置键的唯一定义在 [`internal/contract/spec/contract.json`](../internal/contract/spec/contract.json)（说明见根 [`README.md`](../README.md#配置)），这里只列编排所需的项。
+
+| 样例 | 适用场景 | 运行方式 |
+|---|---|---|
+| `docker-compose.yml` | 有 Docker Compose | 单容器 + 命名卷 `beehive-data:/data`，镜像 `beehive:latest`，`8080:8080` |
+| `beehive.service` | 裸二进制 + `systemd --user` | `%h/.local/bin/beehive -listen 127.0.0.1:8080`，`StateDirectory=beehive` |
+| `beehive.container` + `beehive-data.volume` | 无根 Podman Quadlet + `systemd --user` | 生成 `beehive.service`，发布 `127.0.0.1:8080`，命名卷挂 `/data` |
+| `Caddyfile` | 公网入口/TLS 反代 | Caddy 终结 HTTPS 并反代 `127.0.0.1:8080` |
+
+从旧 BeeCount Cloud 数据卷迁移到新的 BeeHive 数据卷见 [beecount-cloud-migrate.md](beecount-cloud-migrate.md)。
+
+`Caddyfile` 读取 `ACME_EMAIL`（必填，未设置时 `email` 无参数、Caddyfile 解析失败）与 `BEEHIVE_HOST`（默认 `beehive.example.com`）。启动或校验时显式传入两者，例如 `ACME_EMAIL=ops@example.com BEEHIVE_HOST=beehive.example.com caddy validate --config deploy/Caddyfile`，把 `validate` 换成 `run` 即启动；不要把真实邮箱写进仓库。上传上限 128MB，`flush_interval -1` 保持 WebSocket 与 MCP Streamable HTTP 不被缓冲。走反代时 BeeHive 只监听回环：`beehive.service` 与 `beehive.container` 已如此；`docker-compose.yml` 的 `8080:8080` 绑所有网卡，仅直连时使用，放到 Caddy 后面时改成 `127.0.0.1:8080:8080` 或由防火墙挡住 8080。对外域名不同源时把 `CORS_ORIGINS` 设为实际来源（非 development 环境拒绝 `*`）。
+
+## 密钥与环境文件
+
+镜像默认 `APP_ENV=production`，必须提供至少 32 字节的 `JWT_SECRET`，否则拒绝启动。生成一次并在各部署方式间复用同一个值（文件权限 0600，不入仓库、不打进镜像）：
+
+```bash
+printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > .beehive.env
+chmod 600 .beehive.env
+```
+
+首个管理员可在同一份 `.beehive.env` 里加 `BOOTSTRAP_ADMIN_EMAIL` 与 `BOOTSTRAP_ADMIN_PASSWORD`（至少 6 个字符，建议强随机密码，权限 0600，勿提交）：服务仅在数据库没有任何用户时创建一次该管理员，已有任意账号时忽略且不改密码，完成首次登录改密后可从 env 移除。两者都不设置时，空库首次启动会自动创建 `owner@example.com`，随机 16 位密码写入容器 `/data/.initial_admin_password`（0600，日志不打印密码）；读取后请立即改密并删除该文件。只设置其中一个或值不合法（邮箱格式/密码长度按注册规则）时不会创建管理员，服务记录错误后继续启动。`docker run --env-file`、systemd `EnvironmentFile` 与 Quadlet `EnvironmentFile` 直接透传这些变量；Compose 样例已声明这两个可选变量。
+
+- Compose：`docker build -t beehive:latest .` 后执行 `docker compose --env-file .beehive.env -f deploy/docker-compose.yml up -d`。`--env-file` 提供 compose 里的 `${JWT_SECRET}`，`../web/dist` 相对 compose 文件解析。**版本库不包含 `web/dist`**：`docker compose config` 能通过（它不检查 bind 源是否存在），但 `up` 会因挂载源不存在而失败。二选一：
+  - 只 API：注释掉 `deploy/docker-compose.yml` 中 `type: bind` 开头的整个静态挂载项，再执行 `up`；不挂载时 `/app/static` 不存在，Go 关闭 SPA、仅提供 API。
+  - 有 Web 产物：先把通过 `check_web_artifact.py` 的产物放进仓库根 `web/dist`（含 `index.html` 与可见 AGPL §13 源码链接），再执行原命令。
+- 裸二进制 `beehive.service`：把文件放到 `~/.config/beehive/env`，取消单元里 `EnvironmentFile=%h/.config/beehive/env` 的注释；对外部署同时写入 `APP_ENV=production`。不设置 `APP_ENV` 时原生二进制的默认值是 `development`（允许占位密钥与通配来源），只适合本机开发。
+- Quadlet `beehive.container`：固定读取 `%h/.config/beehive/env`，文件必须存在；旧版 Podman（#17906 修复前）会把 `%h` 当相对路径并拼上单元目录，届时把该行改为绝对路径。
+
+镜像的 `ENV` 已把 `DATA_DIR`、`DATABASE_URL`、附件/备份/恢复/RAG 缓存/rclone 配置与 `TMPDIR` 指到 `/data` 下；`/data` 一个卷即可全量备份。
+
+## 裸二进制（systemd --user）
+
+```bash
+make build
+install -Dm755 bin/beehive ~/.local/bin/beehive
+mkdir -p ~/.config/systemd/user ~/.config/beehive
+cp deploy/beehive.service ~/.config/systemd/user/
+# 按上一节写 ~/.config/beehive/env，并取消单元里 EnvironmentFile 的注释
+systemctl --user daemon-reload
+systemctl --user enable --now beehive.service
+journalctl --user -u beehive.service -f
+```
+
+`StateDirectory=beehive` 在 `$XDG_STATE_HOME/beehive` 创建并归属当前用户的目录（默认 `~/.local/state/beehive`），单元里对应的 `WorkingDirectory`、`DATA_DIR`、`ReadWritePaths` 都用 `%S/beehive`（`%S` 即 `$XDG_STATE_HOME`），自定义 `XDG_STATE_HOME` 时仍与 `StateDirectory` 一致。原生二进制的相对默认路径（`./beecount.db`、`./data/*`）按 `WorkingDirectory` 落在该目录；`DATA_DIR` 影响启动日志里的展示值，以及未提供 `BOOTSTRAP_ADMIN_*` 时自动生成的初始管理员凭证文件路径。`ProtectSystem=strict`、`ProtectHome=read-only`、`ReadWritePaths` 与 `PrivateTmp=true` 属于挂载命名空间硬化：**在支持非特权用户命名空间的系统上**，持久化写权限限制在 state 目录，另给私有可写的 `/tmp`；系统不支持时 systemd 会跳过这些挂载类加固，`NoNewPrivileges`、`RestrictSUIDSGID` 等仍生效，不能当作无条件强隔离。Web 产物可从 `%h/.local/share/beehive/web` 只读访问；目录不存在时服务照常启动，只提供 API。
+
+## Podman 无根（Quadlet）
+
+```bash
+podman build -t localhost/beehive:latest .
+
+mkdir -p ~/.config/containers/systemd ~/.config/beehive ~/.local/share/beehive/web
+cp deploy/beehive.container deploy/beehive-data.volume ~/.config/containers/systemd/
+# 写 ~/.config/beehive/env（0600，至少 JWT_SECRET）；按「Web 静态产物」准备目录，或注释掉单元里的静态挂载行
+systemctl --user daemon-reload
+systemctl --user start beehive.service
+systemctl --user status beehive.service
+journalctl --user -u beehive.service -f
+# 需要未登录开机自启时：
+loginctl enable-linger "$USER"
+```
+
+`beehive.container` 生成的服务名是 `beehive.service`，`[Install] WantedBy=default.target` 由生成器在 `daemon-reload` 时接好，所以直接 `start beehive.service` 即可；`.container` 本身不是 systemd 单元名。生成的服务与裸二进制样例同名，两种方式二选一安装。更换本地镜像后执行 `systemctl --user restart beehive.service`（样例不启用自动更新）。Quadlet 没有 `create_host_path: false` 这样的条件挂载：静态挂载源必须事先存在并含 `index.html`，否则容器会因缺 `index.html` 启动失败；没有 Web 产物时注释掉 `Volume=%h/.local/share/beehive/web:/app/static:ro,Z`，服务仍提供 API。
+
+数据权限：
+
+- 默认使用 `.volume` 命名卷 `beehive-data`。空卷首次挂载时 Podman 把镜像中属主为 `65532:65532` 的 `/data` 复制进卷，容器内 UID 65532 可直接写，不需要 `keep-id` 或修改宿主权限。
+- 改用宿主目录 bind mount 挂 `/data` 时，rootless 默认用户命名空间会把容器 UID 65532 映射到 subordinate UID，宿主当前用户拥有的目录对它不可写。二选一：`[Container]` 加 `UserNS=keep-id:uid=65532,gid=65532`（把容器 UID/GID 65532 映射回宿主当前用户）；或挂载加 `:U`（`Volume=%h/.../data:/data:U`，Podman 会改写该目录属主，仅用于专用数据目录）。
+- SELinux enforcing 的 Fedora/RHEL 等主机上，无根 Podman 的 bind mount 默认没有容器标签，容器内进程读不到源目录（静态目录会被 Go 判为缺 `index.html` 而启动失败）。样例的静态挂载带 `:ro,Z`：`Z` 给这个专用目录打私有 `container_file_t` 标签，**会改写源目录标签，不要与其他容器共享该目录**；改用 `:U` 的数据目录同样写成 `:U,Z`。非 SELinux 主机（AppArmor/Ubuntu）忽略 `Z`。
+- 只读静态目录保持目录 `0755`、文件 `0644`，保证容器内 UID 65532 可读。
+
+## RAG 文档索引（`/app/data`）
+
+镜像构建时由 `docs-index-fetcher` 阶段从 BeeCount-Website 仓库的 `data/` 拉取 `docs-index.{zh,en}.sqlite` 与 `docs-index.hash` 并复制到 `/app/data`（与上游 BeeCount-Cloud 同源）。可用构建参数覆盖仓库/分支，例如镜像源：
+
+```bash
+docker build \
+  --build-arg DOCS_INDEX_REPO=https://example.invalid/BeeCount-Website.git \
+  --build-arg DOCS_INDEX_BRANCH=main \
+  -t beehive:latest .
+```
+
+拉取失败或目录为空不会阻止构建/启动，运行期 `/api/v1/ai/docs-index/status` 会报告空/降级索引；需要验证内置索引可用时，用真实产物构建并在容器内检查 `/api/v1/ai/docs-index/status` 与一次 `/ai/ask` 命中。需要出网时不要把这个阶段当成离线构建保证。
+
+默认 `DOCS_INDEX_BRANCH=main` 是可移动分支，`git clone` 失败时也只会留下空目录。**发布构建要在日志或证据中记录实际使用的 `DOCS_INDEX_REPO`、解析到的 Website commit、`docs-index.hash` 和 SQLite 文件 sha256，并在容器内验证 `/api/v1/ai/docs-index/status` 以及一次 `/ai/ask` 命中**；静默降级不能算内置索引可用。发布前如需可复现构建，可为 `docs-index-fetcher` 增加固定 commit/ref 的 build-arg（先核实上游固定 SHA）。
+
+## Web 控制台静态产物（`/app/static`）
+
+镜像不构建也不内置 Web 控制台。前端源码在 `third_party/BeeCount-Cloud/frontend/apps/web`（React + Vite + pnpm），版本库不包含 `web/dist`；部署前需另行构建或取得含 `index.html` 的产物目录。Compose 样例挂载仓库根的 `web/dist`（相对 compose 文件写作 `../web/dist`）；Quadlet 样例挂载 `~/.local/share/beehive/web`；裸二进制样例读取 `%h/.local/share/beehive/web`。挂载目录存在但缺少 `index.html` 时服务启动失败；compose 样例用 `create_host_path: false` 让源不存在时直接报错，而不是创建空目录。若完全不挂载（`WEB_STATIC_DIR` 路径不存在），Go 会关闭 SPA 回退路由、服务仍可启动，但不提供 Web 页面。
+
+部署给用户的 Web 控制台必须带可见的 AGPL §13 对应源码入口（页脚或关于页指向 BeeHive 源码仓库）；交付前运行：
+
+```bash
+python scripts/qa/check_web_artifact.py --dir web/dist
+```
+
+该脚本只做文本级预检（`index.html`、本地资源引用按目录项大小写精确匹配、源码 URL 文本存在；`//host/...` 协议相对地址按外部链接处理），不检查页面渲染。**在 Windows 等大小写不敏感文件系统上运行通过不能证明 Linux 容器内资源大小写匹配**：最终必须在 Linux/大小写敏感存储上对实际部署的产物再跑预检，并在浏览器确认页脚可见。版本库当前不包含 Web 前端构建产物，镜像里也不包含，发布前需要另行交付并验证。

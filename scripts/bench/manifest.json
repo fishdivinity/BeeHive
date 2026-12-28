@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "name": "six-class-performance-gate",
+  "title": "BeeHive 六类核心路径性能对比（Python 上游 fbcd7d5 vs Go；相对性能目标：总指数 ≥100x、每类 ≥25x）",
+  "locked_at": "2026-12-22T10:50:00+08:00",
+  "locked_before_results": true,
+  "status": "manifest locked; no compliant two-sided measurement has been produced yet",
+  "gate": {
+    "per_class_min_index": 25.0,
+    "total_min_geomean": 100.0,
+    "classes": [
+      "sync_push",
+      "sync_full",
+      "write_batch_rename",
+      "stats_aggregate",
+      "csv_export",
+      "paged_read"
+    ],
+    "formula": "S_i(scale) = min(P95_python / P95_go, sat_go_per_vcpu / sat_python_per_vcpu); S_i = min over locked scales of S_i(scale); total = (prod_i S_i)^(1/6)",
+    "equivalence_required": true,
+    "max_request_errors": 0
+  },
+  "profiles": {
+    "gate": {
+      "gate_eligible": true,
+      "scales": [10000, 50000],
+      "quota_grid_vcpu": [1, 2, 4],
+      "concurrency_grid": [1, 8, 32],
+      "latency_point": {"quota_vcpu": 2, "concurrency": 1},
+      "latency_order": ["python", "go", "go", "python", "python", "go", "go", "python"],
+      "saturation_order": ["python", "go", "go", "python"],
+      "warmup_requests": 5,
+      "measure_requests": 30,
+      "bootstrap_samples": 2000,
+      "bootstrap_seed": 20261222
+    },
+    "baseline_go": {
+      "gate_eligible": false,
+      "note": "Go 单边回环 HTTP 基线/自检；不产生 S_i，不能用于 gate 阈值结论",
+      "scales": [10000],
+      "quota_grid_vcpu": [1, 2],
+      "concurrency_grid": [1, 8],
+      "latency_point": {"quota_vcpu": 2, "concurrency": 1},
+      "latency_order": ["go", "go"],
+      "saturation_order": ["go", "go"],
+      "warmup_requests": 5,
+      "measure_requests": 30,
+      "bootstrap_samples": 300,
+      "bootstrap_seed": 20261222
+    },
+    "smoke": {
+      "gate_eligible": false,
+      "note": "小数据集快速联动自检；不产生 gate 阈值结论",
+      "scales": [200],
+      "quota_grid_vcpu": [1],
+      "concurrency_grid": [1],
+      "latency_point": {"quota_vcpu": 1, "concurrency": 1},
+      "latency_order": ["python", "go", "go", "python"],
+      "saturation_order": ["python", "go", "go", "python"],
+      "warmup_requests": 1,
+      "measure_requests": 3,
+      "bootstrap_samples": 100,
+      "bootstrap_seed": 20261222
+    }
+  },
+  "seed": {
+    "seed": 20261221,
+    "method": "deterministic SHA-256 derived fields; no randomness",
+    "owner_email": "bench-owner@example.invalid",
+    "shared_email": "bench-shared@example.invalid",
+    "password": "BenchPassw0rd!bench",
+    "owner_device_id": "bench-device-owner-1",
+    "shared_device_id": "bench-device-shared-2",
+    "ledger_id": "BENCHL01",
+    "second_ledger_id": "BENCHL02",
+    "ledger_name": "Bench Ledger",
+    "ledger_currency": "CNY",
+    "month_start_day": 1,
+    "accounts": 6,
+    "category_roots": 20,
+    "category_children_per_root": 3,
+    "tags": 20,
+    "budgets": 8,
+    "push_batch_size": 500,
+    "attachment_refs": "every 11th transaction",
+    "happened_at_anchor": "2026-06-30T23:59:00+00:00",
+    "happened_at_step_minutes": 17
+  },
+  "workloads": [
+    {
+      "id": "sync_push",
+      "title": "批量同步入账",
+      "mutable": true,
+      "request": "POST /api/v1/sync/push",
+      "params": {
+        "changes_per_request": 25,
+        "return_results": false,
+        "entity_type": "transaction",
+        "action": "upsert",
+        "entity_sync_id_prefix": "bench-push-",
+        "happened_at_base": "2026-06-15T12:00:30+00:00",
+        "happened_at_step_minutes": 1
+      },
+      "equivalence": ["response semantic (accepted/rejected/conflict_count/results shape)", "post-run full snapshot + ledger stats fingerprint"]
+    },
+    {
+      "id": "sync_full",
+      "title": "全量快照",
+      "mutable": false,
+      "request": "GET /api/v1/sync/full?ledger_id=BENCHL01",
+      "params": {"ledger_id": "BENCHL01", "consume": "read full body and parse snapshot.payload.content JSON"},
+      "equivalence": ["response semantic after normalizing volatile server timestamp/user id", "post-run state unchanged"]
+    },
+    {
+      "id": "write_batch_rename",
+      "title": "批量写入/重命名级联",
+      "mutable": true,
+      "request": "mixed per sequence index (cycle 10): 6x POST /write/ledgers/BENCHL01/transactions/batch (5 items), 2x PATCH category rename cascade, 2x PATCH tag rename cascade",
+      "params": {
+        "cycle": 10,
+        "batch_items": 5,
+        "batch_positions": [0, 1, 2, 3, 4, 5],
+        "category_rename_positions": [6, 7],
+        "tag_rename_positions": [8, 9],
+        "auto_ai_tag": false,
+        "base_change_id": 0,
+        "category_rename_targets": "cat-r00..cat-r07 cycling in first-rename order (within one run each target at most once)",
+        "tag_rename_targets": "tag-00..tag-07 cycling in first-rename order (within one run each target at most once)",
+        "batch_category_ids": "expense cat-r08..cat-r15; income cat-r16..cat-r19 (disjoint from rename targets so concurrent rename/create is order-independent)",
+        "batch_tag_ids": "tag-10..tag-19 (disjoint from rename targets)",
+        "batch_happened_at_base": "2026-06-15T12:00:30+00:00",
+        "batch_happened_at_step_minutes": 1
+      },
+      "equivalence": ["response semantic (server timestamp/uuid normalized)", "post-run full snapshot + ledger stats fingerprint"]
+    },
+    {
+      "id": "stats_aggregate",
+      "title": "统计/净值/预算聚合",
+      "mutable": false,
+      "request": "round-robin per sequence index over 4 GET endpoints",
+      "params": {
+        "endpoints": [
+          "/api/v1/read/ledgers/BENCHL01/stats",
+          "/api/v1/read/workspace/analytics?scope=year&period=2026&metric=expense&ledger_id=BENCHL01&tz_offset_minutes=480",
+          "/api/v1/read/workspace/net-worth-history?ledger_id=BENCHL01&tz_offset_minutes=480",
+          "/api/v1/read/ledgers/BENCHL01/budgets/usage"
+        ]
+      },
+      "equivalence": ["response semantic for every sub-endpoint", "post-run state unchanged"]
+    },
+    {
+      "id": "csv_export",
+      "title": "CSV 导出",
+      "mutable": false,
+      "request": "GET /api/v1/read/workspace/transactions.csv?ledger_id=BENCHL01&lang=en&tz_offset_minutes=0&date_from=2024-01-01T00:00:00Z&date_to=2027-01-01T00:00:00Z",
+      "params": {"ledger_id": "BENCHL01", "lang": "en", "tz_offset_minutes": 0, "date_from": "2024-01-01T00:00:00Z", "date_to": "2027-01-01T00:00:00Z"},
+      "equivalence": ["exact UTF-8 body bytes and sha256", "Content-Type/Cache-Control/Content-Disposition semantic headers", "post-run state unchanged"]
+    },
+    {
+      "id": "paged_read",
+      "title": "大数据分页读",
+      "mutable": false,
+      "request": "GET /api/v1/read/workspace/transactions?ledger_id=BENCHL01&limit=50&offset=<deep offset>",
+      "params": {"ledger_id": "BENCHL01", "limit": 50, "offset_fractions": [0.0, 0.25, 0.5, 0.75], "offset_rounding": "floor(scale * fraction)"},
+      "equivalence": ["response semantic per request", "post-run state unchanged"]
+    }
+  ],
+  "resources": {
+    "fixed_machine_required": true,
+    "gate_prerequisites": [
+      "dedicated machine, no other load, fixed CPU frequency/temperature recorded",
+      "Python 3.12-slim runtime with upstream fbcd7d5 dependencies (venv outside third_party or pinned docker image)",
+      "requirements lock file generated and sha256 recorded in the generated benchmark report",
+      "server process pinned to quota vCPU set; load generator pinned to disjoint CPU set",
+      "same SQLite PRAGMAs on both sides: journal_mode=WAL, synchronous=NORMAL, busy_timeout=5000, foreign_keys=ON, cache_size=-64000",
+      "Go built with CGO_ENABLED=0, -trimpath, -ldflags '-s -w -buildid='; single uvicorn worker for Python",
+      "loopback 127.0.0.1 real TCP HTTP keep-alive; no proxy (http.client does not read proxy env)"
+    ],
+    "go_version": "1.27.5",
+    "go_build": "CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w -buildid= -X main.version=bench -X main.commit=<sha> -X main.buildTime=<utc>\" -o bin/beehive-bench ./cmd/beehive",
+    "python_image": "python:3.12-slim",
+    "python_image_digest": null,
+    "python_requirements_lock": "scripts/bench/python-requirements.lock.txt",
+    "python_requirements_source": "third_party/BeeCount-Cloud/requirements.txt at fbcd7d5",
+    "upstream_commit": "fbcd7d5",
+    "sqlite": {
+      "go_driver": "modernc.org/sqlite (pure Go, embedded SQLite version disclosed from go.mod at runtime)",
+      "python_driver": "SQLAlchemy 2.x + CPython sqlite3 (version disclosed from environment probe)",
+      "pragma": ["journal_mode=WAL", "synchronous=NORMAL", "busy_timeout=5000", "foreign_keys=ON", "cache_size=-64000"]
+    },
+    "go_max_open_conns": 1,
+    "python_workers": 1,
+    "server_env": {
+      "APP_ENV": "production",
+      "REGISTRATION_ENABLED": "true",
+      "ALLOW_APP_RW_SCOPES": "true",
+      "ACCESS_TOKEN_EXPIRE_MINUTES": "10080",
+      "RATE_LIMIT_MAX_REQUESTS": "1000000",
+      "RATE_LIMIT_WINDOW_SECONDS": "60",
+      "STRICT_BASE_CHANGE_ID": "false",
+      "BACKUP_SCHEDULER_ENABLED": "false",
+      "MCP_RECURRING_ENABLED": "false",
+      "EXCHANGE_RATE_PROXY_ENABLED": "false",
+      "SCHEDULER_TIMEZONE": "UTC",
+      "TZ": "UTC",
+      "CORS_ORIGINS": "http://127.0.0.1"
+    },
+    "client": {
+      "http": "Python stdlib http.client, HTTP/1.1 keep-alive, 127.0.0.1, no proxy",
+      "app_version_header": "4.1.0",
+      "client_type": "app"
+    }
+  },
+  "statistics": {
+    "percentile_method": "nearest-rank: sorted[ceil(p/100*n)-1], 1-based",
+    "latency_ratio": "pooled latency samples of all valid runs at latency_point (quota=2, concurrency=1) per class and scale; P95_python / P95_go",
+    "throughput": "successful measured requests / wall seconds of measured phase (first request dispatch to last response fully read)",
+    "saturation_rule": "for each side and quota: throughput_q = max over concurrency grid of median valid-run throughput; sat_per_vcpu = max over quota grid of throughput_q / quota; ratio = go_sat / python_sat",
+    "score_rule": "S_i(scale)=min(latency_ratio, saturation_ratio); S_i=min over locked scales; total=(prod over 6 classes S_i)^(1/6)",
+    "confidence_interval": "95% percentile bootstrap; latency ratio resamples pooled per-request latencies; saturation ratio resamples runs within each (quota, concurrency) point and recomputes the rule; B and seed per profile",
+    "invalid_run": "timeout, connection error, non-success HTTP status, malformed response, error count > 0, post-run state fingerprint mismatch, or startup failure invalidates the run; gate requires all planned runs valid"
+  },
+  "equivalence": {
+    "json_compare": "parsed JSON semantic compare preserving int/float, null vs missing, array order, string content; normalize volatile server_timestamp/snapshot.updated_at, server-assigned UUIDs and owner user id",
+    "csv_compare": "exact body bytes + sha256 + semantic headers (filename period is fixed by date_from/date_to)",
+    "state_fingerprint": "normalized /sync/full snapshot content digest + ledger stats digest; compared against Python reference for mutable classes and against template state for read-only classes; read-only SQLite PRAGMA integrity_check also recorded",
+    "run_isolation": "each run starts from a fresh copy of the per-implementation seeded template DB (seed done once via identical HTTP sequence on both sides)"
+  },
+  "exclusions": {
+    "excluded_from_100x_index": ["auth password hashing (PBKDF2, setup only)", "network/upstream HTTP", "external AI providers/embeddings", "exchange-rate upstream", "rclone/backups", "server startup/seed time"],
+    "non_regression_note": "excluded items are not in the 100x relative performance target index; no 100x claim covers them"
+  }
+}

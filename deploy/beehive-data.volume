@@ -1,0 +1,4 @@
+# 供 beehive.container 引用；Quadlet 生成 beehive-data-volume.service。
+# 空卷首次挂载时 Podman 会把镜像 /data（属主 65532:65532）复制进来。
+[Volume]
+VolumeName=beehive-data

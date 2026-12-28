@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # SHA-256 仓库需要 checkout@v7。
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v5
+        with:
+          # 与 Dockerfile builder 的 Go 版本保持一致；go.mod 只声明最低版本。
+          go-version: '1.27.5'
+          cache: true
+
+      - run: sh scripts/check-env.sh
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go run ./cmd/contractgen gen -check -spec internal/contract/spec/contract.json -out internal/contract
+      - run: go run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
+      - run: go run ./cmd/changelog check

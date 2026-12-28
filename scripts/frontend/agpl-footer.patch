@@ -1,0 +1,89 @@
+diff --git a/apps/web/src/components/AgplSourceLink.tsx b/apps/web/src/components/AgplSourceLink.tsx
+new file mode 100644
+index 0000000..ae6bb63
+--- /dev/null
++++ b/apps/web/src/components/AgplSourceLink.tsx
+@@ -0,0 +1,25 @@
++/**
++ * AGPL-3.0 §13 对应源码入口（BeeHive 构建补丁新增，不是上游文件）。
++ *
++ * 全站可见的页脚链接；指向 BeeHive 仓库，由 scripts/frontend/agpl-footer.patch 注入。
++ */
++export const BEEHIVE_SOURCE_URL = 'https://github.com/fishdivinity/BeeHive'
++
++export function AgplSourceLink({ className = '' }: { className?: string }) {
++  return (
++    <footer
++      data-beehive-agpl-source="true"
++      className={`py-4 text-center text-[11px] leading-relaxed text-muted-foreground ${className}`}
++    >
++      <span>BeeHive · AGPL-3.0 · </span>
++      <a
++        href={BEEHIVE_SOURCE_URL}
++        target="_blank"
++        rel="noopener noreferrer"
++        className="font-medium text-primary underline underline-offset-2 hover:text-primary/80"
++      >
++        BeeHive 源码 / Source Code
++      </a>
++    </footer>
++  )
++}
+diff --git a/apps/web/src/layout/AppLayout.tsx b/apps/web/src/layout/AppLayout.tsx
+index ceb9c6a..81ab419 100644
+--- a/apps/web/src/layout/AppLayout.tsx
++++ b/apps/web/src/layout/AppLayout.tsx
+@@ -1,5 +1,7 @@
+ import type { ReactNode } from 'react'
+ 
++import { AgplSourceLink } from '../components/AgplSourceLink'
++
+ type AppLayoutProps = {
+   header: ReactNode
+   children: ReactNode
+@@ -10,6 +12,7 @@ export function AppLayout({ header, children }: AppLayoutProps) {
+     <div className="min-h-screen bg-background text-foreground">
+       {header}
+       <main className="w-full px-4 pb-6 md:px-6">{children}</main>
++      <AgplSourceLink className="px-4 pb-24 md:pb-4" />
+     </div>
+   )
+ }
+diff --git a/apps/web/src/pages/LoginPage.tsx b/apps/web/src/pages/LoginPage.tsx
+index c633b74..4d9aa85 100644
+--- a/apps/web/src/pages/LoginPage.tsx
++++ b/apps/web/src/pages/LoginPage.tsx
+@@ -19,6 +19,7 @@ import {
+   ThemeToggle,
+   useT
+ } from '@beecount/ui'
++import { AgplSourceLink } from '../components/AgplSourceLink'
+ import { localizeError } from '../i18n/errors'
+ 
+ const HINT_DISMISSED_KEY = 'login_initial_password_hint_dismissed'
+@@ -79,7 +80,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
+   }
+ 
+   return (
+-    <div className="relative min-h-screen overflow-hidden bg-background text-foreground">
++    <div className="relative flex min-h-screen flex-col overflow-hidden bg-background text-foreground">
+       {/* 背景：品牌色渐变 + 两坨模糊光斑，给登录页一个有"场"的底色，不再是
+           纯平背景。dark mode 下依然好看因为用的是 hsl CSS 变量。 */}
+       <div
+@@ -101,7 +102,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
+         <ThemeToggle />
+       </div>
+ 
+-      <div className="relative mx-auto flex min-h-screen w-full max-w-6xl items-center justify-center px-4 py-10">
++      <div className="relative mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-4 py-10">
+         <div className="grid w-full gap-8 lg:grid-cols-[1fr_minmax(0,420px)] lg:items-center">
+           {/* 左：品牌叙事 */}
+           <div className="hidden space-y-6 lg:block">
+@@ -229,6 +230,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
+           </div>
+         </div>
+       </div>
++      <AgplSourceLink className="relative z-10 shrink-0" />
+     </div>
+   )
+ }
