@@ -1,0 +1,10 @@
+{
+ "generator": "internal/pyjson/testdata/gen_vectors.py",
+ "command": "python internal/pyjson/testdata/gen_vectors.py",
+ "python_version": "3.13.17",
+ "python_implementation": "cpython",
+ "float_repr_style": "short",
+ "count": 101,
+ "error_cases": 6,
+ "vectors_sha256": "2b0f59f716f3fecda45ab0a3f7c494ba6fc995d9c8a5ecb801b47ff7fee6bf8a"
+}

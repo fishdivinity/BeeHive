@@ -1,0 +1,1943 @@
+{
+  "schema_version": 2,
+  "endpoints": [
+    {
+      "id": "GET /healthz",
+      "method": "GET",
+      "path": "/healthz",
+      "scope": "public",
+      "level": "FROZEN",
+      "summary": "{\"status\":\"ok\"}；在根路径，不在 /api/v1 下"
+    },
+    {
+      "id": "GET /ready",
+      "method": "GET",
+      "path": "/ready",
+      "scope": "public",
+      "level": "COMPAT",
+      "summary": "执行 SELECT 1，返回 {\"status\":\"ready\"}"
+    },
+    {
+      "id": "GET /metrics",
+      "method": "GET",
+      "path": "/metrics",
+      "scope": "public",
+      "level": "COMPAT",
+      "summary": "Prometheus 文本"
+    },
+    {
+      "id": "GET /api/v1/version",
+      "method": "GET",
+      "path": "/api/v1/version",
+      "scope": "public",
+      "level": "FROZEN",
+      "summary": "{\"name\":\"BeeCount Cloud\",\"version\":\"x.y.z\",\"capabilities\":[]}，免认证"
+    },
+    {
+      "id": "GET /api/v1/web-config",
+      "method": "GET",
+      "path": "/api/v1/web-config",
+      "scope": "public",
+      "level": "FROZEN",
+      "summary": "{\"project_partnerships_enabled\": bool}，免认证（上游 07c4093 新增）"
+    },
+    {
+      "id": "GET /.well-known/oauth-protected-resource",
+      "method": "GET",
+      "path": "/.well-known/oauth-protected-resource",
+      "scope": "public",
+      "level": "FROZEN",
+      "summary": "RFC 9728，MCP 客户端握手必需"
+    },
+    {
+      "id": "GET /.well-known/oauth-protected-resource/{path:path}",
+      "method": "GET",
+      "path": "/.well-known/oauth-protected-resource/{path:path}",
+      "scope": "public",
+      "level": "FROZEN",
+      "summary": "同上（部分 SDK 变体）"
+    },
+    {
+      "id": "GET /ws",
+      "method": "GET",
+      "path": "/ws",
+      "scope": "any(app_write,web_write)",
+      "level": "FROZEN",
+      "summary": "WebSocket（无 /api/v1 前缀）"
+    },
+    {
+      "id": "POST /api/v1/mcp",
+      "method": "POST",
+      "path": "/api/v1/mcp",
+      "scope": "pat",
+      "level": "FROZEN",
+      "summary": "MCP Streamable HTTP；不能 307 重定向"
+    },
+    {
+      "id": "GET /api/v1/mcp",
+      "method": "GET",
+      "path": "/api/v1/mcp",
+      "scope": "pat",
+      "level": "FROZEN",
+      "summary": "MCP Streamable HTTP；不能 307 重定向"
+    },
+    {
+      "id": "DELETE /api/v1/mcp",
+      "method": "DELETE",
+      "path": "/api/v1/mcp",
+      "scope": "pat",
+      "level": "FROZEN",
+      "summary": "MCP Streamable HTTP；不能 307 重定向"
+    },
+    {
+      "id": "POST /api/v1/mcp/",
+      "method": "POST",
+      "path": "/api/v1/mcp/",
+      "scope": "pat",
+      "level": "FROZEN",
+      "summary": "MCP Streamable HTTP；不能 307 重定向"
+    },
+    {
+      "id": "GET /api/v1/mcp/",
+      "method": "GET",
+      "path": "/api/v1/mcp/",
+      "scope": "pat",
+      "level": "FROZEN",
+      "summary": "MCP Streamable HTTP；不能 307 重定向"
+    },
+    {
+      "id": "DELETE /api/v1/mcp/",
+      "method": "DELETE",
+      "path": "/api/v1/mcp/",
+      "scope": "pat",
+      "level": "FROZEN",
+      "summary": "MCP Streamable HTTP；不能 307 重定向"
+    },
+    {
+      "id": "GET /",
+      "method": "GET",
+      "path": "/",
+      "scope": "public",
+      "level": "COMPAT",
+      "summary": "SPA 静态兜底"
+    },
+    {
+      "id": "GET /{full_path:path}",
+      "method": "GET",
+      "path": "/{full_path:path}",
+      "scope": "public",
+      "level": "COMPAT",
+      "summary": "SPA 静态兜底"
+    },
+    {
+      "id": "POST /api/v1/auth/register",
+      "method": "POST",
+      "path": "/api/v1/auth/register",
+      "scope": "public",
+      "level": "FROZEN",
+      "response_schema": "AuthTokenResponse"
+    },
+    {
+      "id": "POST /api/v1/auth/login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "scope": "public",
+      "level": "FROZEN"
+    },
+    {
+      "id": "POST /api/v1/auth/refresh",
+      "method": "POST",
+      "path": "/api/v1/auth/refresh",
+      "scope": "public",
+      "level": "FROZEN",
+      "response_schema": "AuthTokenResponse"
+    },
+    {
+      "id": "POST /api/v1/auth/logout",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "scope": "authenticated",
+      "level": "COMPAT"
+    },
+    {
+      "id": "GET /api/v1/auth/2fa/status",
+      "method": "GET",
+      "path": "/api/v1/auth/2fa/status",
+      "scope": "authenticated",
+      "summary": "{enabled, enabled_at}"
+    },
+    {
+      "id": "POST /api/v1/auth/2fa/setup",
+      "method": "POST",
+      "path": "/api/v1/auth/2fa/setup",
+      "scope": "authenticated",
+      "summary": "{secret, qr_code_uri, expires_in:300}"
+    },
+    {
+      "id": "POST /api/v1/auth/2fa/confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/2fa/confirm",
+      "scope": "authenticated",
+      "summary": "{code} → {enabled:true, recovery_codes:[10 个]}（明文仅此一次）"
+    },
+    {
+      "id": "POST /api/v1/auth/2fa/verify",
+      "method": "POST",
+      "path": "/api/v1/auth/2fa/verify",
+      "scope": "public",
+      "summary": "{challenge_token, method:\"totp\"|\"recovery_code\", code, device_*} → AuthLoginResponse"
+    },
+    {
+      "id": "POST /api/v1/auth/2fa/disable",
+      "method": "POST",
+      "path": "/api/v1/auth/2fa/disable",
+      "scope": "authenticated",
+      "summary": "{password, code}"
+    },
+    {
+      "id": "POST /api/v1/auth/2fa/recovery-codes/regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/2fa/recovery-codes/regenerate",
+      "scope": "authenticated",
+      "summary": "{code} → {recovery_codes}"
+    },
+    {
+      "id": "GET /api/v1/devices",
+      "method": "GET",
+      "path": "/api/v1/devices",
+      "scope": "any(ops_write,app_write)",
+      "summary": "返回 DeviceOut[]；过滤 revoked_at IS NULL，排序 last_seen_at DESC"
+    },
+    {
+      "id": "POST /api/v1/devices/{device_id}/revoke",
+      "method": "POST",
+      "path": "/api/v1/devices/{device_id}/revoke",
+      "scope": "any(ops_write,app_write)",
+      "summary": "返回 {\"ok\":true,\"device_id\":…}；置 revoked_at 并撤销该 user+device 的全部未撤销 refresh token；404 Device not found"
+    },
+    {
+      "id": "GET /api/v1/notifications",
+      "method": "GET",
+      "path": "/api/v1/notifications",
+      "scope": "web_read",
+      "summary": "当前仍有效的个人通知数组；Cache-Control: no-store"
+    },
+    {
+      "id": "POST /api/v1/notifications/read",
+      "method": "POST",
+      "path": "/api/v1/notifications/read",
+      "scope": "web_write",
+      "summary": "204 空 body；只对当前可见且命中的通知写入回执"
+    },
+    {
+      "id": "GET /api/v1/devices/{device_id}/sync-health",
+      "method": "GET",
+      "path": "/api/v1/devices/{device_id}/sync-health",
+      "scope": "web_read",
+      "summary": "{device_id, device_name, failures:[SyncFailureDetail]}；仅本人未撤销设备，否则 404 Device not found"
+    },
+    {
+      "id": "POST /api/v1/sync/push",
+      "method": "POST",
+      "path": "/api/v1/sync/push",
+      "scope": "app_write",
+      "summary": "App 批量推送"
+    },
+    {
+      "id": "GET /api/v1/sync/pull",
+      "method": "GET",
+      "path": "/api/v1/sync/pull",
+      "scope": "any(app_write,web_read)",
+      "summary": "增量拉取"
+    },
+    {
+      "id": "GET /api/v1/sync/full",
+      "method": "GET",
+      "path": "/api/v1/sync/full",
+      "scope": "any(app_write,web_read)",
+      "summary": "全量 snapshot"
+    },
+    {
+      "id": "GET /api/v1/sync/ledgers",
+      "method": "GET",
+      "path": "/api/v1/sync/ledgers",
+      "scope": "any(app_write,web_read)",
+      "summary": "账本元信息列表"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}",
+      "scope": "any(web_read,app_write)",
+      "response_schema": "ReadLedgerDetailOut"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/stats",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/stats",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/transactions",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/transactions",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/accounts",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/accounts",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/annual-story",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/annual-story",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/categories",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/categories",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/tags",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/tags",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/budgets",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/budgets",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/ledgers/{ledger_external_id}/budgets/usage",
+      "method": "GET",
+      "path": "/api/v1/read/ledgers/{ledger_external_id}/budgets/usage",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/summary",
+      "method": "GET",
+      "path": "/api/v1/read/summary",
+      "scope": "any(web_read,app_write)",
+      "response_schema": "ReadSummaryOut"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/transactions",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/transactions",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/transactions.csv",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/transactions.csv",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/attachments",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/attachments",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/accounts",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/accounts",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/categories",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/categories",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/tags",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/tags",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/ledger-counts",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/ledger-counts",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/analytics",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/analytics",
+      "scope": "any(web_read,app_write)",
+      "response_schema": "WorkspaceAnalyticsOut"
+    },
+    {
+      "id": "GET /api/v1/read/workspace/net-worth-history",
+      "method": "GET",
+      "path": "/api/v1/read/workspace/net-worth-history",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/exchange-rate-overrides",
+      "method": "GET",
+      "path": "/api/v1/read/exchange-rate-overrides",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "GET /api/v1/read/exchange-rates",
+      "method": "GET",
+      "path": "/api/v1/read/exchange-rates",
+      "scope": "any(web_read,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "PATCH /api/v1/write/ledgers/{id}/meta",
+      "method": "PATCH",
+      "path": "/api/v1/write/ledgers/{id}/meta",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/write/ledgers/{id}",
+      "method": "DELETE",
+      "path": "/api/v1/write/ledgers/{id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers/{id}/transactions",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers/{id}/transactions",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "PATCH /api/v1/write/ledgers/{id}/transactions/{tx_id}",
+      "method": "PATCH",
+      "path": "/api/v1/write/ledgers/{id}/transactions/{tx_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/write/ledgers/{id}/transactions/{tx_id}",
+      "method": "DELETE",
+      "path": "/api/v1/write/ledgers/{id}/transactions/{tx_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers/{id}/transactions/batch",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers/{id}/transactions/batch",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers/{id}/transactions/batch/delete",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers/{id}/transactions/batch/delete",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers/{id}/accounts",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers/{id}/accounts",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "PATCH /api/v1/write/ledgers/{id}/accounts/{account_id}",
+      "method": "PATCH",
+      "path": "/api/v1/write/ledgers/{id}/accounts/{account_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/write/ledgers/{id}/accounts/{account_id}",
+      "method": "DELETE",
+      "path": "/api/v1/write/ledgers/{id}/accounts/{account_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers/{id}/categories",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers/{id}/categories",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "PATCH /api/v1/write/ledgers/{id}/categories/{category_id}",
+      "method": "PATCH",
+      "path": "/api/v1/write/ledgers/{id}/categories/{category_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/write/ledgers/{id}/categories/{category_id}",
+      "method": "DELETE",
+      "path": "/api/v1/write/ledgers/{id}/categories/{category_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers/{id}/tags",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers/{id}/tags",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "PATCH /api/v1/write/ledgers/{id}/tags/{tag_id}",
+      "method": "PATCH",
+      "path": "/api/v1/write/ledgers/{id}/tags/{tag_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/write/ledgers/{id}/tags/{tag_id}",
+      "method": "DELETE",
+      "path": "/api/v1/write/ledgers/{id}/tags/{tag_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/write/ledgers/{id}/budgets",
+      "method": "POST",
+      "path": "/api/v1/write/ledgers/{id}/budgets",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "PATCH /api/v1/write/ledgers/{id}/budgets/{budget_id}",
+      "method": "PATCH",
+      "path": "/api/v1/write/ledgers/{id}/budgets/{budget_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/write/ledgers/{id}/budgets/{budget_id}",
+      "method": "DELETE",
+      "path": "/api/v1/write/ledgers/{id}/budgets/{budget_id}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "PUT /api/v1/write/exchange-rate-overrides",
+      "method": "PUT",
+      "path": "/api/v1/write/exchange-rate-overrides",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/write/exchange-rate-overrides",
+      "method": "DELETE",
+      "path": "/api/v1/write/exchange-rate-overrides",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "POST /api/v1/attachments/upload",
+      "method": "POST",
+      "path": "/api/v1/attachments/upload",
+      "scope": "any(app_write,web_write)",
+      "summary": "multipart file + ledger_id；按 sha256 去重；上限 ATTACHMENT_MAX_UPLOAD_BYTES(64MiB)"
+    },
+    {
+      "id": "POST /api/v1/attachments/batch-exists",
+      "method": "POST",
+      "path": "/api/v1/attachments/batch-exists",
+      "scope": "any(app_write,web_write)",
+      "summary": "body {ledger_id, sha256_list} → {items:[{sha256, exists, file_id?, size?, mime_type?}]}"
+    },
+    {
+      "id": "POST /api/v1/attachments/category-icons/upload",
+      "method": "POST",
+      "path": "/api/v1/attachments/category-icons/upload",
+      "scope": "any(app_write,web_write)",
+      "summary": "分类自定义图标（user-global，attachment_kind='category_icon'，ledger_id=NULL）"
+    },
+    {
+      "id": "GET /api/v1/attachments/{file_id}",
+      "method": "GET",
+      "path": "/api/v1/attachments/{file_id}",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "下载；权限校验"
+    },
+    {
+      "id": "GET /api/v1/attachments/{file_id}/thumbnail",
+      "method": "GET",
+      "path": "/api/v1/attachments/{file_id}/thumbnail",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "缩略图 JPEG；最长边 ≤640、保持宽高比，权限同下载"
+    },
+    {
+      "id": "GET /api/v1/profile/me",
+      "method": "GET",
+      "path": "/api/v1/profile/me",
+      "scope": "any(app_write,web_read,web_write,ops_write)",
+      "summary": "UserProfileOut"
+    },
+    {
+      "id": "PATCH /api/v1/profile/me",
+      "method": "PATCH",
+      "path": "/api/v1/profile/me",
+      "scope": "any(app_write,web_write,ops_write)",
+      "summary": "部分更新，只更新非 null 字段；WS 推 profile_change"
+    },
+    {
+      "id": "POST /api/v1/profile/avatar",
+      "method": "POST",
+      "path": "/api/v1/profile/avatar",
+      "scope": "any(app_write,web_write,ops_write)",
+      "summary": "multipart 字段名 file；返回 {avatar_url, avatar_version}"
+    },
+    {
+      "id": "GET /api/v1/profile/avatar/{user_id}",
+      "method": "GET",
+      "path": "/api/v1/profile/avatar/{user_id}",
+      "scope": "public",
+      "summary": "读取头像，无任何鉴权（只有 get_db）"
+    },
+    {
+      "id": "POST /api/v1/profile/annual-reminder",
+      "method": "POST",
+      "path": "/api/v1/profile/annual-reminder",
+      "scope": "any(app_write,web_write)",
+      "summary": "年度提醒状态：body {action:status|claim|hide|view|mute|enable|undo, year:1901..9997}；返回 {granted, muted, shownYear, shownAt, viewedYear, hiddenYear}；单用户单行、App/Web 共享；Cache-Control: private, no-store"
+    },
+    {
+      "id": "POST /api/v1/profile/pats",
+      "method": "POST",
+      "path": "/api/v1/profile/pats",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "{name(1–128), scopes:[\"mcp:read\"|\"mcp:write\"](默认 [\"mcp:read\"]), expires_in_days(1–3650,默认 90,null=永不过期)} → 201 {id, name, token(明文仅此一次), prefix, scopes, expires_at, created_at}"
+    },
+    {
+      "id": "GET /api/v1/profile/pats",
+      "method": "GET",
+      "path": "/api/v1/profile/pats",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "PatListItem[]，created_at DESC，含已撤销行（只返回 prefix）"
+    },
+    {
+      "id": "PATCH /api/v1/profile/pats/{pat_id}",
+      "method": "PATCH",
+      "path": "/api/v1/profile/pats/{pat_id}",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "{name?, scopes?}；不允许改 expires_at；已撤销 → 409 Cannot edit a revoked token"
+    },
+    {
+      "id": "DELETE /api/v1/profile/pats/{pat_id}",
+      "method": "DELETE",
+      "path": "/api/v1/profile/pats/{pat_id}",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "204，物理删除（无 revoke 中间态）"
+    },
+    {
+      "id": "GET /api/v1/profile/mcp-calls",
+      "method": "GET",
+      "path": "/api/v1/profile/mcp-calls",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "手拼响应，见下"
+    },
+    {
+      "id": "POST /api/v1/ledgers/{ledger_external_id}/invites",
+      "method": "POST",
+      "path": "/api/v1/ledgers/{ledger_external_id}/invites",
+      "scope": "any(web_write,app_write)",
+      "summary": "body {role:\"editor\"=默认, expires_in_hours:1..168=24} → 201"
+    },
+    {
+      "id": "GET /api/v1/ledgers/{ledger_external_id}/invites",
+      "method": "GET",
+      "path": "/api/v1/ledgers/{ledger_external_id}/invites",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "只列未使用且未过期的邀请"
+    },
+    {
+      "id": "DELETE /api/v1/ledgers/{ledger_external_id}/invites/{code}",
+      "method": "DELETE",
+      "path": "/api/v1/ledgers/{ledger_external_id}/invites/{code}",
+      "scope": "any(web_write,app_write)",
+      "summary": "204；撤销 = 把 expires_at 置为当前时间（不物理删除，保留审计）"
+    },
+    {
+      "id": "POST /api/v1/invites/{code}/preview",
+      "method": "POST",
+      "path": "/api/v1/invites/{code}/preview",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "看邀请详情（不入账）"
+    },
+    {
+      "id": "POST /api/v1/invites/{code}/accept",
+      "method": "POST",
+      "path": "/api/v1/invites/{code}/accept",
+      "scope": "any(web_write,app_write)",
+      "summary": "接受 → 加入成员"
+    },
+    {
+      "id": "GET /api/v1/ledgers/{ledger_external_id}/members",
+      "method": "GET",
+      "path": "/api/v1/ledgers/{ledger_external_id}/members",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "任意成员可见；排序 joined_at ASC"
+    },
+    {
+      "id": "PATCH /api/v1/ledgers/{ledger_external_id}/members/{user_id}",
+      "method": "PATCH",
+      "path": "/api/v1/ledgers/{ledger_external_id}/members/{user_id}",
+      "scope": "any(web_write,app_write)",
+      "summary": "body {role:\"editor\"}；409 Owner cannot change own role; use transfer endpoint；404 Member not found；400 Unsupported role: X；WS 推 role_changed"
+    },
+    {
+      "id": "DELETE /api/v1/ledgers/{ledger_external_id}/members/{user_id}",
+      "method": "DELETE",
+      "path": "/api/v1/ledgers/{ledger_external_id}/members/{user_id}",
+      "scope": "any(web_write,app_write)",
+      "summary": "204；owner 可移除非 owner；任何人可移除自己；非 owner 移除他人 → 404（不泄露存在性）；409 Cannot remove owner; transfer ownership first；WS 推 removed（带 extra_user_ids=[被移除者]）"
+    },
+    {
+      "id": "POST /api/v1/ledgers/{ledger_external_id}/transfer",
+      "method": "POST",
+      "path": "/api/v1/ledgers/{ledger_external_id}/transfer",
+      "scope": "any(web_write,app_write)",
+      "summary": "body {new_owner_user_id(≥1)} → list[MemberOut]"
+    },
+    {
+      "id": "GET /api/v1/ledgers/{ledger_external_id}/shared-resources",
+      "method": "GET",
+      "path": "/api/v1/ledgers/{ledger_external_id}/shared-resources",
+      "scope": "any(app_write,web_read)",
+      "summary": "返回 {owner_user_id, categories[], accounts[], tags[]}"
+    },
+    {
+      "id": "GET /api/v1/ledgers/{ledger_external_id}/member-stats",
+      "method": "GET",
+      "path": "/api/v1/ledgers/{ledger_external_id}/member-stats",
+      "scope": "any(app_write,web_read)",
+      "summary": "查询参数 scope/period/tz_offset_minutes；按 created_by_user_id 聚合，跳过 transfer，排除 exclude_from_stats，读 COALESCE(native_amount, amount)；本期无记账的成员也返回 0 行；被踢但仍有交易的成员 role=\"removed\"；排序 (-expense, -income, -tx_count, user_id)"
+    },
+    {
+      "id": "GET /api/v1/ai/docs-index/status",
+      "method": "GET",
+      "path": "/api/v1/ai/docs-index/status",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "RAG 索引状态"
+    },
+    {
+      "id": "POST /api/v1/ai/ask",
+      "method": "POST",
+      "path": "/api/v1/ai/ask",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "文档问答（需 EMBEDDING_API_KEY，缺失 → 503 AI_EMBEDDING_UNAVAILABLE）"
+    },
+    {
+      "id": "POST /api/v1/ai/parse-tx-image",
+      "method": "POST",
+      "path": "/api/v1/ai/parse-tx-image",
+      "scope": "any(app_write,web_write)",
+      "summary": "图片记账（返回 image_id 供批量创建复用，有 TTL）"
+    },
+    {
+      "id": "POST /api/v1/ai/parse-tx-text",
+      "method": "POST",
+      "path": "/api/v1/ai/parse-tx-text",
+      "scope": "any(app_write,web_write)",
+      "summary": "文本记账"
+    },
+    {
+      "id": "POST /api/v1/ai/test-provider",
+      "method": "POST",
+      "path": "/api/v1/ai/test-provider",
+      "scope": "authenticated",
+      "summary": "测试用户配置的 LLM provider 连通性"
+    },
+    {
+      "id": "POST /api/v1/import/upload",
+      "method": "POST",
+      "path": "/api/v1/import/upload",
+      "scope": "any(web_write,app_write)",
+      "response_schema": "ImportSummary"
+    },
+    {
+      "id": "POST /api/v1/import/{token}/preview",
+      "method": "POST",
+      "path": "/api/v1/import/{token}/preview",
+      "scope": "any(web_write,app_write)",
+      "response_schema": "ImportSummary"
+    },
+    {
+      "id": "POST /api/v1/import/{token}/execute",
+      "method": "POST",
+      "path": "/api/v1/import/{token}/execute",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "DELETE /api/v1/import/{token}",
+      "method": "DELETE",
+      "path": "/api/v1/import/{token}",
+      "scope": "any(web_write,app_write)"
+    },
+    {
+      "id": "GET /api/v1/admin/users",
+      "method": "GET",
+      "path": "/api/v1/admin/users",
+      "scope": "all(admin,ops_write)",
+      "summary": "{total, items}；q 对 email 与 id 做 ilike；排序 created_at DESC, id DESC"
+    },
+    {
+      "id": "PATCH /api/v1/admin/users/{user_id}",
+      "method": "PATCH",
+      "path": "/api/v1/admin/users/{user_id}",
+      "scope": "all(admin,ops_write)",
+      "summary": "404 User not found；409 Email already in use；400 Cannot disable an admin user；无变化时整段跳过"
+    },
+    {
+      "id": "POST /api/v1/admin/users/{user_id}/password",
+      "method": "POST",
+      "path": "/api/v1/admin/users/{user_id}/password",
+      "scope": "all(admin,ops_write)",
+      "summary": "校验操作者自己的密码 → 401 Admin password mismatch；并撤销目标用户全部未撤销的 refresh token"
+    },
+    {
+      "id": "DELETE /api/v1/admin/users/{user_id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/users/{user_id}",
+      "scope": "all(admin,ops_write)",
+      "summary": "软删：is_enabled=False、is_admin=False，撤销 refresh token + 设备"
+    },
+    {
+      "id": "POST /api/v1/admin/users",
+      "method": "POST",
+      "path": "/api/v1/admin/users",
+      "scope": "all(admin,ops_write)",
+      "summary": "201；is_admin 被硬锁为 False（请求值仅记进审计的 requestedIsAdmin）"
+    },
+    {
+      "id": "GET /api/v1/admin/overview",
+      "method": "GET",
+      "path": "/api/v1/admin/overview",
+      "scope": "all(admin,ops_write)",
+      "summary": "{users_total, users_enabled_total, ledgers_total, transactions_total, accounts_total, categories_total, tags_total}"
+    },
+    {
+      "id": "GET /api/v1/admin/data-cleanup/scan",
+      "method": "GET",
+      "path": "/api/v1/admin/data-cleanup/scan",
+      "scope": "all(admin,ops_write)",
+      "summary": "扫描数据库孤儿、磁盘孤儿与同步孤儿，返回 {db_orphans, file_orphans, sync_orphans, total_count, total_size_bytes}"
+    },
+    {
+      "id": "POST /api/v1/admin/data-cleanup/clean",
+      "method": "POST",
+      "path": "/api/v1/admin/data-cleanup/clean",
+      "scope": "all(admin,ops_write)",
+      "summary": "未知 type → 400 unknown orphan type: X"
+    },
+    {
+      "id": "GET /api/v1/admin/health",
+      "method": "GET",
+      "path": "/api/v1/admin/health",
+      "scope": "ops_write",
+      "summary": "{status:\"ok\", db:\"connected\", online_ws_users, time}"
+    },
+    {
+      "id": "GET /api/v1/admin/rag/status",
+      "method": "GET",
+      "path": "/api/v1/admin/rag/status",
+      "scope": "ops_write",
+      "summary": "docs-refresh 服务的 as_dict()"
+    },
+    {
+      "id": "POST /api/v1/admin/rag/refresh",
+      "method": "POST",
+      "path": "/api/v1/admin/rag/refresh",
+      "scope": "all(admin,ops_write)",
+      "summary": "触发刷新并返回状态"
+    },
+    {
+      "id": "GET /api/v1/admin/devices/online",
+      "method": "GET",
+      "path": "/api/v1/admin/devices/online",
+      "scope": "ops_write",
+      "summary": "响应内 camelCase：{count, devices:[{id,name,platform,lastSeenAt}]}"
+    },
+    {
+      "id": "GET /api/v1/admin/devices",
+      "method": "GET",
+      "path": "/api/v1/admin/devices",
+      "scope": "ops_write",
+      "summary": "{total, items}"
+    },
+    {
+      "id": "GET /api/v1/admin/sync/errors",
+      "method": "GET",
+      "path": "/api/v1/admin/sync/errors",
+      "scope": "ops_write",
+      "summary": "响应内 camelCase：{count, items:[{id,action,metadata,createdAt}]}，取 audit_logs 中 action ∈ {sync_error, sync_conflict}，上限 200"
+    },
+    {
+      "id": "POST /api/v1/admin/backups/upload-db",
+      "method": "POST",
+      "path": "/api/v1/admin/backups/upload-db",
+      "scope": "any(ops_write,app_write)",
+      "summary": "见下方路径与错误"
+    },
+    {
+      "id": "POST /api/v1/admin/backups/upload-snapshot",
+      "method": "POST",
+      "path": "/api/v1/admin/backups/upload-snapshot",
+      "scope": "any(ops_write,app_write)",
+      "summary": "同上 + 写 backup_snapshots"
+    },
+    {
+      "id": "GET /api/v1/admin/backups/artifacts",
+      "method": "GET",
+      "path": "/api/v1/admin/backups/artifacts",
+      "scope": "any(ops_write,app_write)",
+      "summary": "按 Ledger.user_id == caller 过滤（owner 维度，非成员维度）"
+    },
+    {
+      "id": "POST /api/v1/admin/backups/create",
+      "method": "POST",
+      "path": "/api/v1/admin/backups/create",
+      "scope": "ops_write",
+      "summary": "取最新 entity_type='ledger_snapshot' AND action='upsert'；无则 404 No snapshot for ledger"
+    },
+    {
+      "id": "POST /api/v1/admin/backups/restore",
+      "method": "POST",
+      "path": "/api/v1/admin/backups/restore",
+      "scope": "ops_write",
+      "summary": "插 sync_changes（entity_sync_id='ledger_snapshot_restore'）+ snapshot_cache.invalidate + projection.rebuild_from_snapshot；WS 推 backup_restore"
+    },
+    {
+      "id": "GET /api/v1/admin/logs",
+      "method": "GET",
+      "path": "/api/v1/admin/logs",
+      "scope": "all(admin,ops_write)",
+      "summary": "{items, capacity, latest_seq}；无 ring buffer 时 capacity/latest_seq 为 0"
+    },
+    {
+      "id": "GET /api/v1/admin/debug/snapshot/{ledger_external_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/debug/snapshot/{ledger_external_id}",
+      "scope": "all(admin,ops_write)",
+      "summary": "手拼 snake_case 结构"
+    },
+    {
+      "id": "GET /api/v1/admin/backup/remotes",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/remotes",
+      "scope": "admin",
+      "summary": "自有行，id ASC"
+    },
+    {
+      "id": "POST /api/v1/admin/backup/remotes",
+      "method": "POST",
+      "path": "/api/v1/admin/backup/remotes",
+      "scope": "admin",
+      "summary": "201；body {name(1..64, ^[A-Za-z0-9_\\-]+$), backend_type(1..32), config:{str:str}={}, encrypted=false, age_passphrase?}"
+    },
+    {
+      "id": "PATCH /api/v1/admin/backup/remotes/{id}",
+      "method": "PATCH",
+      "path": "/api/v1/admin/backup/remotes/{id}",
+      "scope": "admin",
+      "summary": "{config?, age_passphrase?, encrypted?}"
+    },
+    {
+      "id": "DELETE /api/v1/admin/backup/remotes/{id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/backup/remotes/{id}",
+      "scope": "admin",
+      "summary": "204；被 schedule 引用 → 409 remote is referenced by schedule(s); detach them first"
+    },
+    {
+      "id": "GET /api/v1/admin/backup/remotes/{id}/reveal",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/remotes/{id}/reveal",
+      "scope": "admin",
+      "summary": "手拼响应 {id,name,backend_type,encrypted,config:{…明文…},age_passphrase}；age_passphrase 为实际存储值（无则 \"\"）"
+    },
+    {
+      "id": "POST /api/v1/admin/backup/remotes/{id}/test",
+      "method": "POST",
+      "path": "/api/v1/admin/backup/remotes/{id}/test",
+      "scope": "admin",
+      "summary": "{ok, error?, listing?}；错误含 SignatureDoesNotMatch 时追加 R2 排查提示"
+    },
+    {
+      "id": "GET /api/v1/admin/backup/rclone-config",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/rclone-config",
+      "scope": "admin",
+      "summary": "text/plain，Content-Disposition: attachment; filename=\"rclone.conf\""
+    },
+    {
+      "id": "GET /api/v1/admin/backup/schedules",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/schedules",
+      "scope": "admin",
+      "summary": "自有 schedule 数组，id ASC"
+    },
+    {
+      "id": "POST /api/v1/admin/backup/schedules",
+      "method": "POST",
+      "path": "/api/v1/admin/backup/schedules",
+      "scope": "admin",
+      "summary": "201；body {name(1..128), cron_expr(1..64), retention_days(1..3650,=30), include_attachments=true, enabled=true, remote_ids(≥1)}；cron 用 CronTrigger.from_crontab 校验 → 400 invalid cron: …"
+    },
+    {
+      "id": "PATCH /api/v1/admin/backup/schedules/{id}",
+      "method": "PATCH",
+      "path": "/api/v1/admin/backup/schedules/{id}",
+      "scope": "admin",
+      "summary": "更新字段；cron_expr 变更用 CronTrigger.from_crontab 校验 → 400 invalid cron: …，成功后 reload"
+    },
+    {
+      "id": "DELETE /api/v1/admin/backup/schedules/{id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/backup/schedules/{id}",
+      "scope": "admin",
+      "summary": "204；先显式删 M2M 行（M2M 外键为 RESTRICT）"
+    },
+    {
+      "id": "POST /api/v1/admin/backup/schedules/{id}/run-now",
+      "method": "POST",
+      "path": "/api/v1/admin/backup/schedules/{id}/run-now",
+      "scope": "admin",
+      "summary": "202，返回占位 BackupRunOut{id:0, status:\"running\", targets:[]}；真实工作在 daemon thread；无 remote → 400 schedule has no target remotes"
+    },
+    {
+      "id": "GET /api/v1/admin/backup/runs",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/runs",
+      "scope": "admin",
+      "summary": "?schedule_id\u0026limit=50\u0026offset=0 → {items, total}，id DESC；limit/offset 未做边界校验"
+    },
+    {
+      "id": "GET /api/v1/admin/backup/runs/{id}",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/runs/{id}",
+      "scope": "admin",
+      "summary": "404 run not found"
+    },
+    {
+      "id": "POST /api/v1/admin/backup/runs/{id}/prepare-restore",
+      "method": "POST",
+      "path": "/api/v1/admin/backup/runs/{id}/prepare-restore",
+      "scope": "admin",
+      "summary": "202；400 run status is X, not eligible for restore（仅 succeeded/partial）；409 restore for this run is already in progress；400 insufficient disk space: need ~N bytes, free M（需 2×bytes_total + 64MiB）"
+    },
+    {
+      "id": "GET /api/v1/admin/backup/restores",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/restores",
+      "scope": "admin",
+      "summary": "BackupRestoreListOut：{items}"
+    },
+    {
+      "id": "GET /api/v1/admin/backup/restores/{run_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/backup/restores/{run_id}",
+      "scope": "admin",
+      "summary": "BackupRestoreOut；404 restore not found"
+    },
+    {
+      "id": "DELETE /api/v1/admin/backup/restores/{run_id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/backup/restores/{run_id}",
+      "scope": "admin",
+      "summary": "204（无存在性/归属校验，不存在也 204）；409 cannot delete a restore that is still running"
+    }
+  ],
+  "error_rules": [
+    {
+      "token": "invalid token",
+      "code": "AUTH_INVALID_TOKEN"
+    },
+    {
+      "token": "insufficient scope",
+      "code": "AUTH_INSUFFICIENT_SCOPE"
+    },
+    {
+      "token": "invalid credentials",
+      "code": "AUTH_INVALID_CREDENTIALS"
+    },
+    {
+      "token": "email already exists",
+      "code": "AUTH_EMAIL_EXISTS"
+    },
+    {
+      "token": "user email exists",
+      "code": "USER_EMAIL_EXISTS"
+    },
+    {
+      "token": "user password too short",
+      "code": "USER_PASSWORD_TOO_SHORT"
+    },
+    {
+      "token": "cannot delete current admin user",
+      "code": "ADMIN_USER_DELETE_SELF_FORBIDDEN"
+    },
+    {
+      "token": "cannot delete last enabled admin user",
+      "code": "ADMIN_USER_DELETE_LAST_ADMIN_FORBIDDEN"
+    },
+    {
+      "token": "ledger not found",
+      "code": "LEDGER_NOT_FOUND"
+    },
+    {
+      "token": "ledger already exists",
+      "code": "LEDGER_ALREADY_EXISTS"
+    },
+    {
+      "token": "ledger name is required",
+      "code": "WRITE_VALIDATION_FAILED"
+    },
+    {
+      "token": "viewer cannot push changes",
+      "code": "SYNC_VIEWER_WRITE_FORBIDDEN"
+    },
+    {
+      "token": "no write access to ledger",
+      "code": "SYNC_LEDGER_WRITE_FORBIDDEN"
+    },
+    {
+      "token": "write conflict",
+      "code": "WRITE_CONFLICT"
+    },
+    {
+      "token": "write validation failed",
+      "code": "WRITE_VALIDATION_FAILED"
+    },
+    {
+      "token": "write role forbidden",
+      "code": "WRITE_ROLE_FORBIDDEN"
+    },
+    {
+      "token": "entity not found",
+      "code": "ENTITY_NOT_FOUND"
+    },
+    {
+      "token": "idempotency key reused with different payload",
+      "code": "IDEMPOTENCY_KEY_REUSED"
+    },
+    {
+      "token": "backup file is empty",
+      "code": "BACKUP_FILE_EMPTY"
+    },
+    {
+      "token": "backup upload too large",
+      "code": "BACKUP_UPLOAD_TOO_LARGE"
+    },
+    {
+      "token": "backup metadata must be valid json",
+      "code": "BACKUP_METADATA_INVALID"
+    },
+    {
+      "token": "backup metadata must be a json object",
+      "code": "BACKUP_METADATA_INVALID"
+    },
+    {
+      "token": "snapshot content is not valid json",
+      "code": "BACKUP_SNAPSHOT_INVALID"
+    },
+    {
+      "token": "snapshot content must be a json object",
+      "code": "BACKUP_SNAPSHOT_INVALID"
+    },
+    {
+      "token": "invalid device",
+      "code": "DEVICE_INVALID"
+    },
+    {
+      "token": "too many requests",
+      "code": "RATE_LIMITED"
+    },
+    {
+      "token": "refresh token expired",
+      "code": "AUTH_REFRESH_EXPIRED"
+    },
+    {
+      "token": "admin required",
+      "code": "ADMIN_FORBIDDEN"
+    },
+    {
+      "token": "attachment upload too large",
+      "code": "ATTACHMENT_UPLOAD_TOO_LARGE"
+    },
+    {
+      "token": "attachment file is empty",
+      "code": "ATTACHMENT_FILE_EMPTY"
+    },
+    {
+      "token": "attachment access forbidden",
+      "code": "ATTACHMENT_ACCESS_FORBIDDEN"
+    },
+    {
+      "token": "attachment write forbidden",
+      "code": "ATTACHMENT_WRITE_FORBIDDEN"
+    },
+    {
+      "token": "attachment not found",
+      "code": "ATTACHMENT_NOT_FOUND"
+    },
+    {
+      "token": "attachment file missing",
+      "code": "ATTACHMENT_FILE_MISSING"
+    },
+    {
+      "token": "profile avatar upload too large",
+      "code": "PROFILE_AVATAR_UPLOAD_TOO_LARGE"
+    },
+    {
+      "token": "profile avatar file is empty",
+      "code": "PROFILE_AVATAR_FILE_EMPTY"
+    },
+    {
+      "token": "profile avatar format invalid",
+      "code": "PROFILE_AVATAR_FORMAT_INVALID"
+    },
+    {
+      "token": "profile avatar not found",
+      "code": "PROFILE_AVATAR_NOT_FOUND"
+    }
+  ],
+  "status_codes": [
+    {
+      "status": 400,
+      "code": "BAD_REQUEST"
+    },
+    {
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "status": 409,
+      "code": "CONFLICT"
+    },
+    {
+      "status": 422,
+      "code": "VALIDATION_ERROR"
+    },
+    {
+      "status": 429,
+      "code": "RATE_LIMITED"
+    },
+    {
+      "status": 500,
+      "code": "INTERNAL_ERROR"
+    }
+  ],
+  "config_keys": [
+    {
+      "field": "app_name",
+      "env": "APP_NAME",
+      "default": "BeeCount Cloud",
+      "gotype": "string"
+    },
+    {
+      "field": "app_env",
+      "env": "APP_ENV",
+      "default": "development",
+      "gotype": "string"
+    },
+    {
+      "field": "api_prefix",
+      "env": "API_PREFIX",
+      "default": "/api/v1",
+      "gotype": "string"
+    },
+    {
+      "field": "web_static_dir",
+      "env": "WEB_STATIC_DIR",
+      "default": "/app/static",
+      "gotype": "string"
+    },
+    {
+      "field": "cloud_timezone",
+      "env": "TZ",
+      "default": "",
+      "note": "（上游 07c4093 新增；供 MCP 无偏移时间解析用）",
+      "gotype": "string"
+    },
+    {
+      "field": "project_partnerships_enabled",
+      "env": "PROJECT_PARTNERSHIPS_ENABLED",
+      "default": "true",
+      "note": "（上游 07c4093 新增；仅经 /web-config 外露）",
+      "gotype": "bool"
+    },
+    {
+      "field": "database_url",
+      "env": "DATABASE_URL",
+      "default": "sqlite:///./beecount.db",
+      "gotype": "string"
+    },
+    {
+      "field": "jwt_secret",
+      "env": "JWT_SECRET",
+      "default": "change-me-in-production-at-least-32-bytes",
+      "gotype": "string"
+    },
+    {
+      "field": "jwt_algorithm",
+      "env": "JWT_ALGORITHM",
+      "default": "HS256",
+      "gotype": "string"
+    },
+    {
+      "field": "access_token_expire_minutes",
+      "env": "ACCESS_TOKEN_EXPIRE_MINUTES",
+      "default": "60",
+      "gotype": "int"
+    },
+    {
+      "field": "refresh_token_expire_days",
+      "env": "REFRESH_TOKEN_EXPIRE_DAYS",
+      "default": "30",
+      "gotype": "int"
+    },
+    {
+      "field": "cors_origins",
+      "env": "CORS_ORIGINS",
+      "default": "http://localhost:8080,http://localhost:5173,http://localhost:3000",
+      "gotype": "string"
+    },
+    {
+      "field": "rate_limit_window_seconds",
+      "env": "RATE_LIMIT_WINDOW_SECONDS",
+      "default": "60",
+      "gotype": "int"
+    },
+    {
+      "field": "rate_limit_max_requests",
+      "env": "RATE_LIMIT_MAX_REQUESTS",
+      "default": "30",
+      "gotype": "int"
+    },
+    {
+      "field": "backup_storage_dir",
+      "env": "BACKUP_STORAGE_DIR",
+      "default": "./data/backups",
+      "gotype": "string"
+    },
+    {
+      "field": "backup_max_upload_bytes",
+      "env": "BACKUP_MAX_UPLOAD_BYTES",
+      "default": "67108864",
+      "note": "(64 MiB)",
+      "gotype": "int"
+    },
+    {
+      "field": "attachment_storage_dir",
+      "env": "ATTACHMENT_STORAGE_DIR",
+      "default": "./data/attachments",
+      "gotype": "string"
+    },
+    {
+      "field": "attachment_max_upload_bytes",
+      "env": "ATTACHMENT_MAX_UPLOAD_BYTES",
+      "default": "67108864",
+      "note": "(64 MiB)",
+      "gotype": "int"
+    },
+    {
+      "field": "rclone_config_path",
+      "env": "RCLONE_CONFIG_PATH",
+      "default": "./data/rclone.conf",
+      "gotype": "string"
+    },
+    {
+      "field": "rclone_binary",
+      "env": "RCLONE_BINARY",
+      "default": "rclone",
+      "gotype": "string"
+    },
+    {
+      "field": "backup_staging_dir",
+      "env": "BACKUP_STAGING_DIR",
+      "default": "./data/backup-staging",
+      "gotype": "string"
+    },
+    {
+      "field": "restore_dir",
+      "env": "RESTORE_DIR",
+      "default": "./data/restore",
+      "gotype": "string"
+    },
+    {
+      "field": "backup_scheduler_enabled",
+      "env": "BACKUP_SCHEDULER_ENABLED",
+      "default": "true",
+      "gotype": "bool"
+    },
+    {
+      "field": "scheduler_timezone",
+      "env": "SCHEDULER_TIMEZONE",
+      "default": "",
+      "note": "（空 → tzlocal）",
+      "gotype": "string"
+    },
+    {
+      "field": "device_online_window_minutes",
+      "env": "DEVICE_ONLINE_WINDOW_MINUTES",
+      "default": "10",
+      "gotype": "int"
+    },
+    {
+      "field": "allow_app_rw_scopes",
+      "env": "ALLOW_APP_RW_SCOPES",
+      "default": "true",
+      "gotype": "bool"
+    },
+    {
+      "field": "registration_enabled",
+      "env": "REGISTRATION_ENABLED",
+      "default": "false",
+      "gotype": "bool"
+    },
+    {
+      "field": "invite_share_origin",
+      "env": "INVITE_SHARE_ORIGIN",
+      "default": "https://count.beejz.com",
+      "gotype": "string"
+    },
+    {
+      "field": "invite_rate_limit_window_seconds",
+      "env": "INVITE_RATE_LIMIT_WINDOW_SECONDS",
+      "default": "60",
+      "gotype": "int"
+    },
+    {
+      "field": "invite_rate_limit_max_requests",
+      "env": "INVITE_RATE_LIMIT_MAX_REQUESTS",
+      "default": "10",
+      "gotype": "int"
+    },
+    {
+      "field": "invite_ip_rate_limit_max_requests",
+      "env": "INVITE_IP_RATE_LIMIT_MAX_REQUESTS",
+      "default": "30",
+      "gotype": "int"
+    },
+    {
+      "field": "invite_lockout_window_seconds",
+      "env": "INVITE_LOCKOUT_WINDOW_SECONDS",
+      "default": "900",
+      "gotype": "int"
+    },
+    {
+      "field": "invite_lockout_max_failures",
+      "env": "INVITE_LOCKOUT_MAX_FAILURES",
+      "default": "10",
+      "gotype": "int"
+    },
+    {
+      "field": "invite_ip_lockout_max_failures",
+      "env": "INVITE_IP_LOCKOUT_MAX_FAILURES",
+      "default": "30",
+      "gotype": "int"
+    },
+    {
+      "field": "invite_lockout_duration_seconds",
+      "env": "INVITE_LOCKOUT_DURATION_SECONDS",
+      "default": "900",
+      "gotype": "int"
+    },
+    {
+      "field": "strict_base_change_id",
+      "env": "STRICT_BASE_CHANGE_ID",
+      "default": "false",
+      "gotype": "bool"
+    },
+    {
+      "field": "totp_issuer_name",
+      "env": "TOTP_ISSUER_NAME",
+      "default": "BeeCount",
+      "gotype": "string"
+    },
+    {
+      "field": "totp_image_url",
+      "env": "TOTP_IMAGE_URL",
+      "default": "",
+      "gotype": "string"
+    },
+    {
+      "field": "embedding_base_url",
+      "env": "EMBEDDING_BASE_URL",
+      "default": "https://api.siliconflow.cn/v1",
+      "gotype": "string"
+    },
+    {
+      "field": "embedding_api_key",
+      "env": "EMBEDDING_API_KEY",
+      "default": "",
+      "gotype": "string"
+    },
+    {
+      "field": "embedding_model",
+      "env": "EMBEDDING_MODEL",
+      "default": "BAAI/bge-m3",
+      "gotype": "string"
+    },
+    {
+      "field": "embedding_timeout",
+      "env": "EMBEDDING_TIMEOUT",
+      "default": "10.0",
+      "gotype": "float64"
+    },
+    {
+      "field": "rag_index_cache_dir",
+      "env": "RAG_INDEX_CACHE_DIR",
+      "default": "./data/rag-index",
+      "gotype": "string"
+    },
+    {
+      "field": "rag_index_source_url",
+      "env": "RAG_INDEX_SOURCE_URL",
+      "default": "https://raw.githubusercontent.com/TNT-Likely/BeeCount-Website/main/data",
+      "gotype": "string"
+    },
+    {
+      "field": "rag_index_refresh_interval_seconds",
+      "env": "RAG_INDEX_REFRESH_INTERVAL_SECONDS",
+      "default": "21600",
+      "note": "（\u003c=0 关闭）",
+      "gotype": "int"
+    },
+    {
+      "field": "rag_index_refresh_timeout",
+      "env": "RAG_INDEX_REFRESH_TIMEOUT",
+      "default": "15.0",
+      "gotype": "float64"
+    },
+    {
+      "field": "ai_http_verify_ssl",
+      "env": "AI_HTTP_VERIFY_SSL",
+      "default": "true",
+      "gotype": "bool"
+    },
+    {
+      "field": "exchange_rate_proxy_enabled",
+      "env": "EXCHANGE_RATE_PROXY_ENABLED",
+      "default": "true",
+      "gotype": "bool"
+    },
+    {
+      "field": "exchange_rate_cache_ttl_hours",
+      "env": "EXCHANGE_RATE_CACHE_TTL_HOURS",
+      "default": "12",
+      "gotype": "int"
+    },
+    {
+      "field": "exchange_rate_upstream",
+      "env": "EXCHANGE_RATE_UPSTREAM",
+      "default": "",
+      "gotype": "string"
+    },
+    {
+      "field": "mcp_recurring_enabled",
+      "env": "MCP_RECURRING_ENABLED",
+      "default": "true",
+      "gotype": "bool"
+    }
+  ],
+  "client_breakages": [
+    {
+      "n": 1,
+      "behavior": "把 attachments: [] 规整成 null 或省略该键",
+      "consequence": "清空本地附件元数据"
+    },
+    {
+      "n": 2,
+      "behavior": "把 accountId: \"\" 规整成 null",
+      "consequence": "\"清空账户\"操作永久失效"
+    },
+    {
+      "n": 3,
+      "behavior": "/sync/push 因边界 LWW 误判拒绝变更",
+      "consequence": "客户端 markPushed 无条件执行 → 数据永久丢失"
+    },
+    {
+      "n": 4,
+      "behavior": "只认 Authorization 头、不认 WS 的 ?token=",
+      "consequence": "实时同步全废，客户端每 3s 无限重连"
+    },
+    {
+      "n": 5,
+      "behavior": "/version 要求鉴权",
+      "consequence": "App 连不上（配置页探针失败）"
+    },
+    {
+      "n": 6,
+      "behavior": "has_more=true 但 server_cursor 不前进",
+      "consequence": "pull 死循环"
+    },
+    {
+      "n": 7,
+      "behavior": "入站 updated_at 不做 now+5s clamp",
+      "consequence": "客户端时钟超前 → 它的变更永远赢 LWW"
+    },
+    {
+      "n": 8,
+      "behavior": "parent_sync_id 缺失且父分类晚于子分类到达",
+      "consequence": "子分类 parent_id 留空，需后续变更修复"
+    },
+    {
+      "n": 9,
+      "behavior": "budget.ledgerSyncId 不写进 snapshot / payload",
+      "consequence": "预算变更被整条跳过"
+    },
+    {
+      "n": 10,
+      "behavior": "ledger_id 被改名或改格式",
+      "consequence": "每台设备重新 fullPush + 重传全部附件"
+    },
+    {
+      "n": 11,
+      "behavior": "updated_by_device_id 不回声推送者 device_id",
+      "consequence": "自己推的变更被自己再应用一遍（浪费但无害）"
+    },
+    {
+      "n": 12,
+      "behavior": "空 type 或非 JSON 的 WS 帧",
+      "consequence": "被丢弃（无影响）"
+    },
+    {
+      "n": 13,
+      "behavior": "GET /read/exchange-rates 非 404 的其他错误码",
+      "consequence": "抛异常而不是回落公共汇率源"
+    },
+    {
+      "n": 14,
+      "behavior": "时间字段非 RFC 3339",
+      "consequence": "静默变 null（不报错），行为诡异难查"
+    },
+    {
+      "n": 15,
+      "behavior": "shared-resources 的 sync_id 为空",
+      "consequence": "该行被静默丢弃"
+    },
+    {
+      "n": 16,
+      "behavior": "服务端接受非法分类 upsert（空名、非法 kind/level/parent）并回 2xx",
+      "consequence": "客户端不解析 push 响应而标记已推送；脏分类留在云端，Web 分类页按 kind 分组抛 TypeError 整页白屏（上游 #126）"
+    }
+  ],
+  "merge_specs": [
+    {
+      "entity": "account",
+      "scope": "user",
+      "table": "user_account_projection",
+      "fields": [
+        {
+          "key": "syncId",
+          "column": "sync_id"
+        },
+        {
+          "key": "name",
+          "column": "name"
+        },
+        {
+          "key": "type",
+          "column": "account_type"
+        },
+        {
+          "key": "currency",
+          "column": "currency"
+        },
+        {
+          "key": "initialBalance",
+          "column": "initial_balance"
+        },
+        {
+          "key": "note",
+          "column": "note"
+        },
+        {
+          "key": "creditLimit",
+          "column": "credit_limit"
+        },
+        {
+          "key": "billingDay",
+          "column": "billing_day"
+        },
+        {
+          "key": "paymentDueDay",
+          "column": "payment_due_day"
+        },
+        {
+          "key": "billingDayRule",
+          "column": "billing_day_rule"
+        },
+        {
+          "key": "bankName",
+          "column": "bank_name"
+        },
+        {
+          "key": "cardLastFour",
+          "column": "card_last_four"
+        },
+        {
+          "key": "hidden",
+          "column": "hidden"
+        },
+        {
+          "key": "excludeFromTotal",
+          "column": "exclude_from_total"
+        }
+      ]
+    },
+    {
+      "entity": "category",
+      "scope": "user",
+      "table": "user_category_projection",
+      "fields": [
+        {
+          "key": "syncId",
+          "column": "sync_id"
+        },
+        {
+          "key": "name",
+          "column": "name"
+        },
+        {
+          "key": "kind",
+          "column": "kind"
+        },
+        {
+          "key": "level",
+          "column": "level"
+        },
+        {
+          "key": "sortOrder",
+          "column": "sort_order"
+        },
+        {
+          "key": "icon",
+          "column": "icon"
+        },
+        {
+          "key": "iconType",
+          "column": "icon_type"
+        },
+        {
+          "key": "customIconPath",
+          "column": "custom_icon_path"
+        },
+        {
+          "key": "iconCloudFileId",
+          "column": "icon_cloud_file_id"
+        },
+        {
+          "key": "iconCloudSha256",
+          "column": "icon_cloud_sha256"
+        },
+        {
+          "key": "parentName",
+          "column": "parent_name"
+        },
+        {
+          "key": "parentSyncId",
+          "column": "parent_sync_id"
+        }
+      ]
+    },
+    {
+      "entity": "tag",
+      "scope": "user",
+      "table": "user_tag_projection",
+      "fields": [
+        {
+          "key": "syncId",
+          "column": "sync_id"
+        },
+        {
+          "key": "name",
+          "column": "name"
+        },
+        {
+          "key": "color",
+          "column": "color"
+        }
+      ]
+    },
+    {
+      "entity": "exchange_rate_override",
+      "scope": "user",
+      "table": "user_exchange_rate_projection",
+      "fields": [
+        {
+          "key": "syncId",
+          "column": "sync_id"
+        },
+        {
+          "key": "baseCurrency",
+          "column": "base_currency"
+        },
+        {
+          "key": "quoteCurrency",
+          "column": "quote_currency"
+        },
+        {
+          "key": "rate",
+          "column": "rate"
+        },
+        {
+          "key": "updatedAt",
+          "column": "updated_at",
+          "transform": "iso"
+        }
+      ]
+    },
+    {
+      "entity": "transaction",
+      "scope": "ledger",
+      "table": "read_tx_projection",
+      "fields": [
+        {
+          "key": "syncId",
+          "column": "sync_id"
+        },
+        {
+          "key": "type",
+          "column": "tx_type"
+        },
+        {
+          "key": "amount",
+          "column": "amount"
+        },
+        {
+          "key": "happenedAt",
+          "column": "happened_at",
+          "transform": "iso"
+        },
+        {
+          "key": "note",
+          "column": "note"
+        },
+        {
+          "key": "categoryId",
+          "column": "category_sync_id"
+        },
+        {
+          "key": "categoryName",
+          "column": "category_name"
+        },
+        {
+          "key": "categoryKind",
+          "column": "category_kind"
+        },
+        {
+          "key": "accountId",
+          "column": "account_sync_id"
+        },
+        {
+          "key": "accountName",
+          "column": "account_name"
+        },
+        {
+          "key": "fromAccountId",
+          "column": "from_account_sync_id"
+        },
+        {
+          "key": "fromAccountName",
+          "column": "from_account_name"
+        },
+        {
+          "key": "toAccountId",
+          "column": "to_account_sync_id"
+        },
+        {
+          "key": "toAccountName",
+          "column": "to_account_name"
+        },
+        {
+          "key": "tags",
+          "column": "tags_csv"
+        },
+        {
+          "key": "tagIds",
+          "column": "tag_sync_ids_json",
+          "transform": "json"
+        },
+        {
+          "key": "attachments",
+          "column": "attachments_json",
+          "transform": "json"
+        },
+        {
+          "key": "txIndex",
+          "column": "tx_index"
+        },
+        {
+          "key": "createdByUserId",
+          "column": "created_by_user_id"
+        },
+        {
+          "key": "updatedByUserId",
+          "column": "last_edited_by_user_id"
+        },
+        {
+          "key": "excludeFromStats",
+          "column": "exclude_from_stats"
+        },
+        {
+          "key": "excludeFromBudget",
+          "column": "exclude_from_budget"
+        },
+        {
+          "key": "currencyCode",
+          "column": "currency_code"
+        },
+        {
+          "key": "nativeAmount",
+          "column": "native_amount"
+        }
+      ]
+    },
+    {
+      "entity": "budget",
+      "scope": "ledger",
+      "table": "read_budget_projection",
+      "fields": [
+        {
+          "key": "syncId",
+          "column": "sync_id"
+        },
+        {
+          "key": "type",
+          "column": "budget_type"
+        },
+        {
+          "key": "categoryId",
+          "column": "category_sync_id"
+        },
+        {
+          "key": "amount",
+          "column": "amount"
+        },
+        {
+          "key": "period",
+          "column": "period"
+        },
+        {
+          "key": "startDay",
+          "column": "start_day"
+        },
+        {
+          "key": "enabled",
+          "column": "enabled"
+        }
+      ]
+    }
+  ]
+}
