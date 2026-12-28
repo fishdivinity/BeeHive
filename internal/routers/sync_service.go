@@ -17,6 +17,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/auth"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/store"
 	syncengine "github.com/fishdivinity/beehive/internal/sync"
 )
@@ -30,15 +31,45 @@ type Sync struct {
 	logger *slog.Logger
 }
 
+// SyncOptions 是同步服务的可选依赖。
+type SyncOptions struct {
+	Metrics *httpx.Metrics
+}
+
+// SyncOption 配置同步服务构造。
+type SyncOption func(*SyncOptions)
+
+// WithSyncMetrics 注入指标注册表，用于载荷边界计数。
+func WithSyncMetrics(counter *httpx.Metrics) SyncOption {
+	return func(o *SyncOptions) {
+		if counter != nil {
+			o.Metrics = counter
+		}
+	}
+}
+
 // NewSync 构造同步服务；默认接入 SQL 回执存储与成员表访问。
-func NewSync(a *Auth, hub *WSHub) (*Sync, error) {
+func NewSync(a *Auth, hub *WSHub, opts ...SyncOption) (*Sync, error) {
 	if a == nil || a.st == nil {
 		return nil, errors.New("同步服务缺少认证/存储依赖")
 	}
 	if hub == nil {
 		hub = NewWSHub(nil)
 	}
-	engine, err := syncengine.New(a.st, syncengine.WithClock(a.now))
+	options := SyncOptions{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+	logger := loggingring.Named(a.logger, loggingring.NameSync)
+	var counter payload.Counter
+	if options.Metrics != nil {
+		counter = options.Metrics
+	}
+	engine, err := syncengine.New(a.st,
+		syncengine.WithClock(a.now),
+		syncengine.WithPayloadObserver(payload.NewObserver(logger, counter)))
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +78,7 @@ func NewSync(a *Auth, hub *WSHub) (*Sync, error) {
 		store:  a.st,
 		engine: engine,
 		hub:    hub,
-		logger: loggingring.Named(a.logger, loggingring.NameSync),
+		logger: logger,
 	}, nil
 }
 

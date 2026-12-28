@@ -125,7 +125,7 @@ func (s *Service) WorkspaceTransactions(
 		Items: []WorkspaceTransactionOut{}, Limit: limit, Offset: offset,
 	}
 	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledgers, err := loadLedgerViewsTx(ctx, tx, userID, filter.LedgerID)
+		ledgers, err := s.loadLedgerViewsTx(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}

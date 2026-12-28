@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fishdivinity/beehive/internal/httpx"
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -47,17 +48,28 @@ func WithRateCache(loader RateCacheLoader) Option {
 	}
 }
 
+// WithPayloadCodec 替换读取路径的载荷编解码器；默认是明文恒等实现。
+func WithPayloadCodec(codec payload.Codec) Option {
+	return func(s *Service) {
+		if codec != nil {
+			s.payloadCodec = codec
+		}
+	}
+}
+
 type Service struct {
-	db        DBTX
-	clock     func() time.Time
-	rateCache RateCacheLoader
+	db           DBTX
+	clock        func() time.Time
+	rateCache    RateCacheLoader
+	payloadCodec payload.Codec
 }
 
 func New(db DBTX, opts ...Option) *Service {
 	s := &Service{
-		db:        db,
-		clock:     func() time.Time { return time.Now().UTC() },
-		rateCache: loadCachedRatesTx,
+		db:           db,
+		clock:        func() time.Time { return time.Now().UTC() },
+		rateCache:    loadCachedRatesTx,
+		payloadCodec: payload.Identity(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -85,6 +97,11 @@ func loadCachedRatesTx(ctx context.Context, tx *sql.Tx, baseCurrency string) (ma
 
 func (s *Service) now() time.Time {
 	return s.clock().UTC()
+}
+
+// requireServerAggregation 在聚合查询前拒绝服务端无法解密的账本。
+func (s *Service) requireServerAggregation() error {
+	return payload.RequireAggregable(s.payloadCodec.Info().Mode)
 }
 
 func formatTime(t time.Time) string {
@@ -176,7 +193,7 @@ type ledgerView struct {
 	MemberCount    int
 }
 
-func loadLedgerViewsTx(ctx context.Context, tx *sql.Tx, userID, ledgerExternalID string) ([]ledgerView, error) {
+func (s *Service) loadLedgerViewsTx(ctx context.Context, tx *sql.Tx, userID, ledgerExternalID string) ([]ledgerView, error) {
 	query := `
 		SELECT l.id, l.user_id, l.external_id, l.name, l.currency, l.month_start_day, lm.role
 		FROM ledgers l
@@ -241,7 +258,7 @@ func loadLedgerViewsTx(ctx context.Context, tx *sql.Tx, userID, ledgerExternalID
 		if view.Role == "" {
 			view.Role = "owner"
 		}
-		view.Name, err = resolveLedgerNameTx(ctx, tx, view)
+		view.Name, err = resolveLedgerNameTx(ctx, tx, view, s.payloadCodec)
 		if err != nil {
 			return nil, err
 		}
@@ -259,8 +276,8 @@ func loadLedgerViewsTx(ctx context.Context, tx *sql.Tx, userID, ledgerExternalID
 	return out, nil
 }
 
-func requireLedgerTx(ctx context.Context, tx *sql.Tx, userID, externalID string) (*ledgerView, error) {
-	ledgers, err := loadLedgerViewsTx(ctx, tx, userID, externalID)
+func (s *Service) requireLedgerTx(ctx context.Context, tx *sql.Tx, userID, externalID string) (*ledgerView, error) {
+	ledgers, err := s.loadLedgerViewsTx(ctx, tx, userID, externalID)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +302,7 @@ func isLedgerDeletedTx(ctx context.Context, tx *sql.Tx, ledgerID string) (bool, 
 	return action.Valid && action.String == store.ActionDelete, nil
 }
 
-func resolveLedgerNameTx(ctx context.Context, tx *sql.Tx, ledger ledgerView) (string, error) {
+func resolveLedgerNameTx(ctx context.Context, tx *sql.Tx, ledger ledgerView, codec payload.Codec) (string, error) {
 	if trimmed := strings.TrimSpace(ledger.Name); trimmed != "" {
 		return trimmed, nil
 	}
@@ -295,9 +312,8 @@ func resolveLedgerNameTx(ctx context.Context, tx *sql.Tx, ledger ledgerView) (st
 		WHERE ledger_id = ? AND entity_type = 'ledger' AND action = 'upsert'
 		ORDER BY seq DESC LIMIT 1`, ledger.ID).Scan(&payloadText)
 	if err == nil {
-		var payload map[string]any
-		if json.Unmarshal([]byte(payloadText), &payload) == nil {
-			if name, ok := payload["ledgerName"].(string); ok {
+		if view, decodeErr := payload.DecodeStrictObject(codec, []byte(payloadText)); decodeErr == nil {
+			if name, ok := view.Fields()["ledgerName"].(string); ok {
 				if trimmed := strings.TrimSpace(name); trimmed != "" {
 					return trimmed, nil
 				}
@@ -313,10 +329,10 @@ func resolveLedgerNameTx(ctx context.Context, tx *sql.Tx, ledger ledgerView) (st
 		WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'upsert'
 		ORDER BY seq DESC LIMIT 1`, ledger.ID).Scan(&snapshotPayload)
 	if err == nil {
-		var payload map[string]any
-		if json.Unmarshal([]byte(snapshotPayload), &payload) == nil {
-			switch content := payload["content"].(type) {
+		if view, decodeErr := payload.DecodeStrictObject(codec, []byte(snapshotPayload)); decodeErr == nil {
+			switch content := view.Fields()["content"].(type) {
 			case string:
+				// content 是嵌套的快照文档；外层 ledger_snapshot 载荷已由 codec 解码。
 				var snapshot map[string]any
 				if json.Unmarshal([]byte(strings.TrimSpace(content)), &snapshot) == nil {
 					if name, ok := snapshot["ledgerName"].(string); ok {

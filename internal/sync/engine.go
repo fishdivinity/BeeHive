@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/store"
 	"github.com/google/uuid"
 )
@@ -185,6 +186,24 @@ func WithAccess(a Access) EngineOption {
 	}
 }
 
+// WithPayloadCodec 替换载荷编解码器；默认是明文恒等实现。
+func WithPayloadCodec(codec payload.Codec) EngineOption {
+	return func(e *Engine) {
+		if codec != nil {
+			e.codec = codec
+		}
+	}
+}
+
+// WithPayloadObserver 注入编解码边界观测器；nil 表示不记录。
+func WithPayloadObserver(observer *payload.Observer) EngineOption {
+	return func(e *Engine) {
+		if observer != nil {
+			e.observer = observer
+		}
+	}
+}
+
 // WithTransactionMovedChecker 接入 TransactionMoveRetirement 表后的判定钩子。
 func WithTransactionMovedChecker(fn func(ctx context.Context, tx *sql.Tx, ledgerID, syncID string) (bool, error)) EngineOption {
 	return func(e *Engine) { e.movedTransactions = fn }
@@ -199,6 +218,8 @@ type Engine struct {
 	writeMu           sync.Mutex
 	movedTransactions func(ctx context.Context, tx *sql.Tx, ledgerID, syncID string) (bool, error)
 	snapshotCache     *snapshotCache
+	codec             payload.Codec
+	observer          *payload.Observer
 }
 
 func New(st *store.Store, opts ...EngineOption) (*Engine, error) {
@@ -214,6 +235,7 @@ func New(st *store.Store, opts ...EngineOption) (*Engine, error) {
 		receipts:      sqlReceiptStore{},
 		access:        ledgerMemberAccess{},
 		snapshotCache: newSnapshotCache(128),
+		codec:         payload.Identity(),
 	}
 	for _, opt := range opts {
 		opt(e)

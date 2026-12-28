@@ -231,6 +231,7 @@ func (s *Service) UploadDB(ctx context.Context, actor *store.User, ledgerExterna
 	return &BackupArtifactUploadOut{BackupArtifactOut: base, SnapshotID: nil}, nil
 }
 
+// 备份快照是保持字段插入序的 JSON 文档，不是实体载荷；按有序对象读写以保持格式与字节布局。
 func normalizeSnapshotPayload(payload, metadata pyjson.Object) (pyjson.Object, error) {
 	var normalized pyjson.Object
 	if rawContent, ok := payload.Get("content"); ok {

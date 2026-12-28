@@ -1,15 +1,12 @@
 package sync
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -194,32 +191,4 @@ func latestChangeFor(ctx context.Context, tx *sql.Tx, scope, scopeKey, ledgerID,
 	}
 	row.UpdatedAt = t
 	return &row, nil
-}
-
-func decodePayload(raw []byte) (map[string]any, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return map[string]any{}, nil
-	}
-	var out map[string]any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&out); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrMalformedPayload, err)
-	}
-	if out == nil {
-		out = map[string]any{}
-	}
-	// 保留 json.Number：pyjson 按 json.loads→dumps 规范化，整数/浮点字面量不丢类型。
-	return out, nil
-}
-
-func encodePayload(payload map[string]any) ([]byte, error) {
-	if payload == nil {
-		payload = map[string]any{}
-	}
-	b, err := pyjson.Dumps(payload)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrMalformedPayload, err)
-	}
-	return b, nil
 }

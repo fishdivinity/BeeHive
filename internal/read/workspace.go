@@ -19,8 +19,8 @@ func validateTZOffsetMinutes(value int) error {
 	return nil
 }
 
-func loadVisibleLedgerIDs(ctx context.Context, tx *sql.Tx, userID, ledgerID string) ([]ledgerView, []string, error) {
-	ledgers, err := loadLedgerViewsTx(ctx, tx, userID, ledgerID)
+func (s *Service) loadVisibleLedgerIDs(ctx context.Context, tx *sql.Tx, userID, ledgerID string) ([]ledgerView, []string, error) {
+	ledgers, err := s.loadLedgerViewsTx(ctx, tx, userID, ledgerID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -46,6 +46,9 @@ func loadUserEmailTx(ctx context.Context, tx *sql.Tx, userID string) (*string, e
 func (s *Service) WorkspaceAnalytics(
 	ctx context.Context, userID string, filter AnalyticsFilter,
 ) (WorkspaceAnalyticsOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return WorkspaceAnalyticsOut{}, err
+	}
 	if filter.Scope == "" {
 		filter.Scope = aggregate.ScopeMonth
 	}
@@ -63,7 +66,7 @@ func (s *Service) WorkspaceAnalytics(
 	now := s.now()
 	var out WorkspaceAnalyticsOut
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledgers, ledgerIDs, err := loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
+		ledgers, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}
@@ -139,6 +142,9 @@ func (s *Service) WorkspaceAnalytics(
 func (s *Service) WorkspaceAccounts(
 	ctx context.Context, userID string, filter WorkspaceListFilter,
 ) ([]WorkspaceAccountOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return nil, err
+	}
 	limit, err := resolveLimit(filter.Limit, 500, 5000)
 	if err != nil {
 		return nil, err
@@ -149,7 +155,7 @@ func (s *Service) WorkspaceAccounts(
 	offset := filter.Offset
 	out := make([]WorkspaceAccountOut, 0)
 	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledgers, ledgerIDs, err := loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
+		ledgers, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}
@@ -328,7 +334,7 @@ func (s *Service) WorkspaceCategories(
 	offset := filter.Offset
 	out := make([]WorkspaceCategoryOut, 0)
 	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		_, ledgerIDs, err := loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
+		_, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}
@@ -470,6 +476,9 @@ func (s *Service) WorkspaceCategories(
 func (s *Service) WorkspaceTags(
 	ctx context.Context, userID string, filter WorkspaceListFilter,
 ) ([]WorkspaceTagOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return nil, err
+	}
 	limit, err := resolveLimit(filter.Limit, 500, 5000)
 	if err != nil {
 		return nil, err
@@ -480,7 +489,7 @@ func (s *Service) WorkspaceTags(
 	offset := filter.Offset
 	out := make([]WorkspaceTagOut, 0)
 	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		_, ledgerIDs, err := loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
+		_, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}
@@ -601,10 +610,13 @@ func (s *Service) WorkspaceTags(
 func (s *Service) WorkspaceLedgerCounts(
 	ctx context.Context, userID string, filter LedgerCountsFilter,
 ) (WorkspaceLedgerCountsOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return WorkspaceLedgerCountsOut{}, err
+	}
 	var out WorkspaceLedgerCountsOut
 	now := s.now()
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		_, ledgerIDs, err := loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
+		_, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}
@@ -678,13 +690,16 @@ func (s *Service) WorkspaceLedgerCounts(
 func (s *Service) NetWorthHistory(
 	ctx context.Context, userID string, filter NetWorthFilter,
 ) (NetWorthHistoryOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return NetWorthHistoryOut{}, err
+	}
 	if err := validateTZOffsetMinutes(filter.TZOffsetMinutes); err != nil {
 		return NetWorthHistoryOut{}, err
 	}
 	now := s.now()
 	out := NetWorthHistoryOut{Series: []NetWorthHistorySeriesItemOut{}}
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledgers, ledgerIDs, err := loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
+		ledgers, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}

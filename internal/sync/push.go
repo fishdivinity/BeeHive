@@ -288,7 +288,7 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 			if !isUser {
 				ext = ledger.ExternalID
 			}
-			winner, err := winnerForStoredChange(ctx, tx, latest, ext)
+			winner, err := e.winnerForStoredChange(ctx, tx, latest, ext)
 			if err != nil {
 				return out, err
 			}
@@ -318,7 +318,7 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 				out.result.ChangeID = &cid
 				sample.ExistingChangeID = &cid
 				if returnResults && latest.Action == ActionDelete {
-					winner, err := winnerForStoredChange(ctx, tx, latest, ledger.ExternalID)
+					winner, err := e.winnerForStoredChange(ctx, tx, latest, ledger.ExternalID)
 					if err != nil {
 						return out, err
 					}
@@ -351,7 +351,7 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 			}
 			payload = merged
 		} else {
-			base, err := mergedPayloadForStoredChange(ctx, tx, latest)
+			base, err := e.mergedPayloadForStoredChange(ctx, tx, latest)
 			if err != nil {
 				return out, err
 			}
@@ -417,7 +417,7 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 				if !isUser {
 					ext = ledger.ExternalID
 				}
-				winner, err := winnerForStoredChange(ctx, tx, latest, ext)
+				winner, err := e.winnerForStoredChange(ctx, tx, latest, ext)
 				if err != nil {
 					return out, err
 				}
@@ -505,7 +505,7 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 		payload = updatedPayload
 		effective = normalized
 	}
-	payloadBytes, err := encodePayload(payload)
+	payloadBytes, err := e.encodePayload(payload)
 	if err != nil {
 		return out, err
 	}
@@ -631,7 +631,7 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 				out.sharedEvent = newSharedEvent(change, eventPayload)
 			}
 		}
-		winner, err := winnerForStoredChange(ctx, tx, &row, ext)
+		winner, err := e.winnerForStoredChange(ctx, tx, &row, ext)
 		if err != nil {
 			return out, err
 		}

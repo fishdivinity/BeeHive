@@ -16,6 +16,7 @@ import (
 
 	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/loggingring"
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/rates"
 	"github.com/fishdivinity/beehive/internal/store"
@@ -50,6 +51,7 @@ type Engine struct {
 	logger             *slog.Logger
 	imageCache         ImageCache
 	attachmentResolver AttachmentResolver
+	observer           *payload.Observer
 }
 
 // RateLookup 是写路径的汇率查询消费方接口；Proxy.Rates 提供共享缓存结果。
@@ -121,6 +123,15 @@ func WithLogger(logger *slog.Logger) Option {
 	return func(e *Engine) {
 		if logger != nil {
 			e.logger = logger
+		}
+	}
+}
+
+// WithPayloadObserver 注入写路径载荷边界观测器；nil 表示不记录。
+func WithPayloadObserver(observer *payload.Observer) Option {
+	return func(e *Engine) {
+		if observer != nil {
+			e.observer = observer
 		}
 	}
 }
@@ -248,7 +259,11 @@ type execRequest struct {
 // execute 是 Web 写的唯一事务入口：
 // 锁 → 事务内解析账本/角色 → 清理过期回执 → 查幂等回执/比对指纹 →
 // strict base 校验 → 业务写入（事件+投影+实体+回执同事务）→ 提交。
-func (e *Engine) execute(ctx context.Context, req execRequest) (replayable, error) {
+func (e *Engine) execute(ctx context.Context, req execRequest) (result replayable, err error) {
+	started := time.Now()
+	defer func() {
+		e.observer.Observe(payload.OpWrite, payload.CurrentInfo(), payload.Classify(err), time.Since(started))
+	}()
 	sc := req.scope
 	if strings.TrimSpace(sc.UserID) == "" {
 		return nil, &ValidationError{Message: "user id is required"}
@@ -272,8 +287,6 @@ func (e *Engine) execute(ctx context.Context, req execRequest) (replayable, erro
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 
-	var result replayable
-	var err error
 	var committedCollector *attach.GCCollector
 	for attempt := range 10 {
 		now := e.now()

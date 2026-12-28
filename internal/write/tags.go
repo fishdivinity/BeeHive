@@ -563,6 +563,10 @@ func (e *Engine) DeleteTag(ctx context.Context, sc Scope, tagID string) (*Commit
 			if err != nil {
 				return nil, err
 			}
+			raw, err := emptyWirePayload()
+			if err != nil {
+				return nil, &UnexpectedError{Err: err}
+			}
 			change := store.Change{
 				Scope:             store.ScopeUser,
 				ScopeKey:          sc.UserID,
@@ -570,7 +574,7 @@ func (e *Engine) DeleteTag(ctx context.Context, sc Scope, tagID string) (*Commit
 				EntityType:        "tag",
 				EntitySyncID:      tagID,
 				Action:            store.ActionDelete,
-				Payload:           []byte("{}"),
+				Payload:           raw,
 				UpdatedAt:         now,
 				UpdatedByDeviceID: new(sc.DeviceID),
 				UpdatedByUserID:   new(sc.UserID),

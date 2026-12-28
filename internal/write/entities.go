@@ -111,6 +111,10 @@ func emitUserEntityDelete(ctx context.Context, tx *sql.Tx, userID, entityType, s
 			return 0, &UnexpectedError{Err: err}
 		}
 	}
+	raw, err := emptyWirePayload()
+	if err != nil {
+		return 0, &UnexpectedError{Err: err}
+	}
 	seq, err := appendChange(ctx, tx, &store.Change{
 		Scope:             store.ScopeUser,
 		ScopeKey:          userID,
@@ -118,7 +122,7 @@ func emitUserEntityDelete(ctx context.Context, tx *sql.Tx, userID, entityType, s
 		EntityType:        entityType,
 		EntitySyncID:      syncID,
 		Action:            store.ActionDelete,
-		Payload:           []byte("{}"),
+		Payload:           raw,
 		UpdatedAt:         now,
 		UpdatedByDeviceID: new(deviceID),
 		UpdatedByUserID:   new(userID),
@@ -178,6 +182,10 @@ func emitLedgerEntityUpsertWire(ctx context.Context, tx *sql.Tx, ledger *ledgerR
 
 func emitLedgerEntityDelete(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, entityType, syncID, deviceID, actorID string, now time.Time) (int64, error) {
 	lid := ledger.ID
+	raw, err := emptyWirePayload()
+	if err != nil {
+		return 0, &UnexpectedError{Err: err}
+	}
 	seq, err := appendChange(ctx, tx, &store.Change{
 		Scope:             store.ScopeLedger,
 		ScopeKey:          ledger.ID,
@@ -186,7 +194,7 @@ func emitLedgerEntityDelete(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, 
 		EntityType:        entityType,
 		EntitySyncID:      syncID,
 		Action:            store.ActionDelete,
-		Payload:           []byte("{}"),
+		Payload:           raw,
 		UpdatedAt:         now,
 		UpdatedByDeviceID: new(deviceID),
 		UpdatedByUserID:   new(actorID),

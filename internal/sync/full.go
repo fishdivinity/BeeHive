@@ -75,6 +75,8 @@ func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*Fu
 		if err != nil {
 			return err
 		}
+		// 快照是服务端生成、需要保持字段插入序的完整文档，不是实体载荷字节；
+		// 实体载荷的编解码边界只包 change_log/entity 的载荷。
 		opts := pyjson.DefaultOptions()
 		opts.EnsureASCII = false
 		content, err := pyjson.Marshal(snapshot, opts)

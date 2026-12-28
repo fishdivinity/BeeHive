@@ -126,7 +126,7 @@ func (e *Engine) Pull(ctx context.Context, req PullRequest) (*PullResponse, erro
 			if r.seq > perLedger[outLedger] {
 				perLedger[outLedger] = r.seq
 			}
-			payload, err := decodePayload([]byte(r.payload))
+			payload, err := e.decodePayload([]byte(r.payload))
 			if err != nil {
 				return err
 			}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	payloadpkg "github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -217,8 +218,10 @@ func (s *Service) toolListChanges(ctx context.Context, call *ToolCall) (any, err
 		}
 		updated, _ := parseStoredTime(stamp)
 		var payloadValue any
-		if err := decodeJSONUseNumber([]byte(payload), &payloadValue); err != nil {
+		if value, err := payloadpkg.DecodeValue(payloadpkg.Identity(), []byte(payload)); err != nil {
 			payloadValue = nil
+		} else {
+			payloadValue = value
 		}
 		if !isOwner && entityType == "account" {
 			if original, ok := payloadValue.(map[string]any); ok {

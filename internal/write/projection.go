@@ -15,6 +15,7 @@ import (
 
 	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/contract"
+	payloadpkg "github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
@@ -833,7 +834,12 @@ func finiteFloat(f float64) float64 {
 }
 
 func encodeWirePayload(payload map[string]any) ([]byte, error) {
-	return pyjson.Dumps(payload)
+	return payloadpkg.EncodeFields(payload)
+}
+
+// emptyWirePayload 编码 delete 事件的固定空对象，复用统一编码边界。
+func emptyWirePayload() ([]byte, error) {
+	return encodeWirePayload(map[string]any{})
 }
 
 // TagsCSVValue 是 write 与 sync 共用的 tags 列转换：空数组/空白串统一 NULL。

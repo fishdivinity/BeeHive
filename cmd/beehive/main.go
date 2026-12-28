@@ -24,10 +24,12 @@ import (
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/ragdocs"
 	"github.com/fishdivinity/beehive/internal/rates"
 	"github.com/fishdivinity/beehive/internal/read"
 	"github.com/fishdivinity/beehive/internal/routers"
+	"github.com/fishdivinity/beehive/internal/store"
 )
 
 // 构建期注入，见 Makefile 与 Dockerfile 的 -ldflags。
@@ -193,6 +195,7 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 		defer stopMCP()
 	}
 
+	payloadInfo := payload.CurrentInfo()
 	logger.Info("启动",
 		"app", cfg.AppName,
 		"env", cfg.AppEnv,
@@ -200,6 +203,9 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 		"commit", commit,
 		"build_time", buildTime,
 		"go_version", info.GoVersion,
+		"schema_version", store.SchemaVersion(),
+		"payload_mode", payloadInfo.Mode,
+		"payload_envelope_version", payloadInfo.EnvelopeVersion,
 		"listen", listen,
 		"data_dir", config.DataDir(),
 		"database", dbPath,

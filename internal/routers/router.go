@@ -103,7 +103,7 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 	}
 	syncSvc := opts.Sync
 	if syncSvc == nil {
-		syncSvc, err = NewSync(opts.Auth, hub)
+		syncSvc, err = NewSync(opts.Auth, hub, WithSyncMetrics(opts.Deps.Metrics))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -128,7 +128,7 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 	}
 	writeSvc := opts.Write
 	if writeSvc == nil {
-		writeSvc, err = NewWrite(opts.Auth, hub, WithWriteImageCache(imageCache))
+		writeSvc, err = NewWrite(opts.Auth, hub, WithWriteImageCache(imageCache), WithWriteMetrics(opts.Deps.Metrics))
 		if err != nil {
 			return nil, nil, err
 		}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
@@ -1002,6 +1003,10 @@ func deleteOrphanCategory(ctx context.Context, tx *sql.Tx, r OrphanRecord, actor
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("分类已变化、父分类删除未确认或仍有引用，请重新扫描")
 	}
+	deletePayload, err := payload.EncodeFields(nil)
+	if err != nil {
+		return err
+	}
 	change := &store.Change{
 		Scope:             store.ScopeUser,
 		ScopeKey:          userID,
@@ -1009,7 +1014,7 @@ func deleteOrphanCategory(ctx context.Context, tx *sql.Tx, r OrphanRecord, actor
 		EntityType:        "category",
 		EntitySyncID:      syncID,
 		Action:            store.ActionDelete,
-		Payload:           []byte("{}"),
+		Payload:           deletePayload,
 		UpdatedAt:         now,
 		UpdatedByDeviceID: new("admin-data-cleanup"),
 	}

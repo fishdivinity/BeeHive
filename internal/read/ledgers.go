@@ -31,9 +31,12 @@ func buildReadLedgerOut(view ledgerView, totals aggregate.LedgerTotals, nowText 
 }
 
 func (s *Service) ListLedgers(ctx context.Context, userID string) ([]ReadLedgerOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return nil, err
+	}
 	out := make([]ReadLedgerOut, 0)
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledgers, err := loadLedgerViewsTx(ctx, tx, userID, "")
+		ledgers, err := s.loadLedgerViewsTx(ctx, tx, userID, "")
 		if err != nil {
 			return err
 		}
@@ -54,9 +57,12 @@ func (s *Service) ListLedgers(ctx context.Context, userID string) ([]ReadLedgerO
 }
 
 func (s *Service) GetLedger(ctx context.Context, userID, ledgerExternalID string) (*ReadLedgerDetailOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return nil, err
+	}
 	var out *ReadLedgerDetailOut
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -77,9 +83,12 @@ func (s *Service) GetLedger(ctx context.Context, userID, ledgerExternalID string
 }
 
 func (s *Service) GetLedgerStats(ctx context.Context, userID, ledgerExternalID string) (LedgerStatsOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return LedgerStatsOut{}, err
+	}
 	var out LedgerStatsOut
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -149,9 +158,12 @@ func (s *Service) GetLedgerStats(ctx context.Context, userID, ledgerExternalID s
 }
 
 func (s *Service) GetSummary(ctx context.Context, userID, ledgerExternalID string) (ReadSummaryOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return ReadSummaryOut{}, err
+	}
 	var out ReadSummaryOut
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -238,7 +250,7 @@ func (s *Service) ListTransactions(
 	offset := filter.Offset
 	out := make([]ReadTransactionOut, 0)
 	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -321,7 +333,7 @@ func storeFormatTime(t time.Time) string {
 func (s *Service) ListAccounts(ctx context.Context, userID, ledgerExternalID string) ([]ReadAccountOut, error) {
 	out := make([]ReadAccountOut, 0)
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -410,7 +422,7 @@ func (s *Service) ListAccounts(ctx context.Context, userID, ledgerExternalID str
 func (s *Service) ListCategories(ctx context.Context, userID, ledgerExternalID string) ([]ReadCategoryOut, error) {
 	out := make([]ReadCategoryOut, 0)
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -499,7 +511,7 @@ func (s *Service) ListCategories(ctx context.Context, userID, ledgerExternalID s
 func (s *Service) ListTags(ctx context.Context, userID, ledgerExternalID string) ([]ReadTagOut, error) {
 	out := make([]ReadTagOut, 0)
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -585,7 +597,7 @@ func loadRawBudgetsTx(ctx context.Context, tx *sql.Tx, ledgerID string) ([]aggre
 func (s *Service) ListBudgets(ctx context.Context, userID, ledgerExternalID string) ([]ReadBudgetOut, error) {
 	out := make([]ReadBudgetOut, 0)
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}
@@ -658,9 +670,12 @@ func (s *Service) ListBudgets(ctx context.Context, userID, ledgerExternalID stri
 }
 
 func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID string) (ReadBudgetUsageOut, error) {
+	if err := s.requireServerAggregation(); err != nil {
+		return ReadBudgetUsageOut{}, err
+	}
 	var out ReadBudgetUsageOut
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, ledgerExternalID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
 		}

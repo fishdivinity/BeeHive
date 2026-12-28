@@ -15,6 +15,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/auth"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/write"
 )
 
@@ -31,6 +32,7 @@ type Write struct {
 type WriteOptions struct {
 	RateLookup write.RateLookup
 	ImageCache *attach.ImageCache
+	Metrics    *httpx.Metrics
 }
 
 // WriteOption 配置写路径构造。
@@ -47,6 +49,15 @@ func WithWriteRateLookup(lookup write.RateLookup) WriteOption {
 func WithWriteImageCache(cache *attach.ImageCache) WriteOption {
 	return func(o *WriteOptions) {
 		o.ImageCache = cache
+	}
+}
+
+// WithWriteMetrics 注入指标注册表，用于载荷边界计数。
+func WithWriteMetrics(counter *httpx.Metrics) WriteOption {
+	return func(o *WriteOptions) {
+		if counter != nil {
+			o.Metrics = counter
+		}
 	}
 }
 
@@ -71,11 +82,16 @@ func NewWrite(a *Auth, hub *WSHub, opts ...WriteOption) (*Write, error) {
 		attachmentDir = a.cfg.AttachmentStorageDir
 	}
 	logger := loggingring.Named(a.logger, loggingring.NameWrite)
+	var counter payload.Counter
+	if options.Metrics != nil {
+		counter = options.Metrics
+	}
 	engineOpts := []write.Option{
 		write.WithClock(a.now),
 		write.WithStrictBaseChangeID(strict),
 		write.WithAttachmentStorageDir(attachmentDir),
 		write.WithLogger(logger),
+		write.WithPayloadObserver(payload.NewObserver(logger, counter)),
 	}
 	imageCache := options.ImageCache
 	if imageCache == nil {

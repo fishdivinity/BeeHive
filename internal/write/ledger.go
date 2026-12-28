@@ -468,6 +468,10 @@ func (e *Engine) DeleteLedger(ctx context.Context, sc Scope) (*CommitMeta, error
 				return nil, &UnexpectedError{Err: err}
 			}
 			rows.Close()
+			raw, err := emptyWirePayload()
+			if err != nil {
+				return nil, &UnexpectedError{Err: err}
+			}
 			lid := ledger.ID
 			seq, err := appendChange(ctx, tx, &store.Change{
 				Scope:             store.ScopeLedger,
@@ -477,7 +481,7 @@ func (e *Engine) DeleteLedger(ctx context.Context, sc Scope) (*CommitMeta, error
 				EntityType:        "ledger_snapshot",
 				EntitySyncID:      ledger.ExternalID,
 				Action:            store.ActionDelete,
-				Payload:           []byte("{}"),
+				Payload:           raw,
 				UpdatedAt:         now,
 				UpdatedByDeviceID: new(sc.DeviceID),
 				UpdatedByUserID:   new(sc.UserID),

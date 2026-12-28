@@ -168,6 +168,31 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 	if !strings.Contains(payload, "updatedByUserId") {
 		t.Fatalf("payload lost actor: %s", payload)
 	}
+	// 迁移按原始字节搬运 payload：源库与目标库的同一事件字节必须一致。
+	srcDB, err := sql.Open("sqlite", srcPath)
+	if err != nil {
+		t.Fatalf("open source db: %v", err)
+	}
+	defer srcDB.Close()
+	var srcPayload string
+	if err := srcDB.QueryRow(`SELECT payload_json FROM sync_changes WHERE change_id=2`).Scan(&srcPayload); err != nil {
+		t.Fatalf("read source payload: %v", err)
+	}
+	if srcPayload != payload {
+		t.Fatalf("migrated payload bytes changed:\n src %s\n dst %s", srcPayload, payload)
+	}
+	var dstEntityPayload string
+	if err := dst.DB().QueryRow(`SELECT payload FROM entity WHERE entity_type='transaction' AND sync_id='tx-1'`).Scan(&dstEntityPayload); err != nil {
+		t.Fatalf("read destination entity payload: %v", err)
+	}
+	var latestChangePayload string
+	if err := dst.DB().QueryRow(`SELECT payload FROM change_log
+		WHERE entity_type='transaction' AND entity_sync_id='tx-1' ORDER BY seq DESC LIMIT 1`).Scan(&latestChangePayload); err != nil {
+		t.Fatalf("read latest change payload: %v", err)
+	}
+	if dstEntityPayload != latestChangePayload {
+		t.Fatalf("entity payload bytes diverged:\n entity %s\n change %s", dstEntityPayload, latestChangePayload)
+	}
 
 	// 已迁移目标：--verify 只读校验模式。
 	verifyOnly, err := Run(ctx, Options{From: srcPath, To: to, Verify: true,

@@ -1,0 +1,34 @@
+package sync
+
+import (
+	"time"
+
+	"github.com/fishdivinity/beehive/internal/payload"
+)
+
+// decodePayload 是同步读取路径解析存储载荷的唯一入口。
+func (e *Engine) decodePayload(raw []byte) (map[string]any, error) {
+	started := time.Now()
+	view, err := e.codec.Decode(raw)
+	e.observer.Observe(payload.OpSyncDecode, e.codec.Info(), payload.Classify(err), time.Since(started))
+	if err != nil {
+		return nil, err
+	}
+	return view.Fields(), nil
+}
+
+// encodePayload 是同步写入路径序列化载荷的唯一入口。
+func (e *Engine) encodePayload(fields map[string]any) ([]byte, error) {
+	started := time.Now()
+	view, err := e.codec.FromFields(fields)
+	if err == nil {
+		var raw []byte
+		raw, err = e.codec.Encode(view)
+		if err == nil {
+			e.observer.Observe(payload.OpSyncEncode, e.codec.Info(), payload.ResultOK, time.Since(started))
+			return raw, nil
+		}
+	}
+	e.observer.Observe(payload.OpSyncEncode, e.codec.Info(), payload.Classify(err), time.Since(started))
+	return nil, err
+}

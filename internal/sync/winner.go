@@ -12,8 +12,8 @@ import (
 )
 
 // mergedPayloadForStoredChange 按上游 _winner 语义把存储行 payload 用当前投影补齐。
-func mergedPayloadForStoredChange(ctx context.Context, tx *sql.Tx, ch *store.Change) (map[string]any, error) {
-	payload, err := decodePayload(ch.Payload)
+func (e *Engine) mergedPayloadForStoredChange(ctx context.Context, tx *sql.Tx, ch *store.Change) (map[string]any, error) {
+	payload, err := e.decodePayload(ch.Payload)
 	if err != nil {
 		return nil, err
 	}
@@ -80,8 +80,8 @@ func mergedPayloadForStoredChange(ctx context.Context, tx *sql.Tx, ch *store.Cha
 	return payload, nil
 }
 
-func winnerForStoredChange(ctx context.Context, tx *sql.Tx, ch *store.Change, ledgerExternalID string) (*ChangeDTO, error) {
-	payload, err := mergedPayloadForStoredChange(ctx, tx, ch)
+func (e *Engine) winnerForStoredChange(ctx context.Context, tx *sql.Tx, ch *store.Change, ledgerExternalID string) (*ChangeDTO, error) {
+	payload, err := e.mergedPayloadForStoredChange(ctx, tx, ch)
 	if err != nil {
 		return nil, err
 	}

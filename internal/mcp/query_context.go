@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 )
 
@@ -70,9 +71,8 @@ func resolveLedgerName(ctx context.Context, q queryer, id, externalID, name stri
 		WHERE ledger_id = ? AND entity_type = 'ledger' AND action = 'upsert'
 		ORDER BY seq DESC LIMIT 1`, id).Scan(&payloadText)
 	if err == nil {
-		var payload map[string]any
-		if json.Unmarshal([]byte(payloadText), &payload) == nil {
-			if n, ok := payload["ledgerName"].(string); ok && strings.TrimSpace(n) != "" {
+		if view, decodeErr := payload.DecodeStrictObject(payload.Identity(), []byte(payloadText)); decodeErr == nil {
+			if n, ok := view.Fields()["ledgerName"].(string); ok && strings.TrimSpace(n) != "" {
 				return strings.TrimSpace(n), nil
 			}
 		}

@@ -398,6 +398,10 @@ func emitTxDelete(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, syncID, de
 	if err != nil {
 		return 0, &UnexpectedError{Err: err}
 	}
+	raw, err := emptyWirePayload()
+	if err != nil {
+		return 0, &UnexpectedError{Err: err}
+	}
 	lid := ledger.ID
 	row := store.Change{
 		Scope:             store.ScopeLedger,
@@ -407,7 +411,7 @@ func emitTxDelete(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, syncID, de
 		EntityType:        "transaction",
 		EntitySyncID:      syncID,
 		Action:            store.ActionDelete,
-		Payload:           []byte("{}"),
+		Payload:           raw,
 		UpdatedAt:         now,
 		UpdatedByDeviceID: new(deviceID),
 		UpdatedByUserID:   new(actorID),

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/fishdivinity/beehive/internal/payload"
 )
 
 // 同步通道与哨兵值，与 store 的 scope 取值一致。
@@ -43,7 +45,7 @@ var (
 	ErrInvalidDevice    = errors.New("Invalid device")
 	ErrInvalidRequest   = errors.New("invalid sync request")
 	ErrUnknownEntity    = errors.New("unknown entity type")
-	ErrMalformedPayload = errors.New("malformed payload")
+	ErrMalformedPayload = payload.ErrMalformed
 	ErrInvalidLimit     = errors.New("invalid pull limit")
 	ErrDeviceConflict   = errors.New("Supply only one device identifier")
 )

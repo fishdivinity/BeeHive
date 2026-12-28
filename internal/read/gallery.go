@@ -117,7 +117,7 @@ func (s *Service) GalleryAttachments(
 		Items: []GalleryAttachmentOut{}, Limit: limit, Offset: filter.Offset,
 	}
 	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		ledger, err := requireLedgerTx(ctx, tx, userID, filter.LedgerID)
+		ledger, err := s.requireLedgerTx(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
 		}
