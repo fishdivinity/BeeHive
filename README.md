@@ -191,7 +191,7 @@ make gen              # 从 spec 重新生成契约代码
 make licenses         # 重新生成 THIRD_PARTY_LICENSES.md
 ```
 
-`make verify` 是提交前的检查，但不包含 lint；`golangci-lint` 需要自行安装，装好后运行 `make lint`。
+`make verify` 是提交前的检查，不包含 lint、漏洞扫描和覆盖率。质量工具版本固定在仓库脚本中，首次运行 `make lint`、`make vulncheck` 或 `make cover` 会安装到 `.tmp/qa-tools/`；`make lint` 只报告比较基线之后新增的问题，`make lint-all` 查看全量历史告警。`make memcheck` 运行 1 GiB 容器内存冒烟，需要可用的 Docker。
 
 修改依赖后要重新运行 `make licenses` 并提交生成物。MIT/BSD 许可要求在分发副本时保留版权声明与许可全文，容器镜像也属于分发。
 

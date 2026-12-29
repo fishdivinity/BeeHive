@@ -118,7 +118,7 @@ func TestReadyWithoutStore(t *testing.T) {
 
 func requestReady(t *testing.T, app *fiber.App) (int, map[string]any) {
 	t.Helper()
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/ready", nil))
+	resp, err := app.Test(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ready", nil), defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("请求 /ready：%v", err)
 	}

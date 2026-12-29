@@ -20,16 +20,26 @@ import (
 
 // Shared 是共享账本端点的运行时：持有共享业务服务、时钟、WS hub 与日志。
 type Shared struct {
-	auth   *Auth
-	st     *store.Store
-	svc    *ledger.Service
-	hub    *WSHub
-	logger *slog.Logger
+	auth           *Auth
+	st             *store.Store
+	svc            *ledger.Service
+	hub            *WSHub
+	logger         *slog.Logger
+	ownershipHooks []func(ledgerID string)
 }
 
 // NewShared 构造共享账本服务。
 func NewShared(a *Auth, hub *WSHub) (*Shared, error) {
 	return newSharedWith(a, hub, ledger.Options{})
+}
+
+// AddLedgerOwnershipTransferredHook 追加所有权转移事务成功提交后的回调，
+// 用于使 /sync/full 快照缓存失效；失败回滚不调用。
+func (s *Shared) AddLedgerOwnershipTransferredHook(fn func(ledgerID string)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.ownershipHooks = append(s.ownershipHooks, fn)
 }
 
 // newSharedWith 允许测试注入邀请码生成器等选项（NewShared 用默认值）。

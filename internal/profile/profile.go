@@ -500,7 +500,7 @@ func profileFromRow(userID, email string, r *profileRow, avatarURL string) *Prof
 // Get 返回用户资料；无行时 avatar_version=0、其余可空字段为 nil、avatar_url=nil。
 func (s *Service) Get(ctx context.Context, userID, email string) (*Profile, error) {
 	var out *Profile
-	err := s.store.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		row, err := readProfileRow(ctx, tx, userID)
 		if err != nil {
 			return err

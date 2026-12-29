@@ -35,6 +35,17 @@ const (
 	DefaultAvatarUploadMax     = 1 << 20
 	DefaultAIImageUploadMax    = 5 << 20
 	DefaultMCPServiceMax       = 96 << 20
+	// SyncPushBodyLimit 是 legacy 兼容窗口结束后 POST /sync/push 的目标请求体
+	// 预算基线：4.1.0+ App 按 500 条分批，含 note、tags、附件元数据的富载荷
+	// 批次会超过默认 1MiB；8MiB 约为每条变更 16KiB。
+	SyncPushBodyLimit = 8 << 20
+	// LegacyApp40PushBodyLimit 是 POST /sync/push 在 legacy 兼容窗口期内对**所有
+	// 客户端**生效的临时路由上限：为兼容 BeeCount 4.0.x 未分片增量 push（离线
+	// 积压批次可能远超 8MiB），窗口内统一用 64MiB，不做客户端版本分流。这是
+	// legacy compatibility shim；待上游 BeeCount-Cloud 提高 MIN_APP_VERSION ≥ 4.1.0
+	// 并同步到 BeeHive 后移除本常量与路由放宽，把 POST /sync/push 收紧回
+	// SyncPushBodyLimit。该上限与进程级大请求准入预算共同约束并发内存。
+	LegacyApp40PushBodyLimit = 64 << 20
 )
 
 // TransportConfig 是连接级与默认路由级超时/头限制，可由环境变量覆盖。
@@ -303,6 +314,16 @@ func BuildRouteLimitPolicy(prefix string, transport TransportConfig, uploads Upl
 	policy.Add(LimitRule{Method: http.MethodGet, Path: prefix + "/read/workspace/transactions.csv", WriteTimeout: transport.StreamWriteTimeout})
 	policy.Add(LimitRule{Method: http.MethodGet, Prefix: prefix + "/read/", WriteTimeout: transport.StreamWriteTimeout})
 	policy.Add(LimitRule{Method: http.MethodGet, Prefix: prefix + "/sync/", WriteTimeout: transport.StreamWriteTimeout})
+	// POST /sync/push 在 legacy 兼容窗口期内对所有客户端使用临时 64MiB 路由上限，
+	// 兼容 4.0.x 未分片增量 push；移除条件见 LegacyApp40PushBodyLimit 注释，窗口
+	// 结束后收紧回 SyncPushBodyLimit。放宽期间使用上传读超时，避免慢网大包被
+	// 普通 API 读超时截断。
+	policy.Add(LimitRule{
+		Method:      http.MethodPost,
+		Path:        prefix + "/sync/push",
+		BodyBytes:   LegacyApp40PushBodyLimit,
+		ReadTimeout: transport.UploadReadTimeout,
+	})
 	policy.Add(LimitRule{Method: http.MethodPost, Prefix: prefix + "/ai/", WriteTimeout: transport.StreamWriteTimeout})
 	policy.Add(LimitRule{Method: http.MethodPost, Prefix: prefix + "/import/", WriteTimeout: transport.StreamWriteTimeout})
 	policy.Add(LimitRule{Prefix: prefix + "/mcp", WriteTimeout: transport.StreamWriteTimeout})
@@ -410,6 +431,12 @@ func validURLScheme(s string) bool {
 		return false
 	}
 	return true
+}
+
+// NormalizeRoutePath 把请求/配置路径规范化为与 Fiber 默认路由一致的检测路径，
+// 供路由限额策略与上层预读鉴权共用同一套大小写、转义、点段与尾斜杠规则。
+func NormalizeRoutePath(raw string) string {
+	return normalizeLimitPath(raw, true)
 }
 
 // normalizeLimitPath 把路径规范化为 Fiber 默认路由配置（UnescapePath=false、

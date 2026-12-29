@@ -22,6 +22,8 @@ type Deps struct {
 	RouteLimits *RouteLimitPolicy
 	// MaxHeaderCount 为空/非正时使用 DefaultMaxHeaderCount。
 	MaxHeaderCount int
+	// Admission 是进程级大请求在飞并发/字节准入；为空时不启用准入计数。
+	Admission *LargeRequestAdmission
 }
 
 // Middleware 是链上的一环。名字只用于断言顺序：中间件错序不会报错，只会静默失效。
@@ -40,13 +42,18 @@ func Chain(deps Deps) []Middleware {
 	if errorLogger == nil {
 		errorLogger = deps.Logger
 	}
-	return []Middleware{
-		{Name: "recover", Handler: Recover(errorLogger)},
-		{Name: "request-id", Handler: RequestIDMiddleware()},
-		{Name: "access-log", Handler: AccessLog(deps)},
-		{Name: "header-limits", Handler: HeaderLimits(deps.MaxHeaderCount)},
-		{Name: "cors", Handler: CORS(deps.CORS)},
+	chain := make([]Middleware, 0, 6)
+	if deps.Admission != nil {
+		// 预约由 HeaderReceived 在读取 body 前建立；访问日志等外层完成后统一释放。
+		chain = append(chain, Middleware{Name: "large-request-release", Handler: releaseLargeRequest(deps.Admission)})
 	}
+	return append(chain,
+		Middleware{Name: "recover", Handler: Recover(errorLogger)},
+		Middleware{Name: "request-id", Handler: RequestIDMiddleware()},
+		Middleware{Name: "access-log", Handler: AccessLog(deps)},
+		Middleware{Name: "header-limits", Handler: HeaderLimits(deps.MaxHeaderCount)},
+		Middleware{Name: "cors", Handler: CORS(deps.CORS)},
+	)
 }
 
 // Install 按 Chain 的顺序把中间件挂到应用上。

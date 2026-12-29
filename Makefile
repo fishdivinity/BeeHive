@@ -1,12 +1,15 @@
 GO      ?= go
+PYTHON  ?= python
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 BUILT   ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 SPEC    ?= internal/contract/spec/contract.json
 GENOUT  ?= internal/contract
+FUZZTIME ?= 30s
+MEMCHECK_ARGS ?=
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILT)
 
-.PHONY: all build beecount-cloud-migrate run test race fmt fmt-check vet lint gen gen-check licenses licenses-check changelog-check changelog-archive verify preflight clean docker bench-selftest bench-probe
+.PHONY: all build beecount-cloud-migrate run test race fmt fmt-check vet lint lint-all vulncheck cover cover-check fuzz memcheck memcheck-list gen gen-check licenses licenses-check changelog-check changelog-archive verify preflight clean docker bench-selftest bench-probe
 
 all: build
 
@@ -25,7 +28,7 @@ test:
 	$(GO) test ./...
 
 race:
-	$(GO) test -race ./...
+	$(GO) test -race -timeout 30m ./...
 
 fmt:
 	gofmt -w .
@@ -36,8 +39,32 @@ fmt-check:
 vet:
 	$(GO) vet ./...
 
+# 固定版本由 scripts/qa/tooling.sh 管理；安装到 .tmp/qa-tools，不改 go.mod 或全局环境。
+# lint 只检查比较基线之后的增量问题；全量历史问题用 lint-all 查看。
 lint:
-	golangci-lint run
+	sh scripts/qa/run_lint.sh
+
+lint-all:
+	sh scripts/qa/run_lint.sh all
+
+vulncheck:
+	sh scripts/qa/run_vulncheck.sh
+
+cover:
+	sh scripts/qa/coverage.sh
+
+cover-check:
+	sh scripts/qa/coverage.sh --check
+
+# 复用现有 fuzz 种子语料；默认 30 秒，失败样本留在 Go fuzz 缓存中供重放。
+fuzz:
+	$(GO) test ./internal/contract -run='^$$' -fuzz=FuzzResolveErrorCodeInputs -fuzztime=$(FUZZTIME)
+
+memcheck:
+	$(PYTHON) scripts/qa/memcheck.py --build $(MEMCHECK_ARGS)
+
+memcheck-list:
+	$(PYTHON) scripts/qa/memcheck.py --list
 
 gen:
 	$(GO) run ./cmd/contractgen gen -spec $(SPEC) -out $(GENOUT)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/fishdivinity/beehive/internal/ai"
 	"github.com/fishdivinity/beehive/internal/attach"
+	"github.com/fishdivinity/beehive/internal/auth"
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/read"
@@ -87,15 +88,16 @@ type Options struct {
 
 // Service 是 MCP 协议面核心：固定 tool/resource/prompt 定义 + Streamable HTTP + PAT 守卫。
 type Service struct {
-	opts     Options
-	now      func() time.Time
-	logger   *slog.Logger
-	specs    []*ToolSpec
-	byName   map[string]*ToolSpec
-	handlers map[string]ToolHandler
-	sdk      *sdk.Server
-	mcpHTTP  http.Handler // 裸 SDK Streamable HTTP handler（无 PAT，测试/内部用）
-	handler  http.Handler // PAT → body limit → SDK
+	opts          Options
+	now           func() time.Time
+	logger        *slog.Logger
+	specs         []*ToolSpec
+	byName        map[string]*ToolSpec
+	handlers      map[string]ToolHandler
+	sdk           *sdk.Server
+	mcpHTTP       http.Handler // 裸 SDK Streamable HTTP handler（无 PAT，测试/内部用）
+	handler       http.Handler // PAT 鉴权 → 请求体上限 → SDK
+	authenticator PATAuthenticator
 }
 
 // New 解析内嵌 golden 定义、注册 55 tool / 2 resource template / 2 prompt 并装配 PAT 中间件。
@@ -159,12 +161,13 @@ func New(opts Options) (*Service, error) {
 	}
 
 	svc := &Service{
-		opts:     opts,
-		now:      now,
-		logger:   logger,
-		specs:    specs,
-		byName:   byName,
-		handlers: handlers,
+		opts:          opts,
+		now:           now,
+		logger:        logger,
+		specs:         specs,
+		byName:        byName,
+		handlers:      handlers,
+		authenticator: authenticator,
 	}
 	if svc.opts.Resources == nil {
 		// *Service 自身实现 ResourceBackend（attach.Service + mcp_state_records export）。
@@ -279,6 +282,37 @@ func (s *Service) Handler() http.Handler { return s.handler }
 
 // RawHandler 返回不带 PAT 守卫的 SDK Streamable HTTP handler（仅供内部/测试）。
 func (s *Service) RawHandler() http.Handler { return s.mcpHTTP }
+
+// PreReadAuthorize 在读取请求体前执行与 PATAuth 相同的凭据校验，不触碰 body、也不
+// 刷新 PAT last_used；供 HTTP 传输层在缓冲大请求前尽早拒绝缺失/伪造/过期/撤销或
+// 用户禁用的 PAT。成功时返回按用户归属的主体标识，供大请求公平性配额使用。
+func (s *Service) PreReadAuthorize(ctx context.Context, authorizationHeader string) (string, bool, int, string) {
+	token := ""
+	if len(authorizationHeader) >= 7 && strings.EqualFold(authorizationHeader[:7], "bearer ") {
+		token = strings.TrimSpace(authorizationHeader[7:])
+	}
+	if token == "" {
+		return "", false, http.StatusUnauthorized, "Missing Authorization header"
+	}
+	if !auth.LooksLikePAT(token) {
+		return "", false, http.StatusForbidden, "MCP endpoint requires a PAT"
+	}
+	if s == nil || s.authenticator == nil {
+		return "", false, http.StatusInternalServerError, "Internal server error"
+	}
+	authCtx, err := s.authenticator.Authenticate(ctx, token, "")
+	if err != nil {
+		if authErr, ok := errors.AsType[*AuthError](err); ok && authErr != nil {
+			return "", false, authErr.Status, authErr.Message
+		}
+		return "", false, http.StatusInternalServerError, "Internal server error"
+	}
+	subject := "user:" + authCtx.UserID
+	if authCtx.UserID == "" {
+		subject = "pat:" + authCtx.PATID
+	}
+	return subject, true, 0, ""
+}
 
 // ToolSpecs 返回全部固定 tool 定义（按上游顺序）。
 func (s *Service) ToolSpecs() []*ToolSpec {

@@ -357,7 +357,7 @@ func TestReadHTTPAllRoutesAuthAndScope(t *testing.T) {
 	// CSV：真实流式输出与表头。
 	req, _ := http.NewRequest(http.MethodGet, "/api/v1/read/workspace/transactions.csv?lang=zh-CN&tz_offset_minutes=480", nil)
 	req.Header.Set("Authorization", "Bearer "+ownerToken)
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("CSV 请求：%v", err)
 	}
@@ -487,7 +487,7 @@ func TestReadHTTPValidationSentinelMapping(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", headers["Authorization"])
-		resp, err := env.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+		resp, err := env.app.Test(req, defaultAppTestConfig)
 		if err != nil {
 			t.Fatalf("CSV %q 请求：%v", q, err)
 		}
@@ -614,7 +614,7 @@ func TestReadHTTPCSVAndVisibilitySharing(t *testing.T) {
 	csvURL := "/api/v1/read/workspace/transactions.csv?ledger_id=lg1&lang=zh-CN&tz_offset_minutes=480&q=nonexistent&tx_ids=tx1&tx_ids=tx2"
 	req, _ := http.NewRequest(http.MethodGet, csvURL, nil)
 	req.Header.Set("Authorization", "Bearer "+ownerToken)
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("CSV tx_ids 请求：%v", err)
 	}
@@ -661,7 +661,7 @@ func readCSVRequest(t *testing.T, env *readTestEnv, path, token string) (int, ht
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("CSV 请求 %s：%v", path, err)
 	}

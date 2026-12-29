@@ -77,7 +77,7 @@ func (s *Service) ListMCPCalls(ctx context.Context, userID string, f MCPCallFilt
 		f.Offset = 0
 	}
 	out := &MCPCallList{Items: make([]MCPCallItem, 0)}
-	err := s.store.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		where := []string{"l.user_id = ?"}
 		args := []any{userID}
 		if f.ToolName != "" {

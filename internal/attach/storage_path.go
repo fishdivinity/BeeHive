@@ -17,12 +17,15 @@ const (
 	// ProfileAvatarDir holds user avatars under the storage root. Avatars are
 	// user data, not attachment_files rows, so orphan scans skip this directory.
 	ProfileAvatarDir = "profile-avatars"
+	// UploadStagingDir 是附件流式上传尚未提交的临时目录；与缩略图缓存一样
+	// 不属于附件数据，备份、恢复与孤儿清理都跳过它。
+	UploadStagingDir = ".upload-staging"
 )
 
-// IsRegenerableCacheDir reports whether name is a root-level cache directory
-// that can be rebuilt on demand. Backups and orphan scans skip these entries.
+// IsRegenerableCacheDir 报告 name 是否是根级可重建缓存或上传暂存目录。
+// 备份、恢复与孤儿扫描都会跳过这些目录。
 func IsRegenerableCacheDir(name string) bool {
-	return name == ThumbnailCacheDir
+	return name == ThumbnailCacheDir || name == UploadStagingDir
 }
 
 // IsNonAttachmentDir reports whether name is a root-level directory that never

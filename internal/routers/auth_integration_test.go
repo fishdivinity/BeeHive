@@ -214,7 +214,7 @@ func authRequest(t *testing.T, app *fiber.App, method, path string, body any, he
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("%s %s：%v", method, path, err)
 	}
@@ -249,7 +249,7 @@ func authRequestFromRemote(t *testing.T, app *fiber.App, remoteIP, method, path 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("%s %s：%v", method, path, err)
 	}
@@ -281,7 +281,7 @@ func authRequestNoFatal(app *fiber.App, method, path string, body any, headers m
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		return 0, nil, nil, err
 	}

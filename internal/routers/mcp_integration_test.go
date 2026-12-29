@@ -43,7 +43,7 @@ func mcpHTTP(t *testing.T, env *sharedTestEnv, method, path string, body any, he
 			req.Header.Set(k, v)
 		}
 	}
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

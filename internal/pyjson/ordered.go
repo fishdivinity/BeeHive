@@ -3,6 +3,7 @@ package pyjson
 import (
 	"fmt"
 	"math"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -249,7 +250,7 @@ func (p *parser) parseObject() (any, error) {
 func (p *parser) parseString() (string, error) {
 	p.pos++ // '"'
 	start := p.pos
-	var buf []byte
+	var sb strings.Builder
 	hasEscape := false
 	for {
 		if p.pos >= len(p.data) {
@@ -265,12 +266,13 @@ func (p *parser) parseString() (string, error) {
 				p.pos++
 				return s, nil
 			}
-			buf = append(buf, p.data[start:p.pos]...)
+			_, _ = sb.Write(p.data[start:p.pos])
 			p.pos++
-			if !utf8.Valid(buf) {
+			s := sb.String()
+			if !utf8.ValidString(s) {
 				return "", fmt.Errorf("%w: invalid UTF-8 in string at byte %d", ErrInvalidUTF8, start)
 			}
-			return string(buf), nil
+			return s, nil
 		}
 		if c < 0x20 {
 			return "", p.errorf("invalid control character in string")
@@ -280,7 +282,7 @@ func (p *parser) parseString() (string, error) {
 			continue
 		}
 		hasEscape = true
-		buf = append(buf, p.data[start:p.pos]...)
+		_, _ = sb.Write(p.data[start:p.pos])
 		p.pos++
 		if p.pos >= len(p.data) {
 			return "", p.errorf("unterminated string escape")
@@ -289,21 +291,21 @@ func (p *parser) parseString() (string, error) {
 		p.pos++
 		switch esc {
 		case '"':
-			buf = append(buf, '"')
+			_ = sb.WriteByte('"')
 		case '\\':
-			buf = append(buf, '\\')
+			_ = sb.WriteByte('\\')
 		case '/':
-			buf = append(buf, '/')
+			_ = sb.WriteByte('/')
 		case 'b':
-			buf = append(buf, '\b')
+			_ = sb.WriteByte('\b')
 		case 'f':
-			buf = append(buf, '\f')
+			_ = sb.WriteByte('\f')
 		case 'n':
-			buf = append(buf, '\n')
+			_ = sb.WriteByte('\n')
 		case 'r':
-			buf = append(buf, '\r')
+			_ = sb.WriteByte('\r')
 		case 't':
-			buf = append(buf, '\t')
+			_ = sb.WriteByte('\t')
 		case 'u':
 			r, err := p.parseHex4()
 			if err != nil {
@@ -328,7 +330,8 @@ func (p *parser) parseString() (string, error) {
 			case r >= 0xdc00 && r <= 0xdfff:
 				return "", p.errorf("lone UTF-16 surrogate escape \\u%04x", r)
 			}
-			buf = utf8.AppendRune(buf, r)
+			var runeBuf [utf8.UTFMax]byte
+			_, _ = sb.Write(utf8.AppendRune(runeBuf[:0], r))
 		default:
 			return "", p.errorf("invalid escape character %q", esc)
 		}

@@ -38,7 +38,7 @@ func parityPostRaw(t *testing.T, app *fiber.App, token, method, path, body strin
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

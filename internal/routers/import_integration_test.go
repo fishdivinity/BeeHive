@@ -126,7 +126,7 @@ func appRequest(t *testing.T, app *fiber.App, method, path, token string, body [
 	for k, v := range extra {
 		req.Header.Set(k, v)
 	}
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: 15 * time.Second, FailOnTimeout: true})
+	resp, err := app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -1502,7 +1502,7 @@ func TestImportConcurrentExecuteSameToken(t *testing.T) {
 		wg.Go(func() {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/import/"+tok+"/execute", nil)
 			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err := env.app.Test(req, fiber.TestConfig{Timeout: 15 * time.Second, FailOnTimeout: true})
+			resp, err := env.app.Test(req, defaultAppTestConfig)
 			if err != nil {
 				results <- result{status: 0, body: []byte(err.Error())}
 				return

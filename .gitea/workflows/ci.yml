@@ -33,8 +33,13 @@ jobs:
       - name: vet
         run: go vet ./...
 
-      - name: 测试（含竞态）
-        run: go test -race ./...
+      - name: 测试（含竞态与覆盖率）
+        run: |
+          mkdir -p .tmp/qa-results
+          go test -race -timeout 30m -covermode=atomic -coverprofile=.tmp/qa-results/coverage.out ./...
+
+      - name: 覆盖率摘要
+        run: sh scripts/qa/coverage.sh --profile .tmp/qa-results/coverage.out
 
       # 生成物新鲜度不依赖外部文档：spec 是提交进仓库的中间规格。
       - name: 生成物新鲜度
@@ -43,3 +48,28 @@ jobs:
             -spec internal/contract/spec/contract.json -out internal/contract
           go run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
           go run ./cmd/changelog check
+
+  quality:
+    runs-on: ubuntu-latest
+    env:
+      # PR 比较 base 提交，push 比较推送前的提交；scripts/qa/run_lint.sh 还有分支回退。
+      LINT_BASE: ${{ github.event.pull_request.base.sha }}
+      LINT_PUSH_BEFORE: ${{ github.event.before }}
+    steps:
+      - name: 取代码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # 需要完整历史来解析推送前提交与 PR 比较基线。
+          fetch-depth: 0
+
+      - name: 装 Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+
+      - name: 漏洞检查
+        run: sh scripts/qa/run_vulncheck.sh
+
+      - name: 新增 lint
+        run: sh scripts/qa/run_lint.sh

@@ -150,6 +150,13 @@ func (sp *ToolSpec) sdkTool() *sdk.Tool {
 // 顶层多余字段与 FastMCP(Pydantic extra=ignore) 一样被忽略；嵌套 extra=forbid 由
 // JSON Schema 的 additionalProperties:false 拦截。
 func (sp *ToolSpec) validateArguments(raw json.RawMessage) (map[string]any, error) {
+	if sp.Name == "upload_attachment" {
+		// 大附件上传的 content_base64 可达成十 MiB：先按原文字段切分并只解码小字段，
+		// 占位字符串交给固定 schema 校验；真正的 base64 在 handler 内流式校验和解码。
+		if args, handled, err := validateUploadAttachmentArguments(sp, raw); handled {
+			return args, err
+		}
+	}
 	trimmed := bytes.TrimSpace(raw)
 	args := map[string]any{}
 	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
@@ -166,6 +173,42 @@ func (sp *ToolSpec) validateArguments(raw json.RawMessage) (map[string]any, erro
 	applySchemaDefaults(sp.schemaNode, sp.schemaNode, args)
 	coerceSchemaNumbers(sp.schemaNode, sp.schemaNode, args)
 	return args, nil
+}
+
+// validateUploadAttachmentArguments 在 raw 是合法 JSON 对象、content_base64
+// 是无转义 ASCII 字符串时走轻量校验：content_base64 只保留空串占位，不物化大字符串；
+// 其他字段正常按 JSON 数字语义解码，schema 校验、默认值与数字转换复用原流程。
+// 返回 handled=false 时调用方必须回退通用路径，以保留非法参数的原错误文案。
+func validateUploadAttachmentArguments(sp *ToolSpec, raw json.RawMessage) (map[string]any, bool, error) {
+	fields, ok := rawJSONObjectFields(raw)
+	if !ok {
+		return nil, false, nil
+	}
+	rawContent, ok := fields["content_base64"]
+	if !ok {
+		return nil, false, nil
+	}
+	if _, ok := rawJSONSimpleASCIIString(rawContent); !ok {
+		return nil, false, nil
+	}
+	args := make(map[string]any, len(fields))
+	for key, rawValue := range fields {
+		if key == "content_base64" {
+			args[key] = ""
+			continue
+		}
+		var value any
+		if err := pyjson.DecodeUseNumber(rawValue, &value); err != nil {
+			return nil, false, nil
+		}
+		args[key] = value
+	}
+	if err := sp.resolved.Validate(args); err != nil {
+		return nil, true, fmt.Errorf("invalid arguments: %w", err)
+	}
+	applySchemaDefaults(sp.schemaNode, sp.schemaNode, args)
+	coerceSchemaNumbers(sp.schemaNode, sp.schemaNode, args)
+	return args, true, nil
 }
 
 // coerceSchemaNumbers 按 JSON Schema 的 number/integer 类型转换参数数字：

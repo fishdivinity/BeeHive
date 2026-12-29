@@ -436,7 +436,7 @@ func TestAdminBackupRemoteHTTPLifecycle(t *testing.T) {
 	fake.mu.Unlock()
 	req, _ := http.NewRequest(http.MethodGet, "/api/v1/admin/backup/rclone-config", nil)
 	req.Header.Set("Authorization", "Bearer "+adminTok)
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

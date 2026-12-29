@@ -110,7 +110,7 @@ func TestBuildTransportLimitsAndRouteBodyLimits(t *testing.T) {
 	}
 	assertEnvelopeError(t, raw)
 	// 非上传路由按 1MiB 级默认上限在读取请求体前拒绝（无需先鉴权进业务）。
-	status, raw = rawHeadStatus(t, addr, "/api/v1/sync/push", httpx.DefaultBodyLimit+1)
+	status, raw = rawHeadStatus(t, addr, "/api/v1/write/ledgers", httpx.DefaultBodyLimit+1)
 	if status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("default body cap status = %d body=%s", status, raw)
 	}

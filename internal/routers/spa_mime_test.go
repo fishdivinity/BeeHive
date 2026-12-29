@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,7 +90,7 @@ func newSPATestApp(t *testing.T, files map[string]string) *fiber.App {
 
 func spaTestGet(t *testing.T, app *fiber.App, target string) (int, http.Header, string) {
 	t.Helper()
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, target, nil))
+	resp, err := app.Test(httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil), defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("请求 %s：%v", target, err)
 	}

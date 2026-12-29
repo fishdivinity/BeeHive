@@ -125,10 +125,6 @@ func formatOptionalTime(t *time.Time) *string {
 	return &s
 }
 
-func formatTime(t time.Time) string {
-	return httpx.FormatTime(t)
-}
-
 func normalizeAnalyticsScopeMetric(scope, metric string) (string, string, error) {
 	if scope == "" {
 		scope = ScopeMonth

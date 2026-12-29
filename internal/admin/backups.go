@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"hash"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -151,13 +153,6 @@ func pyMarshalNoEscape(v any) ([]byte, error) {
 	return pyjson.Marshal(v, opts)
 }
 
-func pyMarshalNoEscapeSorted(v any) ([]byte, error) {
-	opts := pyjson.DefaultOptions()
-	opts.EnsureASCII = false
-	opts.SortKeys = true
-	return pyjson.Marshal(v, opts)
-}
-
 // BackupMaxUploadBytes returns the maximum serialized size accepted by the
 // backup upload endpoints.
 func (s *Service) BackupMaxUploadBytes() int64 { return s.backupMaxUpload() }
@@ -261,12 +256,11 @@ func normalizeSnapshotPayload(payload, metadata pyjson.Object) (pyjson.Object, e
 	var normalized pyjson.Object
 	if rawContent, ok := payload.Get("content"); ok {
 		if content, ok := rawContent.(string); ok && strings.TrimSpace(content) != "" {
-			decoded, derr := pyjson.DecodeOrdered([]byte(content))
-			if derr != nil {
+			if verr := pyjson.ValidateObjectString(content); verr != nil {
+				if errors.Is(verr, pyjson.ErrNotObject) {
+					return nil, httpError(400, "Snapshot content must be a JSON object")
+				}
 				return nil, httpError(400, "Snapshot content is not valid JSON")
-			}
-			if _, ok := decoded.(pyjson.Object); !ok {
-				return nil, httpError(400, "Snapshot content must be a JSON object")
 			}
 			// 等价于 dict(payload)：复制顶层成员并保持插入序。
 			for _, m := range payload {
@@ -275,11 +269,13 @@ func normalizeSnapshotPayload(payload, metadata pyjson.Object) (pyjson.Object, e
 		}
 	}
 	if normalized == nil {
-		raw, err := pyMarshalNoEscape(payload)
+		opts := pyjson.DefaultOptions()
+		opts.EnsureASCII = false
+		raw, err := pyjson.EncodeString(payload, opts)
 		if err != nil {
 			return nil, err
 		}
-		normalized = pyjson.Object{{Key: "content", Value: string(raw)}}
+		normalized = pyjson.Object{{Key: "content", Value: raw}}
 	}
 	payloadMetadata := pyjson.Object{}
 	if existingRaw, ok := normalized.Get("metadata"); ok {
@@ -303,6 +299,53 @@ func nullableText(v *string) any {
 	return *v
 }
 
+var errBackupArtifactTooLarge = errors.New("backup artifact exceeds upload limit")
+
+// backupArtifactWriter 将编码结果直接写入 artifact 文件，同时累计字节数与
+// SHA-256；超过上传上限时在写入该块前返回 errBackupArtifactTooLarge。
+type backupArtifactWriter struct {
+	dst  io.Writer
+	hash hash.Hash
+	max  int64
+	size int64
+}
+
+func (w *backupArtifactWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > w.max-w.size {
+		return 0, errBackupArtifactTooLarge
+	}
+	n, err := w.dst.Write(p)
+	if n > 0 {
+		_, _ = w.hash.Write(p[:n])
+		w.size += int64(n)
+	}
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	return n, err
+}
+
+// writeBackupSnapshotArtifact 流式写入排序后的快照 artifact，边写边算 checksum
+// 与大小。失败时删除可能留下的部分文件，成功时文件已关闭并落盘。
+func writeBackupSnapshotArtifact(path string, normalized pyjson.Object, opts pyjson.Options, maxBytes int64) (string, int64, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", 0, err
+	}
+	writer := &backupArtifactWriter{dst: file, hash: sha256.New(), max: maxBytes}
+	encodeErr := pyjson.Write(writer, normalized, opts)
+	if encodeErr == nil {
+		encodeErr = file.Close()
+	} else {
+		_ = file.Close()
+	}
+	if encodeErr != nil {
+		_ = os.Remove(path)
+		return "", 0, encodeErr
+	}
+	return hex.EncodeToString(writer.hash.Sum(nil)), writer.size, nil
+}
+
 // UploadSnapshot 对应 POST /admin/backups/upload-snapshot。
 func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerID string, payload pyjson.Object, note *string, metadata pyjson.Object) (*BackupArtifactUploadOut, error) {
 	ledger, err := s.accessibleLedgerByExternalID(ctx, actor.ID, ledgerID)
@@ -323,13 +366,6 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 	if err != nil {
 		return nil, err
 	}
-	payloadTextBytes, err := pyMarshalNoEscapeSorted(normalized)
-	if err != nil {
-		return nil, s.internalErr("upload snapshot marshal", err)
-	}
-	if int64(len(payloadTextBytes)) > s.backupMaxUpload() {
-		return nil, httpError(413, "Backup upload too large")
-	}
 	artifactID := uuid.NewString()
 	fileName := safeFileName(ledger.ExternalID+"-"+artifactID+".json", "snapshot.json")
 	root, err := s.backupRoot()
@@ -341,14 +377,21 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 		return nil, s.internalErr("upload snapshot dir", err)
 	}
 	targetPath := filepath.Join(targetDir, fileName)
-	if err := os.WriteFile(targetPath, payloadTextBytes, 0o600); err != nil {
-		return nil, s.internalErr("upload snapshot write", err)
+	artifactOpts := pyjson.DefaultOptions()
+	artifactOpts.EnsureASCII = false
+	artifactOpts.SortKeys = true
+	checksum, payloadSize, err := writeBackupSnapshotArtifact(targetPath, normalized, artifactOpts, s.backupMaxUpload())
+	if err != nil {
+		var pathErr *os.PathError
+		switch {
+		case errors.Is(err, errBackupArtifactTooLarge):
+			return nil, httpError(413, "Backup upload too large")
+		case errors.As(err, &pathErr):
+			return nil, s.internalErr("upload snapshot write", err)
+		default:
+			return nil, s.internalErr("upload snapshot marshal", err)
+		}
 	}
-	sum := sha256.Sum256(payloadTextBytes)
-	payloadSize := int64(len(payloadTextBytes))
-	// The artifact file and checksum are complete; release the sorted bytes
-	// before building the insertion-order snapshot JSON stored in the DB.
-	payloadTextBytes = nil
 	now := s.now()
 	contentType := "application/json"
 	artifact := BackupArtifactOut{
@@ -357,7 +400,7 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 		Kind:        "snapshot",
 		FileName:    fileName,
 		ContentType: &contentType,
-		Checksum:    hex.EncodeToString(sum[:]),
+		Checksum:    checksum,
 		Size:        payloadSize,
 		CreatedAt:   formatTime(now),
 		CreatedBy:   actor.ID,
@@ -368,13 +411,17 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 		_ = os.Remove(targetPath)
 		return nil, s.internalErr("upload snapshot metadata", err)
 	}
-	snapshotJSONBytes, err := pyMarshalNoEscape(normalized)
+	// 数据库列保持 normalized 的键插入序，直接追加编码得到 []byte，避免
+	// strings.Builder 到 []byte 的整份复制；排序与插入序字节数相同，用
+	// artifact 大小预分配可避免追加扩容与临时缓冲。
+	insertionOpts := pyjson.DefaultOptions()
+	insertionOpts.EnsureASCII = false
+	snapshotJSONBytes, err := pyjson.Append(make([]byte, 0, int(payloadSize)), normalized, insertionOpts)
 	if err != nil {
 		_ = os.Remove(targetPath)
 		return nil, s.internalErr("upload snapshot json", err)
 	}
 	normalized = nil
-	payload = nil
 	snapshotID := uuid.NewString()
 	err = s.st.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO backup_artifacts(

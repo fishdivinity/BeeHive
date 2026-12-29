@@ -502,6 +502,127 @@ func decodeJSONObjectBytes(raw []byte, dst any) *httpx.APIError {
 	return nil
 }
 
+// decodeBackupSnapshotBodyFields 校验快照上传请求体是 JSON 对象，并返回指向 raw
+// 的顶层字段切片。payload 可能有数十 MiB，不能经 map[string]json.RawMessage
+// 解码后再复制一份；这里先用 json.Valid 按 encoding/json 语义完成整包语法校验，
+// 再在已验证的文本上定位字段边界，字段值直接复用 raw 的底层数组。
+func decodeBackupSnapshotBodyFields(raw []byte) (map[string]json.RawMessage, *httpx.APIError) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, validationError("body", "Field required")
+	}
+	if bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{' {
+		return nil, validationError("body", "Input should be a valid JSON object")
+	}
+	if !json.Valid(trimmed) {
+		return nil, validationError("body", "Invalid JSON body")
+	}
+	fields := make(map[string]json.RawMessage, 4)
+	i := skipJSONSpace(trimmed, 1)
+	if i < len(trimmed) && trimmed[i] == '}' {
+		return fields, nil
+	}
+	for {
+		if i >= len(trimmed) || trimmed[i] != '"' {
+			return nil, validationError("body", "Invalid JSON body")
+		}
+		keyEnd := jsonStringEnd(trimmed, i)
+		if keyEnd < 0 {
+			return nil, validationError("body", "Invalid JSON body")
+		}
+		var key string
+		if err := json.Unmarshal(trimmed[i:keyEnd], &key); err != nil {
+			return nil, validationError("body", "Invalid JSON body")
+		}
+		i = skipJSONSpace(trimmed, keyEnd)
+		if i >= len(trimmed) || trimmed[i] != ':' {
+			return nil, validationError("body", "Invalid JSON body")
+		}
+		i = skipJSONSpace(trimmed, i+1)
+		valueEnd := jsonValueEnd(trimmed, i)
+		if valueEnd <= i {
+			return nil, validationError("body", "Invalid JSON body")
+		}
+		fields[key] = json.RawMessage(trimmed[i:valueEnd])
+		i = skipJSONSpace(trimmed, valueEnd)
+		if i >= len(trimmed) {
+			return nil, validationError("body", "Invalid JSON body")
+		}
+		switch trimmed[i] {
+		case ',':
+			i = skipJSONSpace(trimmed, i+1)
+		case '}':
+			return fields, nil
+		default:
+			return nil, validationError("body", "Invalid JSON body")
+		}
+	}
+}
+
+func skipJSONSpace(data []byte, i int) int {
+	for i < len(data) {
+		switch data[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// jsonStringEnd 返回 data[start] 处的 JSON 字符串闭合引号之后的位置；未闭合返回 -1。
+func jsonStringEnd(data []byte, start int) int {
+	for i := start + 1; i < len(data); i++ {
+		switch data[i] {
+		case '\\':
+			i++
+		case '"':
+			return i + 1
+		}
+	}
+	return -1
+}
+
+// jsonValueEnd 返回 data[start] 处已校验 JSON 值的结束位置。
+func jsonValueEnd(data []byte, start int) int {
+	if start >= len(data) {
+		return -1
+	}
+	switch data[start] {
+	case '"':
+		return jsonStringEnd(data, start)
+	case '{', '[':
+		depth := 0
+		for i := start; i < len(data); i++ {
+			switch data[i] {
+			case '"':
+				end := jsonStringEnd(data, i)
+				if end < 0 {
+					return -1
+				}
+				i = end - 1
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return i + 1
+				}
+			}
+		}
+		return -1
+	default:
+		for i := start; i < len(data); i++ {
+			switch data[i] {
+			case ',', '}', ']', ' ', '\t', '\n', '\r':
+				return i
+			}
+		}
+		return -1
+	}
+}
+
 func (s *Admin) uploadBackupDB(c fiber.Ctx) error {
 	actor, err := adminCurrentUser(c)
 	if err != nil {
@@ -565,8 +686,8 @@ func (s *Admin) uploadBackupSnapshot(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	var body map[string]json.RawMessage
-	if apiErr := decodeJSONObjectBytes(rawBody, &body); apiErr != nil {
+	body, apiErr := decodeBackupSnapshotBodyFields(rawBody)
+	if apiErr != nil {
 		return apiErr
 	}
 	rawLedger, ok := body["ledger_id"]
@@ -586,9 +707,8 @@ func (s *Admin) uploadBackupSnapshot(c fiber.Ctx) error {
 	}
 	rawNote, hasNote := body["note"]
 	rawMeta, hasMeta := body["metadata"]
-	// Drop the raw request map before decoding so the copied payload bytes are
-	// not retained alongside the decoded object tree. rawPayload still keeps
-	// the bytes alive until the ordered decode finishes.
+	// 顶层字段切片都指向 rawBody；释放字段 map，只保留当前 payload 切片直到
+	// 有序解码完成，避免其他字段与对象树同时存活。
 	body = nil
 	decodedPayload, payloadErr := pyjson.DecodeOrdered(rawPayload)
 	rawPayload = nil

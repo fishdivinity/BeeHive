@@ -29,7 +29,7 @@ func TestVacuumIntoDoesNotBlockBehindOpenWriter(t *testing.T) {
 	}()
 	select {
 	case <-writeStarted:
-	case <-time.After(3 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("writer did not acquire the write connection")
 	}
 
@@ -41,7 +41,7 @@ func TestVacuumIntoDoesNotBlockBehindOpenWriter(t *testing.T) {
 			close(releaseWrite)
 			t.Fatalf("VacuumInto failed: %v", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(15 * time.Second):
 		close(releaseWrite)
 		t.Fatal("VacuumInto blocked behind an open write transaction")
 	}

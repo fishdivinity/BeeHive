@@ -89,7 +89,7 @@ func validateSharedLedgerTxReferences(ctx context.Context, tx *sql.Tx, ledger *l
 // HTTP layer for post-commit WebSocket fan-out.
 func (e *Engine) LedgerMemberUserIDs(ctx context.Context, userID, ledgerExternalID string) ([]string, error) {
 	var out []string
-	err := e.store.WithTx(ctx, func(tx *sql.Tx) error {
+	err := e.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var ledgerID string
 		err := tx.QueryRowContext(ctx, `
 			SELECT l.id FROM ledgers l
@@ -141,7 +141,7 @@ type SharedResourceRecipient struct {
 
 func (e *Engine) SharedResourceRecipients(ctx context.Context, ownerUserID string) ([]SharedResourceRecipient, error) {
 	var out []SharedResourceRecipient
-	err := e.store.WithTx(ctx, func(tx *sql.Tx) error {
+	err := e.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT l.external_id, lm.user_id, lm.role
 			FROM ledgers l
@@ -180,7 +180,7 @@ func (e *Engine) UserEntityPayload(ctx context.Context, userID, entity, syncID s
 		return nil, nil
 	}
 	var out map[string]any
-	err := e.store.WithTx(ctx, func(tx *sql.Tx) error {
+	err := e.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		row, _, found, err := readProjectionPayload(ctx, tx, spec, userID, syncID)
 		if err != nil {
 			return err

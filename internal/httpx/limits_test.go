@@ -122,6 +122,84 @@ func TestDefaultRouteLimitPolicy(t *testing.T) {
 	}
 }
 
+func TestSyncPushRouteLimitPolicy(t *testing.T) {
+	if SyncPushBodyLimit != 8<<20 {
+		t.Fatalf("SyncPushBodyLimit = %d, want 8MiB", SyncPushBodyLimit)
+	}
+	if LegacyApp40PushBodyLimit != 64<<20 {
+		t.Fatalf("LegacyApp40PushBodyLimit = %d, want 64MiB", LegacyApp40PushBodyLimit)
+	}
+	if SyncPushBodyLimit <= DefaultBodyLimit || SyncPushBodyLimit >= DefaultAttachmentUploadMax {
+		t.Fatalf("SyncPushBodyLimit = %d, want above default %d and below attachment upload %d",
+			SyncPushBodyLimit, DefaultBodyLimit, DefaultAttachmentUploadMax)
+	}
+	policy := DefaultRouteLimitPolicy()
+	push := policy.Resolve("POST", "/api/v1/sync/push")
+	if push.BodyBytes != LegacyApp40PushBodyLimit {
+		t.Fatalf("POST /sync/push body limit = %d, want legacy compatibility limit %d",
+			push.BodyBytes, LegacyApp40PushBodyLimit)
+	}
+	if push.ReadTimeout != DefaultUploadReadTimeout || push.WriteTimeout != DefaultWriteTimeout {
+		t.Fatalf("POST /sync/push timeouts = %+v, want read %v and write %v",
+			push, DefaultUploadReadTimeout, DefaultWriteTimeout)
+	}
+	for _, path := range []string{
+		"/api/v1/./sync/push",
+		"/api/v1/%73ync/push",
+		"/api/v1/x/../sync/push",
+		"/api/v1/sync/push/",
+		"/API/V1/SYNC/PUSH",
+	} {
+		if got := policy.Resolve("POST", path); got != push {
+			t.Errorf("POST %s = %+v, want %+v", path, got, push)
+		}
+	}
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/api/v1/sync/push"},
+		{"PUT", "/api/v1/sync/push"},
+		{"PATCH", "/api/v1/sync/push"},
+		{"POST", "/api/v1/sync/push/extra"},
+		{"POST", "/api/v1/sync/pushx"},
+		{"POST", "/api/v1/sync/pull"},
+		{"POST", "/api/v1/sync/full"},
+		{"POST", "/api/v1/./sync/pull"},
+		{"POST", "/api/v1/auth/login"},
+	} {
+		got := policy.Resolve(tc.method, tc.path)
+		wantBody := DefaultBodyLimit
+		if tc.path == "/api/v1/auth/login" {
+			wantBody = DefaultAuthBodyLimit
+		}
+		if got.BodyBytes != wantBody {
+			t.Errorf("%s %s body limit = %d, want %d", tc.method, tc.path, got.BodyBytes, wantBody)
+		}
+		if got.ReadTimeout != DefaultReadTimeout {
+			t.Errorf("%s %s read timeout = %v, want %v", tc.method, tc.path, got.ReadTimeout, DefaultReadTimeout)
+		}
+	}
+	if got := policy.Resolve("GET", "/api/v1/sync/full"); got.BodyBytes != DefaultBodyLimit ||
+		got.ReadTimeout != DefaultReadTimeout || got.WriteTimeout != DefaultStreamWriteTimeout {
+		t.Fatalf("GET /sync/full limits = %+v, want default body/read and stream write", got)
+	}
+
+	transport := DefaultTransportConfig()
+	transport.ReadTimeout = 7 * time.Second
+	transport.UploadReadTimeout = 11 * time.Second
+	custom := BuildRouteLimitPolicy("/custom", transport, DefaultUploadLimits())
+	got := custom.Resolve("POST", "/custom/sync/push")
+	if got.BodyBytes != LegacyApp40PushBodyLimit || got.ReadTimeout != 11*time.Second || got.WriteTimeout != DefaultWriteTimeout {
+		t.Fatalf("custom prefix POST /sync/push = %+v", got)
+	}
+	if other := custom.Resolve("POST", "/api/v1/sync/push"); other.BodyBytes != DefaultBodyLimit ||
+		other.ReadTimeout != 7*time.Second {
+		t.Fatalf("wrong prefix POST /api/v1/sync/push = %+v, want default body/read", other)
+	}
+	if other := custom.Resolve("POST", "/custom/sync/pull"); other.BodyBytes != DefaultBodyLimit ||
+		other.ReadTimeout != 7*time.Second {
+		t.Fatalf("POST /custom/sync/pull = %+v, want default body/read", other)
+	}
+}
+
 func TestTransportConfigFromEnv(t *testing.T) {
 	defaults := TransportConfigFromEnv()
 	if defaults.ReadTimeout != DefaultReadTimeout || defaults.WriteTimeout != DefaultWriteTimeout ||

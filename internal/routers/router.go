@@ -15,7 +15,9 @@ import (
 	"github.com/fishdivinity/beehive/internal/admin"
 	"github.com/fishdivinity/beehive/internal/ai"
 	"github.com/fishdivinity/beehive/internal/attach"
+	"github.com/fishdivinity/beehive/internal/auth"
 	"github.com/fishdivinity/beehive/internal/config"
+	"github.com/fishdivinity/beehive/internal/contract"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/importdata"
 	"github.com/fishdivinity/beehive/internal/ledger"
@@ -85,6 +87,21 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 	transport := transportConfigFor(cfg)
 	policy := routeLimitPolicy(cfg, transport)
 	deps := opts.Deps
+	prefix := normalizedGuardPrefix(cfg.APIPrefixOrDefault())
+	// 全局字节预算已阻止两路 64MiB MCP/60MiB 快照叠加；不再固定 per-path=1，
+	// 避免单个头部连接独占同一路由的全部许可。App 上传路由与 /sync/push 默认
+	// 允许同一主体最多 4 路（对齐 App 4 路并发附件上传），MCP 与备份上传收紧为 1。
+	admission := httpx.NewLargeRequestAdmissionWithOptions(httpx.LargeRequestAdmissionOptions{
+		MaxInFlight:         httpx.DefaultLargeRequestConcurrency,
+		MaxBytes:            max(httpx.DefaultLargeRequestBudgetBytes, int64(policy.MaxBodyBytes())),
+		DefaultSubjectLimit: httpx.DefaultLargeRequestPerSubject,
+		SubjectLimitsByPath: map[string]int{
+			prefix + "/mcp":                           1,
+			prefix + "/admin/backups/upload-db":       1,
+			prefix + "/admin/backups/upload-snapshot": 1,
+		},
+	})
+	deps.Admission = admission
 	if deps.RouteLimits == nil {
 		deps.RouteLimits = policy
 	}
@@ -227,6 +244,11 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if syncSvc != nil && syncSvc.engine != nil {
+		sharedSvc.AddLedgerOwnershipTransferredHook(func(ledgerID string) {
+			syncSvc.engine.InvalidateLedgerSnapshot(ledgerID)
+		})
+	}
 	if err := sharedSvc.Register(registrar); err != nil {
 		return nil, nil, err
 	}
@@ -322,6 +344,13 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 	if opts.OnMCP != nil {
 		opts.OnMCP(mcpSvc)
 	}
+	httpx.InstallPreReadGuard(app, policy, admission, newPreReadAuthorizer(authSvc, mcpSvc, prefix),
+		func(_, path string) httpx.PreReadErrorStyle {
+			if path == prefix+"/mcp" {
+				return httpx.PreReadErrorMCP
+			}
+			return httpx.PreReadErrorAPI
+		})
 
 	if staticDir != "" {
 		handler, err := newSPAHandler(staticDir)
@@ -449,6 +478,9 @@ func backupUploadErrorHandler(prefix string) func(fiber.Ctx, error) error {
 	uploadDB := prefix + "/admin/backups/upload-db"
 	uploadSnapshot := prefix + "/admin/backups/upload-snapshot"
 	return func(c fiber.Ctx, err error) error {
+		if handled, writeErr := httpx.WritePreReadDenied(c); handled {
+			return writeErr
+		}
 		if _, isAPI := errors.AsType[*httpx.APIError](err); !isAPI && c != nil &&
 			httpx.ErrorStatus(err) == http.StatusRequestEntityTooLarge {
 			path := strings.TrimSuffix(c.Path(), "/")
@@ -483,4 +515,178 @@ func authPreParseRateLimit(a *Auth, prefix string) fiber.Handler {
 		}
 		return c.Next()
 	}
+}
+
+// newPreReadAuthorizer 复用正式鉴权规则做传输层读体前的保守校验：JWT 校验路由
+// 契约 scope，MCP 走 PAT 校验；版本门禁/设备活跃等次要语义仍由路由处理器执行，
+// 避免在读 body 前产生额外的设备写入副作用。
+func newPreReadAuthorizer(authSvc *Auth, mcpSvc *MCP, prefix string) httpx.PreReadAuthorizer {
+	prefix = normalizedGuardPrefix(prefix)
+	mcpPath := httpx.NormalizeRoutePath(prefix + "/mcp")
+	rules := map[string]contract.ScopeExpr{}
+	for _, ep := range contract.Endpoints {
+		if ep.Method == "" || ep.Path == "" || ep.Scope == "" || ep.Scope == "public" || ep.Scope == "pat" {
+			continue
+		}
+		path := ep.Path
+		if strings.HasPrefix(path, "/api/v1") {
+			path = prefix + strings.TrimPrefix(path, "/api/v1")
+		}
+		path = httpx.NormalizeRoutePath(path)
+		if strings.ContainsAny(path, "{}") {
+			continue
+		}
+		expr, err := contract.ParseScope(ep.Scope)
+		if err != nil {
+			continue
+		}
+		rules[strings.ToUpper(ep.Method)+" "+path] = expr
+	}
+	rejectAPI := func(apiErr *httpx.APIError) *httpx.PreReadRejection {
+		if apiErr == nil {
+			return nil
+		}
+		return &httpx.PreReadRejection{
+			Status:  apiErr.Status,
+			Message: apiErr.Message,
+			Style:   httpx.PreReadErrorAPI,
+		}
+	}
+	return func(ctx context.Context, method, path, authorization string) (string, *httpx.PreReadRejection) {
+		method = strings.ToUpper(method)
+		if path == mcpPath {
+			if mcpSvc == nil || mcpSvc.svc == nil {
+				return "", &httpx.PreReadRejection{
+					Status: http.StatusInternalServerError, Message: "Internal server error", Style: httpx.PreReadErrorMCP,
+				}
+			}
+			subject, ok, status, message := mcpSvc.svc.PreReadAuthorize(ctx, authorization)
+			if ok {
+				return subject, nil
+			}
+			if status < 400 {
+				status = http.StatusUnauthorized
+			}
+			if message == "" {
+				message = http.StatusText(status)
+			}
+			return "", &httpx.PreReadRejection{Status: status, Message: message, Style: httpx.PreReadErrorMCP}
+		}
+		if authSvc == nil {
+			return "", nil
+		}
+		authCtx, apiErr := authSvc.preReadJWT(ctx, authorization)
+		if apiErr != nil {
+			return "", rejectAPI(apiErr)
+		}
+		if expr, ok := rules[method+" "+path]; ok {
+			if apiErr := preReadScopeError(expr, authCtx); apiErr != nil {
+				return "", rejectAPI(apiErr)
+			}
+		}
+		if authCtx.User == nil {
+			return "", &httpx.PreReadRejection{
+				Status: http.StatusUnauthorized, Message: "Not authenticated", Style: httpx.PreReadErrorAPI,
+			}
+		}
+		return "user:" + authCtx.User.ID, nil
+	}
+}
+
+func normalizedGuardPrefix(prefix string) string {
+	trimmed := strings.TrimSpace(prefix)
+	if trimmed == "" {
+		trimmed = "/api/v1"
+	} else if trimmed != "/" {
+		trimmed = strings.TrimSuffix(trimmed, "/")
+	}
+	return httpx.NormalizeRoutePath(trimmed)
+}
+
+// preReadJWT 校验 Bearer access token 与用户状态；与 Auth.Authenticate 的认证部分
+// 保持一致，但不写设备活跃时间、不做发版门禁（由实际处理器按原语义处理）。
+func (a *Auth) preReadJWT(ctx context.Context, authorizationHeader string) (AuthContext, *httpx.APIError) {
+	token, err := auth.ParseBearer(authorizationHeader)
+	if err != nil {
+		if errors.Is(err, auth.ErrMissingBearer) {
+			return AuthContext{}, unauthenticatedError()
+		}
+		return AuthContext{}, invalidTokenError()
+	}
+	if auth.ClassifyToken(token) == auth.TokenKindPAT {
+		return AuthContext{}, forbidPATError()
+	}
+	claims, err := a.tokens.ParseAccessToken(token)
+	if err != nil {
+		return AuthContext{}, invalidTokenError()
+	}
+	user, err := a.st.UserByID(ctx, claims.Subject)
+	if err != nil {
+		mapped := a.appErrOrInternal(err)
+		if apiErr, ok := errors.AsType[*httpx.APIError](mapped); ok && apiErr != nil {
+			return AuthContext{}, apiErr
+		}
+		return AuthContext{}, httpx.NewError(http.StatusInternalServerError, "Internal server error")
+	}
+	if user == nil {
+		return AuthContext{}, httpx.NewError(http.StatusUnauthorized, "User not found")
+	}
+	if !user.IsEnabled {
+		return AuthContext{}, httpx.NewError(http.StatusForbidden, "User disabled")
+	}
+	return AuthContext{
+		User:       user,
+		Scopes:     append([]string(nil), claims.Scopes...),
+		ScopeSet:   claims.ScopeSet(),
+		Kind:       auth.TokenKindJWT,
+		ClientType: claims.ClientType,
+		JWTID:      claims.JTI,
+	}, nil
+}
+
+func preReadScopeError(expr contract.ScopeExpr, authCtx AuthContext) *httpx.APIError {
+	scopes := make(map[string]bool, len(authCtx.Scopes))
+	for _, scope := range authCtx.Scopes {
+		scopes[scope] = true
+	}
+	isAdmin := authCtx.User != nil && authCtx.User.IsAdmin
+	if expr.Allows(scopes, isAdmin) {
+		return nil
+	}
+	// 与 Auth.protectedScope 的拒绝优先级一致：先判普通 scope，再判缺 admin 原子。
+	needsAdmin := false
+	nonAdmin := make([]contract.ScopeAtom, 0, len(expr.Atoms))
+	for _, atom := range expr.Atoms {
+		if atom == contract.ScopeAdmin {
+			needsAdmin = true
+			continue
+		}
+		nonAdmin = append(nonAdmin, atom)
+	}
+	scopesSatisfied := false
+	switch expr.Kind {
+	case contract.ScopeAllOf:
+		scopesSatisfied = true
+		for _, atom := range nonAdmin {
+			if !scopes[string(atom)] {
+				scopesSatisfied = false
+				break
+			}
+		}
+	case contract.ScopeAnyOf:
+		for _, atom := range nonAdmin {
+			if scopes[string(atom)] {
+				scopesSatisfied = true
+				break
+			}
+		}
+	case contract.ScopeIdentity:
+		scopesSatisfied = true
+	default:
+		scopesSatisfied = true
+	}
+	if needsAdmin && scopesSatisfied && !isAdmin {
+		return httpx.NewError(http.StatusForbidden, "Admin required")
+	}
+	return httpx.NewError(http.StatusForbidden, "Insufficient scope")
 }

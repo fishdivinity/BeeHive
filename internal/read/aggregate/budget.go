@@ -86,39 +86,6 @@ func CurrentPeriodRange(monthStartDay int, now time.Time) (time.Time, time.Time)
 	return end.AddDate(0, -1, 0), end
 }
 
-func splitCSVNames(raw string) []string {
-	if raw == "" {
-		return nil
-	}
-	parts := make([]string, 0)
-	start := 0
-	for i := 0; i <= len(raw); i++ {
-		if i != len(raw) && raw[i] != ',' {
-			continue
-		}
-		if i > start {
-			// 与上游 _tags_list 一致：空白项丢弃，保留项内原字符（trim 两端空格）。
-			part := trimSpace(raw[start:i])
-			if part != "" {
-				parts = append(parts, part)
-			}
-		}
-		start = i + 1
-	}
-	return parts
-}
-
-func trimSpace(s string) string {
-	start, end := 0, len(s)
-	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
-		start++
-	}
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r') {
-		end--
-	}
-	return s[start:end]
-}
-
 // BuildBudgetUsage 计算每个去重后预算在当前账本周期内的已用金额。
 func BuildBudgetUsage(in BudgetUsageInput) []BudgetUsageItem {
 	acc := NewBudgetUsageAccumulator(in.Budgets, in.Categories, in.MonthStartDay, in.Now)

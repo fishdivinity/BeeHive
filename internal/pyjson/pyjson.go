@@ -22,6 +22,7 @@
 package pyjson
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -106,12 +107,48 @@ func DefaultOptions() Options {
 //     encoding/json 的深度/显式 tag 规则消解同名冲突）；
 //   - 指向上述类型的指针/接口（nil → null）。
 func Marshal(v any, opts Options) ([]byte, error) {
+	return Append(nil, v, opts)
+}
+
+// Append 按 opts 编码 v 并追加到 dst 末尾，返回追加后的切片；输出与 Marshal
+// 逐字节一致。编码失败时返回 nil 与错误，此时 dst 原有元素的长度不变。
+func Append(dst []byte, v any, opts Options) ([]byte, error) {
 	e := newEncoderState(opts)
-	var b strings.Builder
-	if err := e.encodeValue(&b, v, 0); err != nil {
+	b := &encodeSink{buf: dst}
+	if err := e.encodeValue(b, v, 0); err != nil {
 		return nil, err
 	}
-	return []byte(b.String()), nil
+	return b.buf, nil
+}
+
+// EncodeString 按 opts 编码 v 并返回字符串，字节内容与 Marshal 逐字节一致。
+// 输出由 strings.Builder 直接持有并零复制转成 string，适合调用方只需要 JSON
+// 字符串、又不想承担 Marshal 后 []byte 到 string 整份复制的场景。
+func EncodeString(v any, opts Options) (string, error) {
+	var sb strings.Builder
+	if err := Write(&sb, v, opts); err != nil {
+		return "", err
+	}
+	return sb.String(), nil
+}
+
+// encodeWriteBufferSize 是流式编码写入 io.Writer 时的缓冲大小：摊薄小片段写入
+// 次数，同时保持单次编码的额外内存有界。
+const encodeWriteBufferSize = 32 << 10
+
+// Write 按 opts 将 v 流式编码到 w，输出与 Marshal 逐字节一致且不追加末尾换行。
+// 编码错误或写入错误都会返回；流式输出可能在失败前已向 w 写出前缀。
+func Write(w io.Writer, v any, opts Options) error {
+	e := newEncoderState(opts)
+	bw := bufio.NewWriterSize(w, encodeWriteBufferSize)
+	b := &encodeSink{bw: bw}
+	if err := e.encodeValue(b, v, 0); err != nil {
+		return err
+	}
+	if b.err != nil {
+		return b.err
+	}
+	return bw.Flush()
 }
 
 // Dumps 等价于 Python json.dumps(v)：使用 DefaultOptions()。
@@ -174,12 +211,56 @@ func DecodeUseNumber(raw []byte, v any) error {
 // Raw 为空或 nil 时输出 null。
 type Raw []byte
 
-// encoder 是一次 Marshal 的状态；不可跨 goroutine 复用。
+// encoder 是一次编码的状态；不可跨 goroutine 复用。
 type encoder struct {
 	opts    Options
 	itemSep string
 	keySep  string
 	seen    map[visit]struct{}
+}
+
+// encodeSink 是编码器的输出目标：buf 非 nil 时追加到切片，bw 非 nil 时写入
+// 带缓冲的 Writer。写入错误保存在 err 中，后续写入成为空操作，由编码入口返回。
+type encodeSink struct {
+	buf []byte
+	bw  *bufio.Writer
+	err error
+}
+
+// writeString 将字符串写入当前输出目标。
+func (b *encodeSink) writeString(s string) {
+	if b.err != nil {
+		return
+	}
+	if b.bw != nil {
+		_, b.err = b.bw.WriteString(s)
+		return
+	}
+	b.buf = append(b.buf, s...)
+}
+
+// writeByte 将单字节写入当前输出目标。
+func (b *encodeSink) writeByte(c byte) {
+	if b.err != nil {
+		return
+	}
+	if b.bw != nil {
+		b.err = b.bw.WriteByte(c)
+		return
+	}
+	b.buf = append(b.buf, c)
+}
+
+// writeBytes 将字节切片写入当前输出目标。
+func (b *encodeSink) writeBytes(p []byte) {
+	if b.err != nil {
+		return
+	}
+	if b.bw != nil {
+		_, b.err = b.bw.Write(p)
+		return
+	}
+	b.buf = append(b.buf, p...)
 }
 
 // visit 标识当前递归路径上的容器，用于检测环。
@@ -208,16 +289,19 @@ func newEncoderState(opts Options) *encoder {
 	return e
 }
 
-func (e *encoder) encodeValue(b *strings.Builder, v any, depth int) error {
+func (e *encoder) encodeValue(b *encodeSink, v any, depth int) error {
+	if b.err != nil {
+		return b.err
+	}
 	switch x := v.(type) {
 	case nil:
-		b.WriteString("null")
+		b.writeString("null")
 		return nil
 	case bool:
 		if x {
-			b.WriteString("true")
+			b.writeString("true")
 		} else {
-			b.WriteString("false")
+			b.writeString("false")
 		}
 		return nil
 	case string:
@@ -229,47 +313,47 @@ func (e *encoder) encodeValue(b *strings.Builder, v any, depth int) error {
 	case float32:
 		return e.encodeFloat(b, float64(x))
 	case int:
-		b.WriteString(strconv.Itoa(x))
+		b.writeString(strconv.Itoa(x))
 		return nil
 	case int8:
-		b.WriteString(strconv.FormatInt(int64(x), 10))
+		b.writeString(strconv.FormatInt(int64(x), 10))
 		return nil
 	case int16:
-		b.WriteString(strconv.FormatInt(int64(x), 10))
+		b.writeString(strconv.FormatInt(int64(x), 10))
 		return nil
 	case int32:
-		b.WriteString(strconv.FormatInt(int64(x), 10))
+		b.writeString(strconv.FormatInt(int64(x), 10))
 		return nil
 	case int64:
-		b.WriteString(strconv.FormatInt(x, 10))
+		b.writeString(strconv.FormatInt(x, 10))
 		return nil
 	case uint:
-		b.WriteString(strconv.FormatUint(uint64(x), 10))
+		b.writeString(strconv.FormatUint(uint64(x), 10))
 		return nil
 	case uint8:
-		b.WriteString(strconv.FormatUint(uint64(x), 10))
+		b.writeString(strconv.FormatUint(uint64(x), 10))
 		return nil
 	case uint16:
-		b.WriteString(strconv.FormatUint(uint64(x), 10))
+		b.writeString(strconv.FormatUint(uint64(x), 10))
 		return nil
 	case uint32:
-		b.WriteString(strconv.FormatUint(uint64(x), 10))
+		b.writeString(strconv.FormatUint(uint64(x), 10))
 		return nil
 	case uint64:
-		b.WriteString(strconv.FormatUint(x, 10))
+		b.writeString(strconv.FormatUint(x, 10))
 		return nil
 	case uintptr:
-		b.WriteString(strconv.FormatUint(uint64(x), 10))
+		b.writeString(strconv.FormatUint(uint64(x), 10))
 		return nil
 	case *big.Int:
 		if x == nil {
-			b.WriteString("null")
+			b.writeString("null")
 			return nil
 		}
-		b.WriteString(x.String())
+		b.writeString(x.String())
 		return nil
 	case big.Int:
-		b.WriteString(x.String())
+		b.writeString(x.String())
 		return nil
 	case Object:
 		return e.encodeObject(b, x, depth)
@@ -284,18 +368,18 @@ func (e *encoder) encodeValue(b *strings.Builder, v any, depth int) error {
 }
 
 // encodeFloat 按 AllowNaN 校验后输出 Python repr(float)。
-func (e *encoder) encodeFloat(b *strings.Builder, f float64) error {
+func (e *encoder) encodeFloat(b *encodeSink, f float64) error {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		if !e.opts.AllowNaN {
 			return fmt.Errorf("%w: %v", ErrNaN, f)
 		}
 	}
-	b.WriteString(formatPythonFloat(f))
+	b.writeString(formatPythonFloat(f))
 	return nil
 }
 
 // encodeNumberToken 把 JSON 数字/常量词法规范化为 Python json.loads 后再 dumps 的形态。
-func (e *encoder) encodeNumberToken(b *strings.Builder, tok string) error {
+func (e *encoder) encodeNumberToken(b *encodeSink, tok string) error {
 	tok = strings.Trim(tok, " \t\r\n")
 	switch tok {
 	case "NaN":
@@ -314,7 +398,7 @@ func (e *encoder) encodeNumberToken(b *strings.Builder, tok string) error {
 		if !ok {
 			return fmt.Errorf("%w: invalid number token %q", ErrInvalidJSON, tok)
 		}
-		b.WriteString(z.String())
+		b.writeString(z.String())
 		return nil
 	}
 	f, err := strconv.ParseFloat(tok, 64)
@@ -327,10 +411,10 @@ func (e *encoder) encodeNumberToken(b *strings.Builder, tok string) error {
 	return e.encodeFloat(b, f)
 }
 
-func (e *encoder) encodeRaw(b *strings.Builder, raw Raw) error {
+func (e *encoder) encodeRaw(b *encodeSink, raw Raw) error {
 	trimmed := bytes.Trim([]byte(raw), " \t\r\n")
 	if len(trimmed) == 0 {
-		b.WriteString("null")
+		b.writeString("null")
 		return nil
 	}
 	decoded, err := DecodeOrdered(trimmed)
@@ -340,7 +424,7 @@ func (e *encoder) encodeRaw(b *strings.Builder, raw Raw) error {
 	if !e.opts.AllowNaN && containsNonFinite(decoded) {
 		return fmt.Errorf("%w: raw JSON", ErrNaN)
 	}
-	b.Write(trimmed)
+	b.writeBytes(trimmed)
 	return nil
 }
 
@@ -364,9 +448,9 @@ func containsNonFinite(v any) bool {
 }
 
 // encodeObject 输出保持插入序的对象；重复键按 Python dict 语义合并。
-func (e *encoder) encodeObject(b *strings.Builder, o Object, depth int) error {
+func (e *encoder) encodeObject(b *encodeSink, o Object, depth int) error {
 	if len(o) == 0 {
-		b.WriteString("{}")
+		b.writeString("{}")
 		return nil
 	}
 	members := make([]objMember, 0, len(o))
@@ -389,40 +473,40 @@ type objMember struct {
 
 // encodeObjectMembers 写对象成员。members 会被就地排序（SortKeys 时）。
 // 调用方（Object/map）保证键唯一；structFields 已做冲突消解。
-func (e *encoder) encodeObjectMembers(b *strings.Builder, members []objMember, depth int) error {
+func (e *encoder) encodeObjectMembers(b *encodeSink, members []objMember, depth int) error {
 	if e.opts.SortKeys && len(members) > 1 {
 		// 合法 UTF-8 下 Go 的字节序与 Unicode 码点序一致（sort_keys 的语义）。
 		sort.SliceStable(members, func(i, j int) bool { return members[i].key < members[j].key })
 	}
 	indented := e.opts.Indent > 0
-	b.WriteByte('{')
+	b.writeByte('{')
 	for i := range members {
 		if i > 0 {
-			b.WriteString(e.itemSep)
+			b.writeString(e.itemSep)
 		}
 		if indented {
-			b.WriteByte('\n')
+			b.writeByte('\n')
 			writeIndent(b, e.opts.Indent*(depth+1))
 		}
 		if err := writeJSONString(b, members[i].key, e.opts.EnsureASCII); err != nil {
 			return fmt.Errorf("pyjson: object key: %w", err)
 		}
-		b.WriteString(e.keySep)
+		b.writeString(e.keySep)
 		if err := e.encodeReflect(b, members[i].val, depth+1); err != nil {
 			return err
 		}
 	}
 	if indented {
-		b.WriteByte('\n')
+		b.writeByte('\n')
 		writeIndent(b, e.opts.Indent*depth)
 	}
-	b.WriteByte('}')
-	return nil
+	b.writeByte('}')
+	return b.err
 }
 
-func writeIndent(b *strings.Builder, n int) {
+func writeIndent(b *encodeSink, n int) {
 	for range n {
-		b.WriteByte(' ')
+		b.writeByte(' ')
 	}
 }
 

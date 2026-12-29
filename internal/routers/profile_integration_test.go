@@ -144,7 +144,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/profile/me", strings.NewReader(`{"display_name":"X"} garbage`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+tok)
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("trailing patch: %v", err)
 	}

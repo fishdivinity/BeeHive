@@ -2,11 +2,13 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/admin"
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
+	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -295,5 +298,433 @@ func TestUploadDBChunkedOversizeRejectedBeforeMultipartParse(t *testing.T) {
 	var parsed map[string]any
 	if err := json.Unmarshal(body, &parsed); err != nil || parsed["detail"] != "Backup upload too large" {
 		t.Fatalf("chunked upload-db envelope = %s err=%v", body, err)
+	}
+}
+
+func postBackupSnapshotRaw(t *testing.T, env *adminTestEnv, token string, raw []byte) (int, map[string]any, []byte) {
+	t.Helper()
+	resp := appRequest(t, env.app, http.MethodPost, "/api/v1/admin/backups/upload-snapshot", token, raw, "application/json", nil)
+	var parsed map[string]any
+	if len(resp.body) > 0 {
+		if err := json.Unmarshal(resp.body, &parsed); err != nil {
+			t.Fatalf("decode upload-snapshot response: %v (%s)", err, resp.body)
+		}
+	}
+	return resp.status, parsed, resp.body
+}
+
+func firstValidationMessage(body map[string]any) string {
+	items, _ := body["validation"].([]any)
+	if len(items) == 0 {
+		return ""
+	}
+	first, _ := items[0].(map[string]any)
+	message, _ := first["msg"].(string)
+	return message
+}
+
+func snapshotContentFromDB(t *testing.T, env *adminTestEnv, snapshotID string) string {
+	t.Helper()
+	var snapshotJSON string
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT snapshot_json FROM backup_snapshots WHERE id = ?`, snapshotID).Scan(&snapshotJSON); err != nil {
+		t.Fatalf("read snapshot_json: %v", err)
+	}
+	decoded, err := pyjson.DecodeOrdered([]byte(snapshotJSON))
+	if err != nil {
+		t.Fatalf("decode snapshot_json: %v", err)
+	}
+	obj, ok := decoded.(pyjson.Object)
+	if !ok {
+		t.Fatalf("snapshot_json decoded as %T, want object", decoded)
+	}
+	contentValue, ok := obj.Get("content")
+	if !ok {
+		t.Fatalf("snapshot_json missing content")
+	}
+	content, ok := contentValue.(string)
+	if !ok {
+		t.Fatalf("snapshot_json content is %T, want string", contentValue)
+	}
+	return content
+}
+
+func TestDecodeBackupSnapshotBodyFieldsMatchesRawMessageMap(t *testing.T) {
+	cases := []string{
+		`{}`,
+		` { "ledger_id" : "EXT-LIMIT" , "payload" : { "content" : "{\"a\":1}" } } `,
+		`{"ledger_id":123,"ledger_id":"last","payload":[1,2],"payload":{"z":1},"note":null}`,
+		`{"a":1,"b":"x\"y","c":{"nested":[true,false,null,1.5e2]},"d":[]}`,
+		`{"\u006c\u0065dger_id":"EXT-LIMIT","payload":{"content":"{}"}}`,
+		`{"payload":{"content":"a}b,c\"d"}}`,
+		`{"a":[]}`,
+		`{"a":{}}`,
+		`{"a":"\\"}`,
+		`{"a":"\u00e9\ud83d\ude00"}`,
+		``,
+		`   `,
+		`null`,
+		`[]`,
+		`"x"`,
+		`{`,
+		`{"a":1`,
+		`{"a":1,}`,
+		`{"a":1} trailing`,
+		`{"a":NaN}`,
+		`{"a":Infinity}`,
+		`{"a":+1}`,
+		`{"a":01}`,
+		`{a:1}`,
+		"\xef\xbb\xbf{}",
+		`{"a":1}{"b":2}`,
+		`{"a":"\x"}`,
+		`{"a":1,, "b":2}`,
+		`{"a" 1}`,
+		`{"a":}`,
+		"{\"a\":\"\xff\"}",
+		"{\"\xff\":1}",
+		`{"a":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
+	}
+	for i, raw := range cases {
+		t.Run(fmt.Sprintf("%02d", i), func(t *testing.T) {
+			var legacy map[string]json.RawMessage
+			legacyErr := decodeJSONObjectBytes([]byte(raw), &legacy)
+			fields, apiErr := decodeBackupSnapshotBodyFields([]byte(raw))
+			if (legacyErr == nil) != (apiErr == nil) {
+				t.Fatalf("result mismatch: RawMessage decode=%v, field split=%v, input=%q", legacyErr, apiErr, raw)
+			}
+			if legacyErr != nil {
+				if legacyErr.Status != apiErr.Status || legacyErr.Code != apiErr.Code || legacyErr.Message != apiErr.Message ||
+					fmt.Sprint(legacyErr.Validation) != fmt.Sprint(apiErr.Validation) {
+					t.Fatalf("error mismatch: RawMessage decode=%+v, field split=%+v, input=%q", legacyErr, apiErr, raw)
+				}
+				return
+			}
+			if len(legacy) != len(fields) {
+				t.Fatalf("field count = %d, want %d, input=%q", len(fields), len(legacy), raw)
+			}
+			for key, want := range legacy {
+				got, ok := fields[key]
+				if !ok || !bytes.Equal(got, want) {
+					t.Fatalf("field %q = %q (present=%v), want %q, input=%q", key, got, ok, want, raw)
+				}
+			}
+		})
+	}
+}
+
+func FuzzDecodeBackupSnapshotBodyFieldsMatchesRawMessageMap(f *testing.F) {
+	for _, seed := range []string{
+		`{}`,
+		`{"ledger_id":"EXT-LIMIT","payload":{"content":"{}"}}`,
+		`{"a":1,"a":2,"b":{"c":[true,null,1.5e2]}}`,
+		`{"a":"x\"y","b":"\\"}`,
+		`{"pay\u006coad":[]}`,
+		`{"a":NaN}`,
+		`{"a":1} trailing`,
+		`[]`,
+		`null`,
+		`{"a":`,
+		"\xff",
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		var legacy map[string]json.RawMessage
+		legacyErr := decodeJSONObjectBytes(raw, &legacy)
+		fields, apiErr := decodeBackupSnapshotBodyFields(raw)
+		if (legacyErr == nil) != (apiErr == nil) {
+			t.Fatalf("result mismatch: RawMessage decode=%v, field split=%v, input=%q", legacyErr, apiErr, raw)
+		}
+		if legacyErr != nil {
+			if legacyErr.Status != apiErr.Status || legacyErr.Code != apiErr.Code || legacyErr.Message != apiErr.Message ||
+				fmt.Sprint(legacyErr.Validation) != fmt.Sprint(apiErr.Validation) {
+				t.Fatalf("error mismatch: RawMessage decode=%+v, field split=%+v, input=%q", legacyErr, apiErr, raw)
+			}
+			return
+		}
+		if len(legacy) != len(fields) {
+			t.Fatalf("field count = %d, want %d, input=%q", len(fields), len(legacy), raw)
+		}
+		for key, want := range legacy {
+			got, ok := fields[key]
+			if !ok || !bytes.Equal(got, want) {
+				t.Fatalf("field %q = %q (present=%v), want %q, input=%q", key, got, ok, want, raw)
+			}
+		}
+	})
+}
+
+func TestDecodeBackupSnapshotBodyFieldsDoesNotCopyLargePayload(t *testing.T) {
+	const payloadBytes = 1 << 20
+	var bodyBuilder strings.Builder
+	bodyBuilder.Grow(payloadBytes + 128)
+	bodyBuilder.WriteString(`{"ledger_id":"EXT-LIMIT","payload":{"content":"`)
+	bodyBuilder.WriteString(strings.Repeat("a", payloadBytes))
+	bodyBuilder.WriteString(`"},"metadata":{"source":"x"}}`)
+	body := []byte(bodyBuilder.String())
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	fields, apiErr := decodeBackupSnapshotBodyFields(body)
+	runtime.ReadMemStats(&after)
+	if apiErr != nil {
+		t.Fatalf("decodeBackupSnapshotBodyFields: %v", apiErr)
+	}
+	splitAlloc := after.TotalAlloc - before.TotalAlloc
+
+	var legacy map[string]json.RawMessage
+	runtime.ReadMemStats(&before)
+	legacyErr := decodeJSONObjectBytes(body, &legacy)
+	runtime.ReadMemStats(&after)
+	if legacyErr != nil {
+		t.Fatalf("decodeJSONObjectBytes: %v", legacyErr)
+	}
+	legacyAlloc := after.TotalAlloc - before.TotalAlloc
+	if !bytes.Equal(fields["payload"], legacy["payload"]) {
+		t.Fatal("field split payload differs from RawMessage decode")
+	}
+	if splitAlloc > 256<<10 {
+		t.Fatalf("field split allocated %d bytes for a 1MiB payload, want <= 256 KiB", splitAlloc)
+	}
+	if legacyAlloc < payloadBytes {
+		t.Fatalf("RawMessage decode allocated %d bytes for a 1MiB payload, want >= %d", legacyAlloc, payloadBytes)
+	}
+	t.Logf("1MiB payload: field split TotalAlloc delta=%d bytes, RawMessage map decode=%d bytes", splitAlloc, legacyAlloc)
+}
+
+func TestUploadSnapshotLargeRawBodies(t *testing.T) {
+	env, tok, ledger := newBackupLimitEnv(t, 8<<20)
+	filler := strings.Repeat(`中文<&>\n\"x`, 1<<15)
+	content := `{"items":[{"syncId":"tx-1","note":"` + filler + `","nested":{"a":[1,2,3],"b":{"k":"v"}}}],"count":1}`
+
+	t.Run("large_content", func(t *testing.T) {
+		body, err := json.Marshal(map[string]any{
+			"ledger_id": ledger,
+			"payload":   map[string]any{"content": content, "extra": "x"},
+			"metadata":  map[string]any{"source": "大内容<&>"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, parsed, raw := postBackupSnapshotRaw(t, env, tok, body)
+		if status != http.StatusOK {
+			t.Fatalf("large content upload = %d %s", status, raw)
+		}
+		snapshotID, _ := parsed["snapshot_id"].(string)
+		if snapshotID == "" {
+			t.Fatalf("large content upload missing snapshot_id: %s", raw)
+		}
+		if got := snapshotContentFromDB(t, env, snapshotID); got != content {
+			t.Fatalf("large content mismatch: got %d bytes, want %d bytes", len(got), len(content))
+		}
+	})
+
+	t.Run("large_data_wrap", func(t *testing.T) {
+		data := strings.Repeat(`数据<&>\n\"x`, 1<<15)
+		body, err := json.Marshal(map[string]any{
+			"ledger_id": ledger,
+			"payload":   map[string]any{"data": data},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, parsed, raw := postBackupSnapshotRaw(t, env, tok, body)
+		if status != http.StatusOK {
+			t.Fatalf("large data upload = %d %s", status, raw)
+		}
+		snapshotID, _ := parsed["snapshot_id"].(string)
+		if snapshotID == "" {
+			t.Fatalf("large data upload missing snapshot_id: %s", raw)
+		}
+		inner, err := pyjson.DecodeOrdered([]byte(snapshotContentFromDB(t, env, snapshotID)))
+		if err != nil {
+			t.Fatalf("decode wrapped content: %v", err)
+		}
+		innerObj, ok := inner.(pyjson.Object)
+		if !ok {
+			t.Fatalf("wrapped content decoded as %T, want object", inner)
+		}
+		gotData, _ := innerObj.Get("data")
+		if gotData != data {
+			t.Fatalf("wrapped data mismatch: got %d bytes, want %d bytes", len(fmt.Sprint(gotData)), len(data))
+		}
+	})
+}
+
+func TestUploadSnapshotRawBodyDuplicateAndEscapedFields(t *testing.T) {
+	env, tok, ledger := newBackupLimitEnv(t, 1<<20)
+	cases := []struct {
+		name        string
+		raw         string
+		wantContent string
+	}{
+		{
+			name:        "duplicate_payload_last_wins",
+			raw:         `{"ledger_id":"` + ledger + `","payload":{"content":"{\"a\":1}"},"payload":{"content":"{\"b\":2}"}}`,
+			wantContent: `{"b":2}`,
+		},
+		{
+			name:        "duplicate_ledger_last_wins",
+			raw:         `{"ledger_id":123,"ledger_id":"` + ledger + `","payload":{"content":"{\"c\":3}"}}`,
+			wantContent: `{"c":3}`,
+		},
+		{
+			name:        "escaped_top_level_key",
+			raw:         `{"ledger_id":"` + ledger + `","pay\u006coad":{"content":"{\"d\":4}"}}`,
+			wantContent: `{"d":4}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, parsed, raw := postBackupSnapshotRaw(t, env, tok, []byte(tc.raw))
+			if status != http.StatusOK {
+				t.Fatalf("upload = %d %s", status, raw)
+			}
+			snapshotID, _ := parsed["snapshot_id"].(string)
+			if snapshotID == "" {
+				t.Fatalf("upload missing snapshot_id: %s", raw)
+			}
+			if got := snapshotContentFromDB(t, env, snapshotID); got != tc.wantContent {
+				t.Fatalf("snapshot content = %q, want %q", got, tc.wantContent)
+			}
+		})
+	}
+	status, parsed, raw := postBackupSnapshotRaw(t, env, tok, []byte(`{"ledger_id":"`+ledger+`","ledger_id":12,"payload":{"content":"{}"}}`))
+	requireError(t, status, parsed, raw, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed", "duplicate ledger last invalid")
+	if msg := firstValidationMessage(parsed); msg != "Input should be a valid string" {
+		t.Fatalf("duplicate ledger validation msg = %q", msg)
+	}
+}
+
+func TestUploadSnapshotRawBodyValidationOrder(t *testing.T) {
+	env, tok, ledger := newBackupLimitEnv(t, 1<<20)
+	const (
+		validationCode    = "VALIDATION_ERROR"
+		validationMessage = "Request validation failed"
+	)
+	cases := []struct {
+		name              string
+		raw               string
+		wantStatus        int
+		wantCode          string
+		wantMessage       string
+		wantValidationMsg string
+	}{
+		{
+			name:              "missing_body",
+			raw:               "",
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Field required",
+		},
+		{
+			name:              "null_body",
+			raw:               "null",
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Input should be a valid JSON object",
+		},
+		{
+			name:              "invalid_json",
+			raw:               `{"ledger_id":`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Invalid JSON body",
+		},
+		{
+			name:              "nan_in_envelope",
+			raw:               `{"ledger_id":"` + ledger + `","payload":{"content":"{}"},"metadata":{"x":NaN}}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Invalid JSON body",
+		},
+		{
+			name:              "ledger_before_payload",
+			raw:               `{"ledger_id":12,"payload":"bad","note":123}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Input should be a valid string",
+		},
+		{
+			name:              "payload_required_before_note",
+			raw:               `{"ledger_id":"` + ledger + `","note":123}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Field required",
+		},
+		{
+			name:              "payload_type_before_note",
+			raw:               `{"ledger_id":"` + ledger + `","payload":"bad","note":123}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Input should be a valid dictionary",
+		},
+		{
+			name:              "payload_null_before_note",
+			raw:               `{"ledger_id":"` + ledger + `","payload":null,"note":123}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Input should be a valid dictionary",
+		},
+		{
+			name:              "note_before_metadata",
+			raw:               `{"ledger_id":"` + ledger + `","payload":{"content":"{}"},"note":123,"metadata":null}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Input should be a valid string",
+		},
+		{
+			name:              "metadata_null",
+			raw:               `{"ledger_id":"` + ledger + `","payload":{"content":"{}"},"metadata":null}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Input should be a valid dictionary",
+		},
+		{
+			name:              "note_before_content_validation",
+			raw:               `{"ledger_id":"` + ledger + `","payload":{"content":"not-json"},"note":123}`,
+			wantStatus:        http.StatusUnprocessableEntity,
+			wantCode:          validationCode,
+			wantMessage:       validationMessage,
+			wantValidationMsg: "Input should be a valid string",
+		},
+		{
+			name:        "invalid_content",
+			raw:         `{"ledger_id":"` + ledger + `","payload":{"content":"not-json"}}`,
+			wantStatus:  http.StatusBadRequest,
+			wantMessage: "Snapshot content is not valid JSON",
+		},
+		{
+			name:       "nan_inside_content_string",
+			raw:        `{"ledger_id":"` + ledger + `","payload":{"content":"{\"x\":NaN}"}}`,
+			wantStatus: http.StatusOK,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, parsed, raw := postBackupSnapshotRaw(t, env, tok, []byte(tc.raw))
+			if tc.wantStatus == http.StatusOK {
+				if status != http.StatusOK || parsed["snapshot_id"] == nil {
+					t.Fatalf("upload = %d %s, want 200", status, raw)
+				}
+				return
+			}
+			requireError(t, status, parsed, raw, tc.wantStatus, tc.wantCode, tc.wantMessage, tc.name)
+			if tc.wantValidationMsg != "" {
+				if msg := firstValidationMessage(parsed); msg != tc.wantValidationMsg {
+					t.Fatalf("validation msg = %q, want %q, body=%s", msg, tc.wantValidationMsg, raw)
+				}
+			}
+		})
 	}
 }

@@ -22,9 +22,12 @@ var (
 
 // encodeReflect 处理经反射得到的任意值：命名标量类型、指针/接口、slice/array、
 // map、struct，以及嵌套在容器里的 time.Time/big.Int/json.Number/Raw。
-func (e *encoder) encodeReflect(b *strings.Builder, rv reflect.Value, depth int) error {
+func (e *encoder) encodeReflect(b *encodeSink, rv reflect.Value, depth int) error {
+	if b.err != nil {
+		return b.err
+	}
 	if !rv.IsValid() {
-		b.WriteString("null")
+		b.writeString("null")
 		return nil
 	}
 	if depth > maxDepth {
@@ -42,7 +45,7 @@ func (e *encoder) encodeReflect(b *strings.Builder, rv reflect.Value, depth int)
 			return fmt.Errorf("%w: %s", ErrUnsupportedType, rv.Type())
 		}
 		z := rv.Interface().(big.Int)
-		b.WriteString(z.String())
+		b.writeString(z.String())
 		return nil
 	case jsonNumberType:
 		if !rv.CanInterface() {
@@ -68,13 +71,13 @@ func (e *encoder) encodeReflect(b *strings.Builder, rv reflect.Value, depth int)
 	switch rv.Kind() {
 	case reflect.Interface:
 		if rv.IsNil() {
-			b.WriteString("null")
+			b.writeString("null")
 			return nil
 		}
 		return e.encodeReflect(b, rv.Elem(), depth)
 	case reflect.Pointer:
 		if rv.IsNil() {
-			b.WriteString("null")
+			b.writeString("null")
 			return nil
 		}
 		key, pushed, err := e.push(rv)
@@ -86,18 +89,18 @@ func (e *encoder) encodeReflect(b *strings.Builder, rv reflect.Value, depth int)
 		return err
 	case reflect.Bool:
 		if rv.Bool() {
-			b.WriteString("true")
+			b.writeString("true")
 		} else {
-			b.WriteString("false")
+			b.writeString("false")
 		}
 		return nil
 	case reflect.String:
 		return writeJSONString(b, rv.String(), e.opts.EnsureASCII)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		b.WriteString(strconv.FormatInt(rv.Int(), 10))
+		b.writeString(strconv.FormatInt(rv.Int(), 10))
 		return nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		b.WriteString(strconv.FormatUint(rv.Uint(), 10))
+		b.writeString(strconv.FormatUint(rv.Uint(), 10))
 		return nil
 	case reflect.Float32:
 		// Python 只有 64 位 float；float32 先提升再按 float64 repr 输出。
@@ -106,7 +109,7 @@ func (e *encoder) encodeReflect(b *strings.Builder, rv reflect.Value, depth int)
 		return e.encodeFloat(b, rv.Float())
 	case reflect.Slice:
 		if rv.IsNil() {
-			b.WriteString("null")
+			b.writeString("null")
 			return nil
 		}
 		return e.encodeArray(b, rv, depth)
@@ -121,10 +124,10 @@ func (e *encoder) encodeReflect(b *strings.Builder, rv reflect.Value, depth int)
 	}
 }
 
-func (e *encoder) encodeArray(b *strings.Builder, rv reflect.Value, depth int) error {
+func (e *encoder) encodeArray(b *encodeSink, rv reflect.Value, depth int) error {
 	n := rv.Len()
 	if n == 0 {
-		b.WriteString("[]")
+		b.writeString("[]")
 		return nil
 	}
 	key, pushed, err := e.push(rv)
@@ -133,13 +136,13 @@ func (e *encoder) encodeArray(b *strings.Builder, rv reflect.Value, depth int) e
 	}
 	defer e.pop(key, pushed)
 	indented := e.opts.Indent > 0
-	b.WriteByte('[')
+	b.writeByte('[')
 	for i := range n {
 		if i > 0 {
-			b.WriteString(e.itemSep)
+			b.writeString(e.itemSep)
 		}
 		if indented {
-			b.WriteByte('\n')
+			b.writeByte('\n')
 			writeIndent(b, e.opts.Indent*(depth+1))
 		}
 		if err := e.encodeReflect(b, rv.Index(i), depth+1); err != nil {
@@ -147,16 +150,16 @@ func (e *encoder) encodeArray(b *strings.Builder, rv reflect.Value, depth int) e
 		}
 	}
 	if indented {
-		b.WriteByte('\n')
+		b.writeByte('\n')
 		writeIndent(b, e.opts.Indent*depth)
 	}
-	b.WriteByte(']')
-	return nil
+	b.writeByte(']')
+	return b.err
 }
 
-func (e *encoder) encodeMap(b *strings.Builder, rv reflect.Value, depth int) error {
+func (e *encoder) encodeMap(b *encodeSink, rv reflect.Value, depth int) error {
 	if rv.IsNil() {
-		b.WriteString("{}")
+		b.writeString("{}")
 		return nil
 	}
 	if rv.Type().Key().Kind() != reflect.String {
@@ -359,10 +362,10 @@ func isZeroValue(v reflect.Value) bool {
 	return v.IsZero()
 }
 
-func (e *encoder) encodeStruct(b *strings.Builder, rv reflect.Value, depth int) error {
+func (e *encoder) encodeStruct(b *encodeSink, rv reflect.Value, depth int) error {
 	fields := structFields(rv.Type())
 	if len(fields) == 0 {
-		b.WriteString("{}")
+		b.writeString("{}")
 		return nil
 	}
 	members := make([]objMember, 0, len(fields))
@@ -388,7 +391,7 @@ func (e *encoder) encodeStruct(b *strings.Builder, rv reflect.Value, depth int) 
 		members = append(members, objMember{key: f.name, val: fv})
 	}
 	if len(members) == 0 {
-		b.WriteString("{}")
+		b.writeString("{}")
 		return nil
 	}
 	return e.encodeObjectMembers(b, members, depth)
@@ -419,9 +422,9 @@ func (e *encoder) encodeQuotedField(fv reflect.Value) (Raw, error) {
 	if err != nil {
 		return nil, err
 	}
-	var sb strings.Builder
-	if err := writeJSONString(&sb, string(inner), e.opts.EnsureASCII); err != nil {
+	sb := &encodeSink{}
+	if err := writeJSONString(sb, string(inner), e.opts.EnsureASCII); err != nil {
 		return nil, err
 	}
-	return Raw([]byte(sb.String())), nil
+	return Raw(sb.buf), nil
 }

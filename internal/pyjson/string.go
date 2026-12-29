@@ -1,7 +1,6 @@
 package pyjson
 
 import (
-	"strings"
 	"unicode/utf8"
 )
 
@@ -13,11 +12,14 @@ const hexDigits = "0123456789abcdef"
 // `/`、`<`、`>`、`&`、U+2028、U+2029 不转义。ensure_ascii=True 时额外把
 // U+007F 及所有非 ASCII 码点转义为小写 \uXXXX，非 BMP 码点输出 UTF-16 代理对。
 // 非法 UTF-8 返回 ErrInvalidUTF8，不静默替换为 U+FFFD。
-func writeJSONString(b *strings.Builder, s string, ensureASCII bool) error {
+func writeJSONString(b *encodeSink, s string, ensureASCII bool) error {
 	if !utf8.ValidString(s) {
 		return ErrInvalidUTF8
 	}
-	b.WriteByte('"')
+	b.writeByte('"')
+	if b.err != nil {
+		return b.err
+	}
 	start := 0
 	for i := 0; i < len(s); {
 		c := s[i]
@@ -27,26 +29,32 @@ func writeJSONString(b *strings.Builder, s string, ensureASCII bool) error {
 				continue
 			}
 			if start < i {
-				b.WriteString(s[start:i])
+				b.writeString(s[start:i])
+				if b.err != nil {
+					return b.err
+				}
 			}
 			switch c {
 			case '"':
-				b.WriteString(`\"`)
+				b.writeString(`\"`)
 			case '\\':
-				b.WriteString(`\\`)
+				b.writeString(`\\`)
 			case '\b':
-				b.WriteString(`\b`)
+				b.writeString(`\b`)
 			case '\f':
-				b.WriteString(`\f`)
+				b.writeString(`\f`)
 			case '\n':
-				b.WriteString(`\n`)
+				b.writeString(`\n`)
 			case '\r':
-				b.WriteString(`\r`)
+				b.writeString(`\r`)
 			case '\t':
-				b.WriteString(`\t`)
+				b.writeString(`\t`)
 			default:
 				// 其余控制字符（U+0000–U+001F）以及 ensure_ascii=True 时的 U+007F。
 				writeUnicodeEscape(b, rune(c))
+			}
+			if b.err != nil {
+				return b.err
 			}
 			i++
 			start = i
@@ -58,7 +66,10 @@ func writeJSONString(b *strings.Builder, s string, ensureASCII bool) error {
 			continue
 		}
 		if start < i {
-			b.WriteString(s[start:i])
+			b.writeString(s[start:i])
+			if b.err != nil {
+				return b.err
+			}
 		}
 		if r <= 0xffff {
 			writeUnicodeEscape(b, r)
@@ -67,17 +78,23 @@ func writeJSONString(b *strings.Builder, s string, ensureASCII bool) error {
 			writeUnicodeEscape(b, 0xd800+(r>>10))
 			writeUnicodeEscape(b, 0xdc00+(r&0x3ff))
 		}
+		if b.err != nil {
+			return b.err
+		}
 		i += size
 		start = i
 	}
 	if start < len(s) {
-		b.WriteString(s[start:])
+		b.writeString(s[start:])
+		if b.err != nil {
+			return b.err
+		}
 	}
-	b.WriteByte('"')
-	return nil
+	b.writeByte('"')
+	return b.err
 }
 
-func writeUnicodeEscape(b *strings.Builder, r rune) {
+func writeUnicodeEscape(b *encodeSink, r rune) {
 	var buf [6]byte
 	buf[0] = '\\'
 	buf[1] = 'u'
@@ -85,5 +102,5 @@ func writeUnicodeEscape(b *strings.Builder, r rune) {
 	buf[3] = hexDigits[(r>>8)&0xf]
 	buf[4] = hexDigits[(r>>4)&0xf]
 	buf[5] = hexDigits[r&0xf]
-	b.Write(buf[:])
+	b.writeBytes(buf[:])
 }

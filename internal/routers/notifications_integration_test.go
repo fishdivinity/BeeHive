@@ -59,7 +59,7 @@ func notificationsHTTP(t *testing.T, env *writeTestEnv, method, path, token stri
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

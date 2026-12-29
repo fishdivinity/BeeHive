@@ -813,7 +813,7 @@ func TestVersionEndpointReportsCompatPolicy(t *testing.T) {
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: httpx.ErrorHandler})
 	app.Get("/api/v1/version", probes.VersionHandler)
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/version", nil))
+	resp, err := app.Test(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/version", nil), defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("GET /api/v1/version: %v", err)
 	}

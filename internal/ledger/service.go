@@ -337,7 +337,7 @@ func (s *Service) CreateInvite(ctx context.Context, callerID, ledgerExternal str
 func (s *Service) ListInvites(ctx context.Context, callerID, ledgerExternal string) ([]InviteItem, error) {
 	now := s.Now()
 	out := make([]InviteItem, 0)
-	err := s.st.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.st.WithReadTx(ctx, func(tx *sql.Tx) error {
 		access, err := s.requireLedgerAccessTx(ctx, tx, callerID, ledgerExternal, true)
 		if err != nil {
 			return err
@@ -455,7 +455,7 @@ func (s *Service) PreviewInvite(ctx context.Context, userID, clientIP, rawCode s
 		return nil, httpError(404, "Invalid or expired invite")
 	}
 	var out *InvitePreview
-	err := s.st.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.st.WithReadTx(ctx, func(tx *sql.Tx) error {
 		invite, err := store.SharedActiveLedgerInviteByCodeTx(ctx, tx, normalized, now)
 		if err != nil {
 			return err
@@ -658,7 +658,7 @@ func (s *Service) hydrateMemberTx(ctx context.Context, tx *sql.Tx, m store.Share
 // ListMembers 返回账本全体成员；任意成员可见，按 joined_at ASC。
 func (s *Service) ListMembers(ctx context.Context, callerID, ledgerExternal string) ([]Member, error) {
 	out := make([]Member, 0)
-	err := s.st.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.st.WithReadTx(ctx, func(tx *sql.Tx) error {
 		access, err := s.requireLedgerAccessTx(ctx, tx, callerID, ledgerExternal, false)
 		if err != nil {
 			return err
@@ -891,7 +891,7 @@ type SharedResources struct {
 // SharedResources 返回 ledger.user_id（当前 owner 字段）名下的 user-global 资源。
 func (s *Service) SharedResources(ctx context.Context, callerID, ledgerExternal string) (*SharedResources, error) {
 	var out *SharedResources
-	err := s.st.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.st.WithReadTx(ctx, func(tx *sql.Tx) error {
 		access, err := s.requireLedgerAccessTx(ctx, tx, callerID, ledgerExternal, false)
 		if err != nil {
 			return err
@@ -1013,7 +1013,7 @@ func (s *Service) MemberStats(ctx context.Context, callerID, ledgerExternal stri
 	}
 	now := s.Now()
 	var out *MemberStats
-	err := s.st.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.st.WithReadTx(ctx, func(tx *sql.Tx) error {
 		access, err := s.requireLedgerAccessTx(ctx, tx, callerID, ledgerExternal, false)
 		if err != nil {
 			return err

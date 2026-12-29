@@ -15,9 +15,10 @@ const (
 
 // snapshotCache 是 /sync/full 的进程内 LRU 快照缓存。
 //
-// 每个账本只保留一条 (version, owner, masked)。version = max(ledger_change_id,
-// owner user-scope cursor)。命中要求 version 完全相等，不匹配时删除旧条目
-// 交给调用方重建，避免同一账本多版本累积挤占容量。
+// 每个账本只保留一条 (ownerUserID, version, owner, masked)。version =
+// max(ledger_change_id, owner user-scope cursor)。命中要求 ownerUserID 与
+// version 都完全相等，不匹配时删除旧条目交给调用方重建，避免同一账本多版本
+// 累积挤占容量，也避免所有权转移后沿用旧 owner 的视图（转移不一定推进 version）。
 //
 // owner 与 masked 分开存放，非 owner 命中时绝不回退到 owner 内容；首个非
 // owner 请求生成脱敏副本后缓存，后续同版本非 owner 不再整份解码重编码。
@@ -33,11 +34,12 @@ type snapshotCache struct {
 }
 
 type snapshotCacheEntry struct {
-	ledgerID string
-	version  int64
-	changeID int64
-	owner    string
-	masked   string
+	ledgerID    string
+	ownerUserID string
+	version     int64
+	changeID    int64
+	owner       string
+	masked      string
 }
 
 func (e *snapshotCacheEntry) byteSize() int {
@@ -70,9 +72,10 @@ func newSnapshotCacheWithLimits(maxEntries, maxBytes, maxEntryBytes int) *snapsh
 	}
 }
 
-// get 返回同版本的 owner 内容与（若已生成）masked 内容；不复制字符串，
-// 调用方只读。版本不匹配时删除旧条目，避免旧大对象长期滞留。
-func (c *snapshotCache) get(ledgerID string, version int64) (changeID int64, owner, masked string, ok bool) {
+// get 返回同 owner、同版本的 owner 内容与（若已生成）masked 内容；不复制
+// 字符串，调用方只读。owner 或版本不匹配时删除旧条目，避免旧 owner 的视图
+// 或旧大对象长期滞留。
+func (c *snapshotCache) get(ledgerID, ownerUserID string, version int64) (changeID int64, owner, masked string, ok bool) {
 	if c == nil {
 		return 0, "", "", false
 	}
@@ -83,7 +86,7 @@ func (c *snapshotCache) get(ledgerID string, version int64) (changeID int64, own
 		return 0, "", "", false
 	}
 	entry := el.Value.(*snapshotCacheEntry)
-	if entry.version != version {
+	if entry.ownerUserID != ownerUserID || entry.version != version {
 		c.removeElementLocked(el)
 		return 0, "", "", false
 	}
@@ -91,23 +94,25 @@ func (c *snapshotCache) get(ledgerID string, version int64) (changeID int64, own
 	return entry.changeID, entry.owner, entry.masked, true
 }
 
-// put 写入 owner 视图。旧版本不会覆盖新版本；超过单条或总预算时不缓存。
-func (c *snapshotCache) put(ledgerID string, version, changeID int64, owner string) {
+// put 写入 owner 视图。同一 owner 的旧版本不会覆盖新版本；owner 变化时无条件
+// 替换旧 owner 条目（即使新版本更低）。超过单条或总预算时不缓存。
+func (c *snapshotCache) put(ledgerID, ownerUserID string, version, changeID int64, owner string) {
 	if c == nil || ledgerID == "" {
 		return
 	}
 	if len(owner) > c.maxEntrySize {
-		c.dropIfVersion(ledgerID, version)
+		c.dropIfVersion(ledgerID, ownerUserID, version)
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, found := c.entries[ledgerID]; found {
 		entry := el.Value.(*snapshotCacheEntry)
-		if entry.version > version {
+		if entry.ownerUserID == ownerUserID && entry.version > version {
 			return
 		}
 		c.bytes -= entry.byteSize()
+		entry.ownerUserID = ownerUserID
 		entry.version = version
 		entry.changeID = changeID
 		entry.owner = owner
@@ -118,10 +123,11 @@ func (c *snapshotCache) put(ledgerID string, version, changeID int64, owner stri
 		return
 	}
 	entry := &snapshotCacheEntry{
-		ledgerID: ledgerID,
-		version:  version,
-		changeID: changeID,
-		owner:    owner,
+		ledgerID:    ledgerID,
+		ownerUserID: ownerUserID,
+		version:     version,
+		changeID:    changeID,
+		owner:       owner,
 	}
 	el := c.order.PushFront(entry)
 	c.entries[ledgerID] = el
@@ -129,8 +135,9 @@ func (c *snapshotCache) put(ledgerID string, version, changeID int64, owner stri
 	c.evictLocked(nil)
 }
 
-// putMasked 缓存同版本的脱敏副本；仅当 owner 条目仍存在且版本一致时生效。
-func (c *snapshotCache) putMasked(ledgerID string, version, changeID int64, masked string) {
+// putMasked 缓存同 owner、同版本的脱敏副本；仅当 owner 条目仍属于同一 owner 且
+// 版本/changeID 一致时生效。
+func (c *snapshotCache) putMasked(ledgerID, ownerUserID string, version, changeID int64, masked string) {
 	if c == nil || ledgerID == "" || masked == "" {
 		return
 	}
@@ -141,7 +148,7 @@ func (c *snapshotCache) putMasked(ledgerID string, version, changeID int64, mask
 		return
 	}
 	entry := el.Value.(*snapshotCacheEntry)
-	if entry.version != version || entry.changeID != changeID || entry.masked != "" {
+	if entry.ownerUserID != ownerUserID || entry.version != version || entry.changeID != changeID || entry.masked != "" {
 		return
 	}
 	if entry.byteSize()+len(masked) > c.maxEntrySize {
@@ -153,15 +160,16 @@ func (c *snapshotCache) putMasked(ledgerID string, version, changeID int64, mask
 	c.evictLocked(el)
 }
 
-// dropIfVersion 在新版本过大不缓存时移除旧条目，避免继续占着旧版本的预算。
-func (c *snapshotCache) dropIfVersion(ledgerID string, version int64) {
+// dropIfVersion 在新版本过大不缓存时移除旧条目，避免继续占着旧版本的预算；
+// owner 已变化时同样移除。
+func (c *snapshotCache) dropIfVersion(ledgerID, ownerUserID string, version int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, found := c.entries[ledgerID]
 	if !found {
 		return
 	}
-	if entry := el.Value.(*snapshotCacheEntry); entry.version <= version {
+	if entry := el.Value.(*snapshotCacheEntry); entry.ownerUserID != ownerUserID || entry.version <= version {
 		c.removeElementLocked(el)
 	}
 }
@@ -210,6 +218,22 @@ func (c *snapshotCache) len() int {
 	return c.order.Len()
 }
 
+// removeLedger 移除指定账本的缓存条目，返回是否确实移除了条目。用于所有权
+// 转移等只影响单个账本的失效，不波及 owner 的其他账本。
+func (c *snapshotCache) removeLedger(ledgerID string) bool {
+	if c == nil || ledgerID == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, found := c.entries[ledgerID]
+	if !found {
+		return false
+	}
+	c.removeElementLocked(el)
+	return true
+}
+
 // InvalidateLedgerSnapshots 在 restore 事务提交后让快照缓存失效。
 // restore 会重建 owner 的 user-global 投影，影响该 owner 的所有账本及共享成员，
 // 但不会推进 owner user-scope cursor；这里做 coarse owner-wide invalidation，
@@ -219,4 +243,13 @@ func (e *Engine) InvalidateLedgerSnapshots(string) {
 		return
 	}
 	e.snapshotCache.clear()
+}
+
+// InvalidateLedgerSnapshot 在所有权转移等只影响单个账本的操作提交后，让该
+// 账本的快照缓存失效；其他账本的缓存保持不变。
+func (e *Engine) InvalidateLedgerSnapshot(ledgerID string) {
+	if e == nil || e.snapshotCache == nil {
+		return
+	}
+	e.snapshotCache.removeLedger(ledgerID)
 }

@@ -67,7 +67,9 @@ func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*Fu
 		}
 		cacheVersion := max(ownerUserCursor, ledgerChangeID)
 		isOwner := ref.Role == "owner"
-		if cachedChangeID, ownerContent, maskedContent, ok := e.snapshotCache.get(ref.ID, cacheVersion); ok {
+		// 缓存同时以 owner 身份与版本为界：所有权转移不写 change_log，同 version
+		// 下新旧 owner 的 user-scope 视图不同，不能复用旧 owner 的条目或脱敏副本。
+		if cachedChangeID, ownerContent, maskedContent, ok := e.snapshotCache.get(ref.ID, ref.UserID, cacheVersion); ok {
 			if isOwner {
 				resp.Snapshot = newFullSnapshot(ref, cachedChangeID, ownerContent, now)
 				return nil
@@ -93,7 +95,7 @@ func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*Fu
 			return fmt.Errorf("序列化快照：%w", err)
 		}
 		contentText := string(content)
-		e.snapshotCache.put(ref.ID, cacheVersion, ledgerChangeID, contentText)
+		e.snapshotCache.put(ref.ID, ref.UserID, cacheVersion, ledgerChangeID, contentText)
 		if isOwner {
 			resp.Snapshot = newFullSnapshot(ref, ledgerChangeID, contentText, now)
 			return nil
@@ -110,9 +112,9 @@ func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*Fu
 		if err != nil {
 			return nil, fmt.Errorf("脱敏共享快照：%w", err)
 		}
-		// 脱敏副本按 (ledger, version) 单独缓存；只有同版本同 changeID 的
-		// owner 条目仍在时才会写入，避免与并发重建的版本混用。
-		e.snapshotCache.putMasked(maskRef.ID, maskVersion, maskChangeID, masked)
+		// 脱敏副本按 (ledger, owner, version) 单独缓存；只有同 owner 同版本
+		// 同 changeID 的 owner 条目仍在时才会写入，避免与并发重建或所有权转移混用。
+		e.snapshotCache.putMasked(maskRef.ID, maskRef.UserID, maskVersion, maskChangeID, masked)
 		resp.Snapshot = newFullSnapshot(maskRef, maskChangeID, masked, now)
 	}
 	return resp, nil

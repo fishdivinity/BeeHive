@@ -11,6 +11,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/fishdivinity/beehive/internal/config"
+	"github.com/fishdivinity/beehive/internal/httpx"
 )
 
 func TestBuildUsesConfigTransportOverrides(t *testing.T) {
@@ -56,7 +57,17 @@ func TestBuildUsesConfigTransportOverrides(t *testing.T) {
 		t.Fatalf("upload/stream timeouts = %v/%v", transport.UploadReadTimeout, transport.StreamWriteTimeout)
 	}
 	policy := routeLimitPolicy(env.cfg, transport)
-	if got := policy.Resolve(http.MethodPost, "/api/v1/sync/push").BodyBytes; got != 2<<20 {
+	push := policy.Resolve(http.MethodPost, "/api/v1/sync/push")
+	if push.BodyBytes != httpx.LegacyApp40PushBodyLimit {
+		t.Fatalf("sync push body limit = %d, want legacy shim %d", push.BodyBytes, httpx.LegacyApp40PushBodyLimit)
+	}
+	if push.ReadTimeout != 25*time.Second {
+		t.Fatalf("sync push read timeout = %v, want upload timeout 25s", push.ReadTimeout)
+	}
+	if got := policy.Resolve(http.MethodGet, "/api/v1/sync/full").BodyBytes; got != 2<<20 {
+		t.Fatalf("other sync route body limit = %d, want %d", got, 2<<20)
+	}
+	if got := policy.Resolve(http.MethodPost, "/api/v1/profile/me").BodyBytes; got != 2<<20 {
 		t.Fatalf("default body limit = %d, want %d", got, 2<<20)
 	}
 	if got := policy.Resolve(http.MethodPost, "/api/v1/auth/login").BodyBytes; got != 32<<10 {

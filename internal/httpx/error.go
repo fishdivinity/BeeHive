@@ -70,6 +70,9 @@ func (e *APIError) WithHeader(name, value string) *APIError {
 //
 // 非 APIError 一律折叠成 500，且不透传内部错误文本——内部细节只进日志。
 func ErrorHandler(c fiber.Ctx, err error) error {
+	if handled, writeErr := WritePreReadDenied(c); handled {
+		return writeErr
+	}
 	if api, ok := errors.AsType[*APIError](err); ok && api != nil {
 		return WriteError(c, api)
 	}

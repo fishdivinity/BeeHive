@@ -351,6 +351,13 @@ func (s *Shared) transferOwnership(c fiber.Ctx) error {
 	if err != nil {
 		return s.sharedError(err)
 	}
+	// 所有权转移不写 change_log，不会改变 /sync/full 的 version；在返回响应
+	// 与广播之前主动失效该账本缓存，避免新 owner/旧 owner 复用旧 owner 视图。
+	for _, hook := range s.ownershipHooks {
+		if hook != nil {
+			hook(transfer.LedgerID)
+		}
+	}
 	for _, ev := range []struct {
 		userID string
 		role   string

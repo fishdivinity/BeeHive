@@ -1,8 +1,9 @@
-.git
-.gitignore
-.beehive.env
+.*
 bin
 data
+docs
+tools
+third_party
 web/dist
 *.db
 *.db-wal

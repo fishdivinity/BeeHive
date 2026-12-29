@@ -958,22 +958,60 @@ func (s *Service) toolUploadAttachment(ctx context.Context, call *ToolCall) (any
 	if s.opts.Attachments != nil && s.opts.Attachments.MaxUploadBytes() > 0 {
 		maxBytes = s.opts.Attachments.MaxUploadBytes()
 	}
-	encoded := argString(args, "content_base64")
-	if int64(len(encoded)) > 4*((maxBytes+2)/3) {
-		return nil, ValueError("Attachment upload too large")
-	}
-	if strings.ContainsAny(encoded, " \t\r\n") {
-		return nil, ValueError("content_base64 must be valid standard Base64, without a data URL prefix")
-	}
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, ValueError("content_base64 must be valid standard Base64, without a data URL prefix")
-	}
-	if len(data) == 0 {
-		return nil, ValueError("Attachment file is empty")
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, ValueError("Attachment upload too large")
+	var staged *attach.StagedUpload
+	var data []byte
+	rawContent, simpleContent := rawArgumentContentBase64(call.RawArguments)
+	if simpleContent && s.opts.Attachments != nil {
+		if int64(len(rawContent)) > 4*((maxBytes+2)/3) {
+			return nil, ValueError("Attachment upload too large")
+		}
+		decodedLen, ok := validateStandardBase64(rawContent)
+		if !ok {
+			return nil, ValueError(uploadAttachmentBase64Error)
+		}
+		if decodedLen == 0 {
+			return nil, ValueError("Attachment file is empty")
+		}
+		if decodedLen > maxBytes {
+			return nil, ValueError("Attachment upload too large")
+		}
+		var err error
+		staged, err = s.opts.Attachments.NewStagedUpload()
+		if err != nil {
+			return nil, err
+		}
+		defer staged.Cleanup()
+		if err := decodeValidatedBase64(staged, rawContent); err != nil {
+			if errors.Is(err, errInvalidBase64) {
+				return nil, ValueError(uploadAttachmentBase64Error)
+			}
+			return nil, err
+		}
+		if err := staged.Close(); err != nil {
+			return nil, err
+		}
+	} else {
+		encoded := argString(args, "content_base64")
+		if simpleContent {
+			encoded = string(rawContent)
+		}
+		if int64(len(encoded)) > 4*((maxBytes+2)/3) {
+			return nil, ValueError("Attachment upload too large")
+		}
+		if strings.ContainsAny(encoded, " \t\r\n") {
+			return nil, ValueError(uploadAttachmentBase64Error)
+		}
+		var err error
+		data, err = base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			return nil, ValueError(uploadAttachmentBase64Error)
+		}
+		if len(data) == 0 {
+			return nil, ValueError("Attachment file is empty")
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, ValueError("Attachment upload too large")
+		}
 	}
 	led, status, err := s.resolveWriteLedger(ctx, s.db(), call.Auth.UserID, argString(args, "ledger_id"))
 	if err != nil {
@@ -1000,7 +1038,12 @@ func (s *Service) toolUploadAttachment(ctx context.Context, call *ToolCall) (any
 	if mimeType == "" {
 		mimeType = "application/octet-stream"
 	}
-	row, err := s.opts.Attachments.Upload(ctx, call.Auth.UserID, led.ExternalID, fileName, mimeType, data)
+	var row *attach.Attachment
+	if staged != nil {
+		row, err = s.opts.Attachments.CommitStagedUpload(ctx, call.Auth.UserID, led.ExternalID, fileName, mimeType, staged)
+	} else {
+		row, err = s.opts.Attachments.Upload(ctx, call.Auth.UserID, led.ExternalID, fileName, mimeType, data)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, attach.ErrLedgerNotFound):

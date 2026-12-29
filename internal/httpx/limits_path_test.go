@@ -160,6 +160,7 @@ func TestTransportLimitsFollowNormalizedFiberPaths(t *testing.T) {
 	app.Post("/api/v1/auth/login", echoLen)
 	app.Post("/api/v1/mcp", echoLen)
 	app.Post("/api/v1/attachments/upload", echoLen)
+	app.Post("/api/v1/sync/push", echoLen)
 	baseURL := startTestServer(t, app)
 	addr := strings.TrimPrefix(baseURL, "http://")
 
@@ -194,6 +195,11 @@ func TestTransportLimitsFollowNormalizedFiberPaths(t *testing.T) {
 		"/api/v1/./attachments/upload",
 		"/api/v1/%61ttachments/upload",
 		"/api/v1/x/../attachments/upload",
+		"/api/v1/sync/push",
+		"/api/v1/./sync/push",
+		"/api/v1/%73ync/push",
+		"/api/v1/x/../sync/push",
+		"/api/v1/sync/push/",
 	}
 	for _, target := range largeTargets {
 		status, raw := rawHTTPPost(t, addr, target, bigBody)
@@ -206,5 +212,17 @@ func TestTransportLimitsFollowNormalizedFiberPaths(t *testing.T) {
 	status, raw := rawPostHeadersOnly(t, baseURL, "/api/v1/./nope", DefaultBodyLimit+1)
 	if status != http.StatusRequestEntityTooLarge {
 		t.Errorf("non-route normalized path = %d %s, want 413 at default body limit", status, raw)
+	}
+
+	// 精确 POST /sync/push 规则之外的路径仍使用默认 1MiB 预算。
+	for _, target := range []string{
+		"/api/v1/./sync/push/extra",
+		"/api/v1/./sync/pushx",
+		"/api/v1/./sync/pull",
+	} {
+		status, raw := rawPostHeadersOnly(t, baseURL, target, DefaultBodyLimit+1)
+		if status != http.StatusRequestEntityTooLarge {
+			t.Errorf("non-push path %q = %d %s, want 413 at default body limit", target, status, raw)
+		}
 	}
 }
