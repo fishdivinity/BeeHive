@@ -72,7 +72,9 @@ func ListUnusedRecoveryCodesTx(ctx context.Context, tx *sql.Tx, userID string) (
 		if err := rows.Scan(&rc.ID, &rc.UserID, &rc.CodeHash, &usedRaw, &created); err != nil {
 			return nil, fmt.Errorf("读取恢复码：%w", err)
 		}
-		rc.UsedAt = timePtr(usedRaw)
+		if rc.UsedAt, err = timePtr(usedRaw); err != nil {
+			return nil, fmt.Errorf("解析恢复码使用时间：%w", err)
+		}
 		rc.CreatedAt, err = ParseTime(created)
 		if err != nil {
 			return nil, fmt.Errorf("解析恢复码创建时间：%w", err)
@@ -164,13 +166,13 @@ func PATByIDTx(ctx context.Context, tx *sql.Tx, userID, id string) (*PersonalAcc
 
 // PATByHash 按 token 哈希读取 PAT（供 MCP 鉴权路径使用）。
 func (s *Store) PATByHash(ctx context.Context, tokenHash string) (*PersonalAccessToken, error) {
-	return scanPAT(s.db.QueryRowContext(ctx, `SELECT `+patColumns+`
+	return scanPAT(s.ReadDB().QueryRowContext(ctx, `SELECT `+patColumns+`
 		FROM personal_access_tokens WHERE token_hash = ?`, tokenHash))
 }
 
 // ListPATs 返回用户全部 PAT（含已撤销），按创建时间倒序。
 func (s *Store) ListPATs(ctx context.Context, userID string) ([]PersonalAccessToken, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+patColumns+`
+	rows, err := s.ReadDB().QueryContext(ctx, `SELECT `+patColumns+`
 		FROM personal_access_tokens WHERE user_id = ? ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("列 PAT：%w", err)
@@ -247,7 +249,7 @@ func (s *Store) SetDeviceAppVersion(ctx context.Context, userID, deviceID, versi
 
 // DeviceByID 读取用户自己的设备（含已撤销状态）。
 func (s *Store) DeviceByID(ctx context.Context, userID, deviceID string) (*Device, error) {
-	return scanDevice(s.db.QueryRowContext(ctx, `SELECT id, user_id, name, platform, app_version,
+	return scanDevice(s.ReadDB().QueryRowContext(ctx, `SELECT id, user_id, name, platform, app_version,
 		os_version, device_model, last_ip, last_seen_at, revoked_at, created_at
 		FROM devices WHERE id = ? AND user_id = ?`, deviceID, userID))
 }

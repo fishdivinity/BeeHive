@@ -70,15 +70,51 @@ func (e *APIError) WithHeader(name, value string) *APIError {
 //
 // 非 APIError 一律折叠成 500，且不透传内部错误文本——内部细节只进日志。
 func ErrorHandler(c fiber.Ctx, err error) error {
-	var api *APIError
-	if !errors.As(err, &api) {
+	if api, ok := errors.AsType[*APIError](err); ok && api != nil {
+		return WriteError(c, api)
+	}
+	if fiberErr, ok := errors.AsType[*fiber.Error](err); ok && fiberErr != nil {
 		return WriteError(c, &APIError{
-			Status:  http.StatusInternalServerError,
-			Message: "Internal server error",
-			Code:    "INTERNAL_ERROR",
+			Status:  fiberErr.Code,
+			Message: fiberErrorMessage(fiberErr),
 		})
 	}
-	return WriteError(c, api)
+	return WriteError(c, &APIError{
+		Status:  http.StatusInternalServerError,
+		Message: "Internal server error",
+		Code:    "INTERNAL_ERROR",
+	})
+}
+
+// ErrorStatus 把 handler 返回的错误映射为最终响应状态。
+func ErrorStatus(err error) int {
+	if err == nil {
+		return http.StatusOK
+	}
+	if api, ok := errors.AsType[*APIError](err); ok && api != nil {
+		if api.Status > 0 {
+			return api.Status
+		}
+		return http.StatusInternalServerError
+	}
+	if fiberErr, ok := errors.AsType[*fiber.Error](err); ok && fiberErr != nil {
+		if fiberErr.Code > 0 {
+			return fiberErr.Code
+		}
+		return http.StatusInternalServerError
+	}
+	return http.StatusInternalServerError
+}
+
+// fiberErrorMessage 保留框架错误的可读消息；缺失时回落到标准状态文案。
+func fiberErrorMessage(e *fiber.Error) string {
+	if e.Message != "" {
+		return e.Message
+	}
+	if text := http.StatusText(e.Code); text != "" {
+		return text
+	}
+	return "Request failed"
 }
 
 // WriteError 按契约写出错误信封。

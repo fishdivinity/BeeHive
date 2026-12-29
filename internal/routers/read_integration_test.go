@@ -475,10 +475,36 @@ func TestReadHTTPValidationSentinelMapping(t *testing.T) {
 	readExpectError(t, env, "/api/v1/read/workspace/analytics?natural_month=maybe", headers, 422, "VALIDATION_ERROR", "", "natural_month")
 	readExpectError(t, env, "/api/v1/read/workspace/analytics?scope=", headers, 422, "VALIDATION_ERROR", "", "scope")
 	readExpectError(t, env, "/api/v1/read/workspace/net-worth-history?tz_offset_minutes=-721", headers, 422, "VALIDATION_ERROR", "", "tz_offset_minutes")
-	readExpectError(t, env, "/api/v1/read/workspace/transactions.csv?limit=0", headers, 422, "VALIDATION_ERROR", "", "limit")
-	readExpectError(t, env, "/api/v1/read/workspace/transactions.csv?limit=5000", headers, 422, "VALIDATION_ERROR", "", "limit")
-	readExpectError(t, env, "/api/v1/read/workspace/transactions.csv?offset=-1", headers, 422, "VALIDATION_ERROR", "", "offset")
-	readExpectError(t, env, "/api/v1/read/workspace/transactions.csv?offset=abc", headers, 422, "VALIDATION_ERROR", "", "offset")
+	// CSV 不接受 limit/offset：任意值（含非法值）都不参与解析与校验，返回 200 且结果不变。
+	var plainCSV string
+	for i, q := range []string{"", "limit=0", "limit=5000", "offset=-1", "offset=abc", "limit=abc&offset=xyz", "limit=1&offset=2"} {
+		path := "/api/v1/read/workspace/transactions.csv"
+		if q != "" {
+			path += "?" + q
+		}
+		req, err := http.NewRequest(http.MethodGet, path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", headers["Authorization"])
+		resp, err := env.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("CSV %q 请求：%v", q, err)
+		}
+		body := readAll(t, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("CSV %q 状态 = %d body=%s", q, resp.StatusCode, body)
+		}
+		if !strings.Contains(resp.Header.Get("Content-Type"), "text/csv") || !strings.HasPrefix(body, "\ufeff") {
+			t.Fatalf("CSV %q 响应 = ct %q body %q", q, resp.Header.Get("Content-Type"), body)
+		}
+		if i == 0 {
+			plainCSV = body
+		} else if body != plainCSV {
+			t.Fatalf("CSV %q 改变了输出（应忽略 limit/offset）", q)
+		}
+	}
 	// analytics scope/metric 实际值校验与 tz 边界。
 	for _, scope := range []string{"month", "year", "all"} {
 		if status, _, raw := readJSON(t, env.app, "/api/v1/read/workspace/analytics?scope="+scope+"&metric=expense", headers); status != http.StatusOK {
@@ -862,7 +888,7 @@ func TestReadHTTPStrictAppRWScope(t *testing.T) {
 
 type failingReadDB struct{ err error }
 
-func (f failingReadDB) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
+func (f failingReadDB) WithReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return f.err
 }
 

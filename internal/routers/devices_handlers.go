@@ -51,12 +51,12 @@ func (a *Auth) listDevices(c fiber.Ctx) error {
 	}
 	view := c.Query("view", "deduped")
 	if view != "deduped" && view != "sessions" {
-		return validationError("view", "Input should be 'deduped' or 'sessions'")
+		return readQueryValidationError("view", "Input should be 'deduped' or 'sessions'")
 	}
 	daysRaw := c.Query("active_within_days", "30")
 	activeDays, err := strconv.Atoi(daysRaw)
 	if err != nil || activeDays < 0 {
-		return validationError("active_within_days", "Input should be a non-negative integer")
+		return readQueryValidationError("active_within_days", "Input should be a non-negative integer")
 	}
 	rows, err := a.st.ListDevices(c.Context(), authCtx.User.ID, activeDays, a.now())
 	if err != nil {

@@ -17,6 +17,106 @@ import (
 	"github.com/fishdivinity/beehive/internal/pyjson"
 )
 
+// XLSX 解析硬上限：解压按条目与总量计，表格按坐标、行列跨度与单元格数计。
+// 所有上限都在 materialize 之前生效，HTTP 与 MCP 共用 ParseExcelBytes。
+const (
+	MaxXLSXEntryBytes    = 64 << 20
+	MaxXLSXTotalBytes    = 128 << 20
+	MaxXLSXRows          = MaxRowCount + 2
+	MaxXLSXColumns       = 256
+	MaxXLSXCells         = 1_000_000
+	maxXLSXSharedStrings = MaxXLSXCells
+)
+
+var errXLSXLimit = errors.New("xlsx: resource limit exceeded")
+
+// xlsxByteBudget 记录所有已读条目的实际解压字节；zip 头声明的大小只用于提前拒绝，
+// 不能替代这里的累计（声明值可被伪造）。
+type xlsxByteBudget struct {
+	remaining int64
+}
+
+// xlsxEntryReader 对单个解压流同时施加条目上限与总预算上限。
+// 恰好达到上限时再探测 1 字节，以此区分合法边界与超限。
+type xlsxEntryReader struct {
+	r          io.Reader
+	closer     io.Closer
+	budget     *xlsxByteBudget
+	entryLimit int64
+	entryRead  int64
+}
+
+func (x *xlsxEntryReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if x.entryRead >= x.entryLimit {
+		return x.probe(fmt.Errorf("%w: entry exceeds %d decompressed bytes", errXLSXLimit, MaxXLSXEntryBytes))
+	}
+	if x.budget.remaining <= 0 {
+		return x.probe(fmt.Errorf("%w: total decompressed bytes exceed %d", errXLSXLimit, MaxXLSXTotalBytes))
+	}
+	maxRead := int64(len(p))
+	if left := x.entryLimit - x.entryRead; left < maxRead {
+		maxRead = left
+	}
+	if x.budget.remaining < maxRead {
+		maxRead = x.budget.remaining
+	}
+	n, err := x.r.Read(p[:int(maxRead)])
+	x.entryRead += int64(n)
+	x.budget.remaining -= int64(n)
+	return n, err
+}
+
+func (x *xlsxEntryReader) probe(limitErr error) (int, error) {
+	var one [1]byte
+	for range 100 {
+		n, err := x.r.Read(one[:])
+		if n > 0 {
+			return 0, limitErr
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	return 0, io.ErrNoProgress
+}
+
+func (x *xlsxEntryReader) Close() error { return x.closer.Close() }
+
+func checkXLSXDeclaredSizes(zr *zip.Reader) error {
+	var total uint64
+	for _, f := range zr.File {
+		if f.UncompressedSize64 > uint64(MaxXLSXEntryBytes) {
+			return fmt.Errorf("%w: entry %q declares %d decompressed bytes (limit %d)", errXLSXLimit, f.Name, f.UncompressedSize64, MaxXLSXEntryBytes)
+		}
+		if f.UncompressedSize64 > uint64(MaxXLSXTotalBytes)-total {
+			return fmt.Errorf("%w: entries declare more than %d decompressed bytes", errXLSXLimit, MaxXLSXTotalBytes)
+		}
+		total += f.UncompressedSize64
+	}
+	return nil
+}
+
+func readXLSXEntry(files map[string]*zip.File, budget *xlsxByteBudget, name string, parse func(io.Reader) error) (bool, error) {
+	f, ok := files[path.Clean(name)]
+	if !ok {
+		return false, nil
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return true, err
+	}
+	lr := &xlsxEntryReader{r: rc, closer: rc, budget: budget, entryLimit: MaxXLSXEntryBytes}
+	perr := parse(lr)
+	cerr := lr.Close()
+	if perr != nil {
+		return true, perr
+	}
+	return true, cerr
+}
+
 // ParseExcelBytes 对齐 parser.parse_excel_bytes（openpyxl read_only=data_only=True，
 // 只读第一张 sheet）。空工作簿（无 sheet）返回空 ImportData；损坏 zip / XML 返回错误。
 func ParseExcelBytes(payload []byte, forcedSource ...string) (*ImportData, error) {
@@ -37,52 +137,43 @@ func parseExcelRows(payload []byte) ([][]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("xlsx: open zip: %w", err)
 	}
+	if err := checkXLSXDeclaredSizes(zr); err != nil {
+		return nil, err
+	}
 	files := map[string]*zip.File{}
 	for _, f := range zr.File {
 		files[path.Clean(strings.ReplaceAll(f.Name, "\\", "/"))] = f
 	}
-	readEntry := func(name string) ([]byte, bool, error) {
-		f, ok := files[path.Clean(name)]
-		if !ok {
-			return nil, false, nil
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, true, err
-		}
-		defer rc.Close()
-		raw, err := io.ReadAll(rc)
-		if err != nil {
-			return nil, true, err
-		}
-		return raw, true, nil
-	}
+	budget := &xlsxByteBudget{remaining: MaxXLSXTotalBytes}
 
-	workbookRaw, ok, err := readEntry("xl/workbook.xml")
+	var sheets []workbookSheet
+	var date1904 bool
+	ok, err := readXLSXEntry(files, budget, "xl/workbook.xml", func(r io.Reader) error {
+		var perr error
+		sheets, date1904, perr = parseWorkbookXML(r)
+		return perr
+	})
 	if err != nil {
 		return nil, fmt.Errorf("xlsx: read workbook: %w", err)
 	}
 	if !ok {
 		return nil, errors.New("xlsx: missing xl/workbook.xml")
 	}
-	sheets, date1904, err := parseWorkbookXML(workbookRaw)
-	if err != nil {
-		return nil, fmt.Errorf("xlsx: workbook: %w", err)
-	}
 	if len(sheets) == 0 {
 		return [][]string{}, nil
 	}
 	first := sheets[0]
-	relsRaw, ok, err := readEntry("xl/_rels/workbook.xml.rels")
+	var rels []relationship
+	ok, err = readXLSXEntry(files, budget, "xl/_rels/workbook.xml.rels", func(r io.Reader) error {
+		var perr error
+		rels, perr = parseRelsXML(r)
+		return perr
+	})
 	if err != nil {
 		return nil, fmt.Errorf("xlsx: read workbook rels: %w", err)
 	}
 	target := ""
 	if ok {
-		rels, err := parseRelsXML(relsRaw)
-		if err != nil {
-			return nil, fmt.Errorf("xlsx: workbook rels: %w", err)
-		}
 		for _, rel := range rels {
 			if rel.ID == first.RID {
 				target = rel.Target
@@ -95,36 +186,39 @@ func parseExcelRows(payload []byte) ([][]string, error) {
 	}
 	sheetPath := resolveWorkbookTarget(target)
 
-	shared, _, err := readEntry("xl/sharedStrings.xml")
+	var sharedStrings []string
+	_, err = readXLSXEntry(files, budget, "xl/sharedStrings.xml", func(r io.Reader) error {
+		var perr error
+		sharedStrings, perr = parseSharedStrings(r)
+		return perr
+	})
 	if err != nil {
 		return nil, fmt.Errorf("xlsx: read shared strings: %w", err)
 	}
-	sharedStrings, err := parseSharedStrings(shared)
-	if err != nil {
-		return nil, fmt.Errorf("xlsx: shared strings: %w", err)
-	}
-	stylesRaw, hasStyles, err := readEntry("xl/styles.xml")
+	var styleKinds []cellStyleKind
+	hasStyles, err := readXLSXEntry(files, budget, "xl/styles.xml", func(r io.Reader) error {
+		var perr error
+		styleKinds, perr = parseStylesXML(r)
+		return perr
+	})
 	if err != nil {
 		return nil, fmt.Errorf("xlsx: read styles: %w", err)
 	}
-	var styleKinds []cellStyleKind
-	if hasStyles {
-		styleKinds, err = parseStylesXML(stylesRaw)
-		if err != nil {
-			return nil, fmt.Errorf("xlsx: styles: %w", err)
-		}
+	if !hasStyles {
+		styleKinds = nil
 	}
 
-	sheetRaw, ok, err := readEntry(sheetPath)
+	rows2d := [][]string{}
+	ok, err = readXLSXEntry(files, budget, sheetPath, func(r io.Reader) error {
+		var perr error
+		rows2d, perr = parseWorksheetXML(r, sharedStrings, styleKinds, date1904)
+		return perr
+	})
 	if err != nil {
 		return nil, fmt.Errorf("xlsx: read sheet: %w", err)
 	}
 	if !ok {
 		return nil, fmt.Errorf("xlsx: missing sheet %s", sheetPath)
-	}
-	rows2d, err := parseWorksheetXML(sheetRaw, sharedStrings, styleKinds, date1904)
-	if err != nil {
-		return nil, fmt.Errorf("xlsx: sheet: %w", err)
 	}
 	return rows2d, nil
 }
@@ -142,8 +236,8 @@ type workbookSheet struct {
 	RID  string
 }
 
-func parseWorkbookXML(raw []byte) ([]workbookSheet, bool, error) {
-	dec := xml.NewDecoder(bytes.NewReader(raw))
+func parseWorkbookXML(r io.Reader) ([]workbookSheet, bool, error) {
+	dec := xml.NewDecoder(r)
 	var sheets []workbookSheet
 	date1904 := false
 	for {
@@ -190,8 +284,8 @@ type relationship struct {
 	Target string
 }
 
-func parseRelsXML(raw []byte) ([]relationship, error) {
-	dec := xml.NewDecoder(bytes.NewReader(raw))
+func parseRelsXML(r io.Reader) ([]relationship, error) {
+	dec := xml.NewDecoder(r)
 	var rels []relationship
 	for {
 		tok, err := dec.Token()
@@ -223,8 +317,8 @@ func parseRelsXML(raw []byte) ([]relationship, error) {
 }
 
 // 收集 <si>/<is> 下所有 <t> 文本，忽略 rPh（注音）里的 t。
-func collectRichText(raw []byte, rootLocal string) ([]string, error) {
-	dec := xml.NewDecoder(bytes.NewReader(raw))
+func collectRichText(r io.Reader, rootLocal string, limit int) ([]string, error) {
+	dec := xml.NewDecoder(r)
 	var out []string
 	for {
 		tok, err := dec.Token()
@@ -240,6 +334,9 @@ func collectRichText(raw []byte, rootLocal string) ([]string, error) {
 		}
 		if se.Name.Local != rootLocal {
 			continue
+		}
+		if limit > 0 && len(out) >= limit {
+			return nil, fmt.Errorf("%w: shared strings exceed %d", errXLSXLimit, limit)
 		}
 		text, err := collectTextInside(dec, se)
 		if err != nil {
@@ -287,11 +384,8 @@ func collectTextInside(dec *xml.Decoder, start xml.StartElement) (string, error)
 	}
 }
 
-func parseSharedStrings(raw []byte) ([]string, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	return collectRichText(raw, "si")
+func parseSharedStrings(r io.Reader) ([]string, error) {
+	return collectRichText(r, "si", maxXLSXSharedStrings)
 }
 
 type cellStyleKind int
@@ -308,37 +402,10 @@ type numFmt struct {
 	code string
 }
 
-func parseStylesXML(raw []byte) ([]cellStyleKind, error) {
+func parseStylesXML(r io.Reader) ([]cellStyleKind, error) {
 	custom := map[int]string{}
-	dec := xml.NewDecoder(bytes.NewReader(raw))
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		se, ok := tok.(xml.StartElement)
-		if !ok || se.Name.Local != "numFmt" {
-			continue
-		}
-		id := -1
-		code := ""
-		for _, a := range se.Attr {
-			switch a.Name.Local {
-			case "numFmtId":
-				id, _ = strconv.Atoi(a.Value)
-			case "formatCode":
-				code = a.Value
-			}
-		}
-		if id >= 0 {
-			custom[id] = code
-		}
-	}
+	dec := xml.NewDecoder(r)
 	var xfNumFmtIDs []int
-	dec = xml.NewDecoder(bytes.NewReader(raw))
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -351,40 +418,27 @@ func parseStylesXML(raw []byte) ([]cellStyleKind, error) {
 		if !ok {
 			continue
 		}
-		if se.Name.Local == "cellXfs" {
-			// 只处理 cellXfs 下的 xf（忽略 cellStyleXfs）
-			done := false
-			for !done {
-				inner, err := dec.Token()
-				if errors.Is(err, io.EOF) {
-					break
+		switch se.Name.Local {
+		case "numFmt":
+			id := -1
+			code := ""
+			for _, a := range se.Attr {
+				switch a.Name.Local {
+				case "numFmtId":
+					id, _ = strconv.Atoi(a.Value)
+				case "formatCode":
+					code = a.Value
 				}
-				if err != nil {
-					return nil, err
-				}
-				switch t := inner.(type) {
-				case xml.StartElement:
-					if t.Name.Local == "xf" {
-						numID := 0
-						for _, a := range t.Attr {
-							if a.Name.Local == "numFmtId" {
-								numID, _ = strconv.Atoi(a.Value)
-							}
-						}
-						xfNumFmtIDs = append(xfNumFmtIDs, numID)
-						if err := dec.Skip(); err != nil {
-							return nil, err
-						}
-					} else {
-						if err := dec.Skip(); err != nil {
-							return nil, err
-						}
-					}
-				case xml.EndElement:
-					if t.Name.Local == "cellXfs" {
-						done = true
-					}
-				}
+			}
+			if id >= 0 {
+				custom[id] = code
+			}
+			if err := dec.Skip(); err != nil {
+				return nil, err
+			}
+		case "cellXfs":
+			if err := parseCellXfsXML(dec, &xfNumFmtIDs); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -394,6 +448,35 @@ func parseStylesXML(raw []byte) ([]cellStyleKind, error) {
 		kinds[i] = classifyNumberFormat(id, code)
 	}
 	return kinds, nil
+}
+
+// parseCellXfsXML 只处理 cellXfs 下的 xf（忽略 cellStyleXfs）。
+func parseCellXfsXML(dec *xml.Decoder, out *[]int) error {
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if t.Name.Local == "xf" {
+				numID := 0
+				for _, a := range t.Attr {
+					if a.Name.Local == "numFmtId" {
+						numID, _ = strconv.Atoi(a.Value)
+					}
+				}
+				*out = append(*out, numID)
+			}
+			if err := dec.Skip(); err != nil {
+				return err
+			}
+		case xml.EndElement:
+			if t.Name.Local == "cellXfs" {
+				return nil
+			}
+		}
+	}
 }
 
 var builtinTimeIDs = map[int]bool{18: true, 19: true, 20: true, 21: true, 45: true, 47: true}
@@ -493,11 +576,22 @@ func parseCellRef(ref string) (row, col int, ok bool) {
 	for i < len(ref) && ((ref[i] >= 'A' && ref[i] <= 'Z') || (ref[i] >= 'a' && ref[i] <= 'z')) {
 		i++
 	}
-	if i == 0 || i == len(ref) {
+	// XLSX 列名最多 3 个字母（XFD），行号最多 7 位（1048576）；更长的引用直接视为非法，
+	// 避免超长字母串在 colLettersToIndex 中整数溢出或拖慢解析。
+	if i == 0 || i == len(ref) || i > 4 {
 		return 0, 0, false
 	}
+	digits := ref[i:]
+	if len(digits) > 7 {
+		return 0, 0, false
+	}
+	for j := 0; j < len(digits); j++ {
+		if digits[j] < '0' || digits[j] > '9' {
+			return 0, 0, false
+		}
+	}
 	col = colLettersToIndex(ref[:i])
-	rowNum, err := strconv.Atoi(ref[i:])
+	rowNum, err := strconv.Atoi(digits)
 	if err != nil {
 		return 0, 0, false
 	}
@@ -525,14 +619,15 @@ func (x *xlsxInlineText) UnmarshalXML(dec *xml.Decoder, start xml.StartElement) 
 	return nil
 }
 
-func parseWorksheetXML(raw []byte, sharedStrings []string, styles []cellStyleKind, date1904 bool) ([][]string, error) {
-	dec := xml.NewDecoder(bytes.NewReader(raw))
+func parseWorksheetXML(r io.Reader, sharedStrings []string, styles []cellStyleKind, date1904 bool) ([][]string, error) {
+	dec := xml.NewDecoder(r)
 	cellsByRow := map[int]map[int]string{}
-	rowOrder := map[int]bool{}
+	maxColByRow := map[int]int{}
 	minRow, maxRow := math.MaxInt, -1
 	minCol, maxCol := math.MaxInt, -1
 	currentRow := -1
 	inSheetData := false
+	cellCount := 0
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -558,6 +653,9 @@ func parseWorksheetXML(raw []byte, sharedStrings []string, styles []cellStyleKin
 						}
 					}
 				}
+				if currentRow >= MaxXLSXRows {
+					return nil, fmt.Errorf("%w: row %d exceeds %d", errXLSXLimit, currentRow+1, MaxXLSXRows)
+				}
 			case "c":
 				if !inSheetData {
 					continue
@@ -575,14 +673,39 @@ func parseWorksheetXML(raw []byte, sharedStrings []string, styles []cellStyleKin
 				if col < 0 {
 					// 无 r 属性：按上一列+1（用行内已出现最大列近似）。
 					col = 0
-					for k := range cellsByRow[row] {
-						if k >= col {
-							col = k + 1
-						}
+					if prev, ok := maxColByRow[row]; ok {
+						col = prev + 1
 					}
 				}
 				if row < 0 {
 					row = 0
+				}
+				if row >= MaxXLSXRows {
+					return nil, fmt.Errorf("%w: row %d exceeds %d", errXLSXLimit, row+1, MaxXLSXRows)
+				}
+				if col >= MaxXLSXColumns {
+					return nil, fmt.Errorf("%w: column %d exceeds %d", errXLSXLimit, col+1, MaxXLSXColumns)
+				}
+				cellCount++
+				if cellCount > MaxXLSXCells {
+					return nil, fmt.Errorf("%w: more than %d cells", errXLSXLimit, MaxXLSXCells)
+				}
+				nextMinRow, nextMaxRow := minRow, maxRow
+				if row < nextMinRow {
+					nextMinRow = row
+				}
+				if row > nextMaxRow {
+					nextMaxRow = row
+				}
+				nextMinCol, nextMaxCol := minCol, maxCol
+				if col < nextMinCol {
+					nextMinCol = col
+				}
+				if col > nextMaxCol {
+					nextMaxCol = col
+				}
+				if (nextMaxRow-nextMinRow+1)*(nextMaxCol-nextMinCol+1) > MaxXLSXCells {
+					return nil, fmt.Errorf("%w: sheet span exceeds %d cells", errXLSXLimit, MaxXLSXCells)
 				}
 				value, err := xlsxCellValue(cell, sharedStrings, styles, date1904)
 				if err != nil {
@@ -592,19 +715,10 @@ func parseWorksheetXML(raw []byte, sharedStrings []string, styles []cellStyleKin
 					cellsByRow[row] = map[int]string{}
 				}
 				cellsByRow[row][col] = value
-				rowOrder[row] = true
-				if row < minRow {
-					minRow = row
+				if prev, ok := maxColByRow[row]; !ok || col > prev {
+					maxColByRow[row] = col
 				}
-				if row > maxRow {
-					maxRow = row
-				}
-				if col < minCol {
-					minCol = col
-				}
-				if col > maxCol {
-					maxCol = col
-				}
+				minRow, maxRow, minCol, maxCol = nextMinRow, nextMaxRow, nextMinCol, nextMaxCol
 			}
 		case xml.EndElement:
 			if t.Name.Local == "sheetData" {
@@ -616,16 +730,14 @@ func parseWorksheetXML(raw []byte, sharedStrings []string, styles []cellStyleKin
 		return [][]string{}, nil
 	}
 	rows := make([][]string, 0, maxRow-minRow+1)
+	width := maxCol - minCol + 1
 	for r := minRow; r <= maxRow; r++ {
-		row := make([]string, 0, maxCol-minCol+1)
-		for c := minCol; c <= maxCol; c++ {
-			val := ""
-			if cells := cellsByRow[r]; cells != nil {
-				val = cells[c]
-			}
-			row = append(row, val)
+		row := make([]string, width)
+		for c, val := range cellsByRow[r] {
+			row[c-minCol] = val
 		}
 		rows = append(rows, row)
+		delete(cellsByRow, r)
 	}
 	return rows, nil
 }

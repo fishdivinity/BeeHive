@@ -71,16 +71,16 @@ func TestRewriteFromDBDoesNotBlockDBWhileRcloneRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"[s3r]\ntype = s3\n",
+		"[bh_r1]\ntype = s3\n",
 		"secret_access_key = real-secret\n",
-		"[wd]\ntype = webdav\n",
+		"[bh_r2]\ntype = webdav\n",
 		"pass = " + obscuredPass + "\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("conf missing %q:\n%s", want, text)
 		}
 	}
-	if !strings.Contains(text, "[wd]") || strings.Contains(text, obscuredS3) {
+	if !strings.Contains(text, "[bh_r2]") || strings.Contains(text, obscuredS3) {
 		t.Fatalf("conf unexpected:\n%s", text)
 	}
 	var s3Summary, wdSummary string
@@ -125,7 +125,7 @@ func TestRewriteFromDBRcloneFailureKeepsSecretsAndWritesCompleteConf(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "[s3r]\ntype = s3\n") || !strings.Contains(text, "secret_access_key = "+obscuredS3+"\n") {
+	if !strings.Contains(text, "[bh_r1]\ntype = s3\n") || !strings.Contains(text, "secret_access_key = "+obscuredS3+"\n") {
 		t.Fatalf("conf not complete on rclone failure:\n%s", text)
 	}
 	var stored string
@@ -273,11 +273,74 @@ func TestRcloneConfigConcurrentRewriteAndRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if expectedB == expectedA || !strings.Contains(expectedB, "[wd2]") {
+	if expectedB == expectedA || !strings.Contains(expectedB, "[bh_r2]") {
 		t.Fatalf("expectedB not new state:\n%s", expectedB)
 	}
 	finalB := runWave(expectedA, expectedB)
 	if finalB != expectedB {
 		t.Fatalf("wave2 final conf mismatch:\ngot:\n%s\nwant:\n%s", finalB, expectedB)
+	}
+}
+
+func TestRcloneConfigKeepsOtherUsersAndNamespacesSections(t *testing.T) {
+	env := newBackupTestEnv(t)
+	ctx := context.Background()
+	env.seedUser("u1", "u1@example.com")
+	env.seedUser("u2", "u2@example.com")
+	now := "2026-03-04 05:06:07.000000"
+	if _, err := env.st.DB().Exec(`INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at) VALUES
+		('u1','same','s3',0,?,?,?),
+		('u2','same','s3',0,?,?,?)`,
+		`{"provider":"Cloudflare","bucket":"one","_secrets":{"secret_access_key":"secret-one"}}`, now, now,
+		`{"provider":"Cloudflare","bucket":"two","_secrets":{"secret_access_key":"secret-two"}}`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	confPath := filepath.Join(env.root, "shared", "rclone.conf")
+	mgr := NewRcloneConfigManager(confPath, filepath.Join(env.root, "missing-rclone"))
+	// 以 u1 身份重写也不能丢掉 u2 的 remote；两个同名 remote 使用各自的隔离段名。
+	if err := mgr.RewriteFromDB(ctx, env.st, "u1"); err != nil {
+		t.Fatalf("rewrite for u1: %v", err)
+	}
+	text, err := mgr.ReadText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"[bh_r1]\ntype = s3\n", "[bh_r2]\ntype = s3\n", "secret_access_key = secret-one\n", "secret_access_key = secret-two\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("shared conf missing %q:\n%s", want, text)
+		}
+	}
+	var id1, id2 int64
+	if err := env.st.DB().QueryRow(`SELECT id FROM backup_remotes WHERE user_id='u1'`).Scan(&id1); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.DB().QueryRow(`SELECT id FROM backup_remotes WHERE user_id='u2'`).Scan(&id2); err != nil {
+		t.Fatal(err)
+	}
+	if got := RemoteRoot(&Remote{ID: id1, Name: "same", ConfigSummary: `{"bucket":"one"}`}); got != fmt.Sprintf("bh_r%d:one/", id1) {
+		t.Fatalf("u1 RemoteRoot = %q", got)
+	}
+	if got := RemoteRoot(&Remote{ID: id2, Name: "same", ConfigSummary: `{"bucket":"two"}`}); got != fmt.Sprintf("bh_r%d:two/", id2) {
+		t.Fatalf("u2 RemoteRoot = %q", got)
+	}
+	// 两人并发重写后仍同时存在。
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, uid := range []string{"u1", "u2"} {
+		wg.Go(func() { errs <- mgr.RewriteFromDB(ctx, env.st, uid) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent rewrite: %v", err)
+		}
+	}
+	final, err := mgr.ReadText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(final, "[bh_r1]") || !strings.Contains(final, "[bh_r2]") {
+		t.Fatalf("concurrent rewrites lost a user's remote:\n%s", final)
 	}
 }

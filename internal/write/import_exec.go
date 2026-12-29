@@ -53,9 +53,6 @@ type ImportRunError struct {
 
 func (e *ImportRunError) Error() string { return e.Message }
 
-//go:fix inline
-func importFieldPtr(v string) *string { return new(v) }
-
 // pyReprString 对齐 Python repr(str) 的常见形态（用于错误消息里的名字）。
 func pyReprString(s string) string {
 	if !strings.ContainsAny(s, "'\"\\") {

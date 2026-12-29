@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,21 @@ import (
 )
 
 var safeFileNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+
+// BackupUploadBodySlackBytes 是备份上传请求体相对业务上限的固定包装余量，
+// 覆盖 multipart 边界/字段与 snapshot 的 JSON 外层字段、空白和转义开销。
+const BackupUploadBodySlackBytes int64 = 64 << 10
+
+// BackupUploadBodyBudget 返回备份上传（upload-db / upload-snapshot）统一的请求体预算。
+func BackupUploadBodyBudget(maxUploadBytes int64) int64 {
+	if maxUploadBytes <= 0 {
+		maxUploadBytes = 64 << 20
+	}
+	if maxUploadBytes > math.MaxInt64-BackupUploadBodySlackBytes {
+		return math.MaxInt64
+	}
+	return maxUploadBytes + BackupUploadBodySlackBytes
+}
 
 // safeFileName 对齐上游 _safe_file_name：取 basename、去空白、非法字符替换为 _、截断 255。
 func safeFileName(raw, fallback string) string {
@@ -69,7 +85,7 @@ type ledgerRow struct {
 
 func (s *Service) accessibleLedgerByExternalID(ctx context.Context, userID, externalID string) (*ledgerRow, error) {
 	var row ledgerRow
-	err := s.st.DB().QueryRowContext(ctx, `SELECT l.id, l.user_id, l.external_id
+	err := s.st.ReadDB().QueryRowContext(ctx, `SELECT l.id, l.user_id, l.external_id
 		FROM ledgers l JOIN ledger_members m ON m.ledger_id = l.id
 		WHERE l.external_id = ? AND m.user_id = ?`, externalID, userID).Scan(&row.ID, &row.UserID, &row.ExternalID)
 	if err != nil {
@@ -106,7 +122,7 @@ func artifactPayload(metadataJSON string, artifact BackupArtifactOut) BackupArti
 	metadata := map[string]any{}
 	if strings.TrimSpace(metadataJSON) != "" {
 		var parsed any
-		if err := decodeJSONUseNumber([]byte(metadataJSON), &parsed); err == nil {
+		if err := pyjson.DecodeUseNumber([]byte(metadataJSON), &parsed); err == nil {
 			if m, ok := parsed.(map[string]any); ok {
 				metadata = m
 			}
@@ -140,6 +156,15 @@ func pyMarshalNoEscapeSorted(v any) ([]byte, error) {
 	opts.EnsureASCII = false
 	opts.SortKeys = true
 	return pyjson.Marshal(v, opts)
+}
+
+// BackupMaxUploadBytes returns the maximum serialized size accepted by the
+// backup upload endpoints.
+func (s *Service) BackupMaxUploadBytes() int64 { return s.backupMaxUpload() }
+
+// BackupUploadBodyBudget 返回当前配置下的备份上传请求体预算。
+func (s *Service) BackupUploadBodyBudget() int64 {
+	return BackupUploadBodyBudget(s.backupMaxUpload())
 }
 
 // UploadDB 对应 POST /admin/backups/upload-db。
@@ -320,6 +345,10 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 		return nil, s.internalErr("upload snapshot write", err)
 	}
 	sum := sha256.Sum256(payloadTextBytes)
+	payloadSize := int64(len(payloadTextBytes))
+	// The artifact file and checksum are complete; release the sorted bytes
+	// before building the insertion-order snapshot JSON stored in the DB.
+	payloadTextBytes = nil
 	now := s.now()
 	contentType := "application/json"
 	artifact := BackupArtifactOut{
@@ -329,7 +358,7 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 		FileName:    fileName,
 		ContentType: &contentType,
 		Checksum:    hex.EncodeToString(sum[:]),
-		Size:        int64(len(payloadTextBytes)),
+		Size:        payloadSize,
 		CreatedAt:   formatTime(now),
 		CreatedBy:   actor.ID,
 		Metadata:    nil,
@@ -344,6 +373,8 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 		_ = os.Remove(targetPath)
 		return nil, s.internalErr("upload snapshot json", err)
 	}
+	normalized = nil
+	payload = nil
 	snapshotID := uuid.NewString()
 	err = s.st.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO backup_artifacts(
@@ -354,8 +385,10 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 			artifact.Checksum, artifact.Size, string(metadataJSON), store.FormatTime(now)); err != nil {
 			return err
 		}
+		// Bind the JSON bytes directly and let SQLite convert to TEXT, avoiding
+		// another full-size Go string copy of snapshot_json.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO backup_snapshots(id, user_id, ledger_id, snapshot_json, note, created_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, snapshotID, actor.ID, ledger.ID, string(snapshotJSONBytes),
+			VALUES (?, ?, ?, CAST(? AS TEXT), ?, ?)`, snapshotID, actor.ID, ledger.ID, snapshotJSONBytes,
 			nullableText(note), store.FormatTime(now)); err != nil {
 			return err
 		}
@@ -399,7 +432,7 @@ func (s *Service) ListArtifacts(ctx context.Context, actor *store.User, ledgerID
 	}
 	query += " ORDER BY a.created_at DESC LIMIT ?"
 	args = append(args, limit)
-	rows, err := s.st.DB().QueryContext(ctx, query, args...)
+	rows, err := s.st.ReadDB().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, s.internalErr("list artifacts", err)
 	}
@@ -445,7 +478,7 @@ func (s *Service) CreateBackup(ctx context.Context, actor *store.User, ledgerExt
 	if ledger == nil {
 		return nil, httpError(404, "Ledger not found")
 	}
-	db := s.st.DB()
+	db := s.st.ReadDB()
 	var payloadText string
 	err = db.QueryRowContext(ctx, `SELECT payload FROM change_log
 		WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'upsert'
@@ -487,7 +520,7 @@ type BackupRestoreOut struct {
 
 // RestoreBackup 恢复快照：追加 ledger_snapshot_restore 事件、重建投影、审计并广播。
 func (s *Service) RestoreBackup(ctx context.Context, actor *store.User, snapshotID string, deviceID *string) (*BackupRestoreOut, error) {
-	db := s.st.DB()
+	db := s.st.ReadDB()
 	var (
 		userID, backupLedgerID, snapshotJSON string
 		note                                 sql.NullString
@@ -530,7 +563,11 @@ func (s *Service) RestoreBackup(ctx context.Context, actor *store.User, snapshot
 	}
 	actorID := actor.ID
 	var seq int64
-	gcCtx, collector := attach.WithGCCollector(ctx)
+	gcRoot := ""
+	if s.cfg != nil {
+		gcRoot = attach.ResolveStorageRoot(s.cfg.AttachmentStorageDir)
+	}
+	gcCtx, collector := attach.WithGCCollector(ctx, gcRoot)
 	err = s.st.WithTx(ctx, func(tx *sql.Tx) error {
 		change := &store.Change{
 			Scope:             store.ScopeLedger,

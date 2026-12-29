@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 )
 
@@ -20,7 +21,7 @@ import (
 func (s *Service) runBackupForSchedule(ctx context.Context, userID string, scheduleID int64) (int64, error) {
 	loc := s.sched.Location()
 	var row *scheduleRow
-	row, err := scanScheduleRow(s.st.DB().QueryRowContext(ctx, `SELECT `+scheduleSelectCols+` FROM backup_schedules WHERE id = ?`, scheduleID))
+	row, err := scanScheduleRow(s.st.ReadDB().QueryRowContext(ctx, `SELECT `+scheduleSelectCols+` FROM backup_schedules WHERE id = ?`, scheduleID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("schedule %d not found", scheduleID)
 	}
@@ -163,10 +164,10 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 			attachSrc := s.attachmentRoot()
 			attachDst := filepath.Join(workDir, "attachments")
 			if st, err := os.Stat(attachSrc); err == nil && st.IsDir() {
-				if n, herr := HardlinkTree(attachSrc, attachDst); herr != nil {
+				if n, herr := copyAttachmentTree(attachSrc, attachDst, true); herr != nil {
 					logFn(fmt.Sprintf("hardlink failed (%v), fallback to copytree", herr))
 					_ = os.RemoveAll(attachDst)
-					if cerr := CopyTree(attachSrc, attachDst); cerr != nil {
+					if _, cerr := copyAttachmentTree(attachSrc, attachDst, false); cerr != nil {
 						s.finishFailedRun(ctx, userID, schedule, runID, logFn, joinedLog, push, cerr)
 						return
 					}
@@ -246,7 +247,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 			remoteID int64
 		}
 		targetRows := make([]targetRow, 0, len(remotes))
-		trows, terr := s.st.DB().QueryContext(ctx, `SELECT id, remote_id FROM backup_run_targets WHERE run_id = ? ORDER BY id ASC`, runID)
+		trows, terr := s.st.ReadDB().QueryContext(ctx, `SELECT id, remote_id FROM backup_run_targets WHERE run_id = ? ORDER BY id ASC`, runID)
 		if terr == nil {
 			for trows.Next() {
 				var tr targetRow
@@ -280,7 +281,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 
 		// 7. 汇总 run 状态
 		statuses := map[string]bool{}
-		srows, serr := s.st.DB().QueryContext(ctx, `SELECT status FROM backup_run_targets WHERE run_id = ?`, runID)
+		srows, serr := s.st.ReadDB().QueryContext(ctx, `SELECT status FROM backup_run_targets WHERE run_id = ?`, runID)
 		if serr != nil {
 			s.finishFailedRun(ctx, userID, schedule, runID, logFn, joinedLog, push, serr)
 			return
@@ -312,7 +313,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 			for _, tr := range targetRows {
 				// 该 target 必须 succeeded。
 				var st string
-				if err := s.st.DB().QueryRowContext(ctx, `SELECT status FROM backup_run_targets WHERE id = ?`, tr.id).Scan(&st); err != nil || st != "succeeded" {
+				if err := s.st.ReadDB().QueryRowContext(ctx, `SELECT status FROM backup_run_targets WHERE id = ?`, tr.id).Scan(&st); err != nil || st != "succeeded" {
 					continue
 				}
 				var remote *Remote
@@ -363,6 +364,79 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 		push(map[string]any{"type": "backup_status", "status": runStatus})
 	}()
 	return runID, nil
+}
+
+// copyAttachmentTree 把附件目录硬链接（hardlink=true）或复制到备份工作目录，
+// 跳过根级的可再生缓存目录（缩略图在恢复后按需重建）。保留用户数据（头像）
+// 与分类图标。
+func copyAttachmentTree(src, dst string, hardlink bool) (int, error) {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return 0, err
+	}
+	n := 0
+	err := filepath.WalkDir(src, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if filepath.Dir(rel) == "." && attach.IsRegenerableCacheDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			if hardlink {
+				return nil
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		target := filepath.Join(dst, rel)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if hardlink {
+			if _, err := os.Lstat(target); err == nil {
+				return nil
+			}
+			if err := os.Link(path, target); err != nil {
+				return err
+			}
+			n++
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode().Perm())
+		if err != nil {
+			_ = in.Close()
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			_ = out.Close()
+			_ = in.Close()
+			return err
+		}
+		if err := out.Close(); err != nil {
+			_ = in.Close()
+			return err
+		}
+		if err := in.Close(); err != nil {
+			return err
+		}
+		n++
+		return nil
+	})
+	return n, err
 }
 
 func (s *Service) pushOne(ctx context.Context, userID string, runID, targetID int64, remote *Remote,

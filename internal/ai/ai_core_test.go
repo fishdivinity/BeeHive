@@ -17,9 +17,6 @@ import (
 	"github.com/fishdivinity/beehive/internal/ragdocs"
 )
 
-//go:fix inline
-func strPtr(s string) *string { return new(s) }
-
 func TestPromptTemplatesAndHints(t *testing.T) {
 	now := time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC)
 	chunks := []ragdocs.RetrievedChunk{
@@ -439,11 +436,8 @@ func TestCallChatJSONRetriesAndAdaptive(t *testing.T) {
 		if !errors.As(err, &cp) {
 			t.Fatalf("err=%v (%T)", err, err)
 		}
-		if !strings.HasPrefix(cp.Error(), "provider p1 returned 400: ") || strings.Contains(cp.Error(), "sk-secret") {
+		if cp.Error() != "provider p1 returned HTTP 400" || strings.Contains(cp.Error(), "sk-secret") {
 			t.Fatalf("message = %q", cp.Error())
-		}
-		if len([]rune(strings.TrimPrefix(cp.Error(), "provider p1 returned 400: "))) != 200 {
-			t.Fatalf("body truncation length = %d", len([]rune(strings.TrimPrefix(cp.Error(), "provider p1 returned 400: "))))
 		}
 	})
 
@@ -473,7 +467,7 @@ func TestCallChatJSONRetriesAndAdaptive(t *testing.T) {
 		})
 		_, err := CallChatJSON(context.Background(), cfg, []ChatMessage{{Role: "user", Content: "hi"}}, ChatCallOptions{HTTPClient: client})
 		var cp *ChatProviderError
-		if !errors.As(err, &cp) || !strings.HasPrefix(cp.Error(), "network error:") {
+		if !errors.As(err, &cp) || cp.Error() != "provider p1 network error" {
 			t.Fatalf("err = %v", err)
 		}
 		if attempts != 1 {
@@ -618,7 +612,7 @@ func TestStreamChatCompletion(t *testing.T) {
 		}
 	})
 
-	t.Run("http error body truncated", func(t *testing.T) {
+	t.Run("http error body not reflected", func(t *testing.T) {
 		body := strings.Repeat("错", 250)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(400)
@@ -629,11 +623,11 @@ func TestStreamChatCompletion(t *testing.T) {
 		cfg2.BaseURL = server.URL
 		err := StreamChatCompletion(context.Background(), &cfg2, []ChatMessage{{Role: "user", Content: "hi"}}, StreamOptions{HTTPClient: server.Client(), Timeout: 2 * time.Second}, func(string) error { return nil })
 		var cp *ChatProviderError
-		if !errors.As(err, &cp) || !strings.HasPrefix(cp.Error(), "provider p1 returned 400: ") {
+		if !errors.As(err, &cp) || cp.Error() != "provider p1 returned HTTP 400" {
 			t.Fatalf("err = %v", err)
 		}
-		if len([]rune(strings.TrimPrefix(cp.Error(), "provider p1 returned 400: "))) != 200 {
-			t.Fatalf("truncated len = %d", len([]rune(strings.TrimPrefix(cp.Error(), "provider p1 returned 400: "))))
+		if strings.Contains(cp.Error(), "错") {
+			t.Fatalf("error reflected upstream body: %q", cp.Error())
 		}
 	})
 
@@ -651,7 +645,7 @@ func TestStreamChatCompletion(t *testing.T) {
 		cfg2.BaseURL = server.URL
 		err := StreamChatCompletion(context.Background(), &cfg2, []ChatMessage{{Role: "user", Content: "hi"}}, StreamOptions{HTTPClient: server.Client(), Timeout: 30 * time.Millisecond}, func(string) error { return nil })
 		var cp *ChatProviderError
-		if !errors.As(err, &cp) || !strings.HasPrefix(cp.Error(), "network error:") {
+		if !errors.As(err, &cp) || cp.Error() != "provider p1 network error" {
 			t.Fatalf("err = %v", err)
 		}
 	})

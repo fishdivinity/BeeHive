@@ -76,18 +76,23 @@ func NewAIService(a *Auth, cfg *config.Config, rag *ragdocs.Service, cache *atta
 	if logger == nil && a.logger != nil {
 		logger = loggingring.Named(a.logger, "src.routers.ai")
 	}
+	allowlist := ""
+	if cfg != nil {
+		allowlist = cfg.AIPrivateNetworkAllowlist
+	}
 	return ai.New(ai.Options{
-		Store:            a.st,
-		RAG:              rag,
-		HTTPClient:       ai.NewHTTPClient(verify),
-		EmbeddingBaseURL: baseURL,
-		EmbeddingAPIKey:  apiKey,
-		EmbeddingModel:   model,
-		EmbeddingTimeout: embedTimeout,
-		HTTPVerifySSL:    &verify,
-		Clock:            a.now,
-		Logger:           logger,
-		ImageCache:       cache,
+		Store:                     a.st,
+		RAG:                       rag,
+		HTTPClient:                ai.NewHTTPClient(verify, allowlist),
+		EmbeddingBaseURL:          baseURL,
+		EmbeddingAPIKey:           apiKey,
+		EmbeddingModel:            model,
+		EmbeddingTimeout:          embedTimeout,
+		HTTPVerifySSL:             &verify,
+		AIPrivateNetworkAllowlist: allowlist,
+		Clock:                     a.now,
+		Logger:                    logger,
+		ImageCache:                cache,
 	})
 }
 

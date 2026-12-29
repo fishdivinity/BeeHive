@@ -5,86 +5,186 @@ import (
 	"sync"
 )
 
-// snapshotCache 是 /sync/full 的进程内 LRU 快照缓存（上限 128，对齐上游）。
+const (
+	// 单个快照超过该值时只服务当前请求，不进入进程内缓存。128 条无字节上限的
+	// 整账本文档足以把 1 GiB 实例拖入 OOM；这里把总预算锁在 64 MiB 内。
+	defaultSnapshotCacheMaxBytes   = 64 << 20
+	defaultSnapshotMaxEntryBytes   = 16 << 20
+	defaultSnapshotCacheMaxEntries = 128
+)
+
+// snapshotCache 是 /sync/full 的进程内 LRU 快照缓存。
 //
-// 每个账本只保留一条 (version, content)；version = max(ledger_change_id,
+// 每个账本只保留一条 (version, owner, masked)。version = max(ledger_change_id,
 // owner user-scope cursor)。命中要求 version 完全相等，不匹配时删除旧条目
 // 交给调用方重建，避免同一账本多版本累积挤占容量。
+//
+// owner 与 masked 分开存放，非 owner 命中时绝不回退到 owner 内容；首个非
+// owner 请求生成脱敏副本后缓存，后续同版本非 owner 不再整份解码重编码。
+// 缓存按条数与总字节双重限额，且不持有调用方读取/解析快照时的锁。
 type snapshotCache struct {
-	mu      sync.Mutex
-	max     int
-	entries map[string]*list.Element
-	order   *list.List
+	mu           sync.Mutex
+	max          int
+	maxBytes     int
+	maxEntrySize int
+	bytes        int
+	entries      map[string]*list.Element
+	order        *list.List
 }
 
 type snapshotCacheEntry struct {
 	ledgerID string
 	version  int64
 	changeID int64
-	content  string
+	owner    string
+	masked   string
+}
+
+func (e *snapshotCacheEntry) byteSize() int {
+	if e == nil {
+		return 0
+	}
+	return len(e.owner) + len(e.masked)
 }
 
 func newSnapshotCache(max int) *snapshotCache {
-	if max <= 0 {
-		max = 128
+	return newSnapshotCacheWithLimits(max, defaultSnapshotCacheMaxBytes, defaultSnapshotMaxEntryBytes)
+}
+
+func newSnapshotCacheWithLimits(maxEntries, maxBytes, maxEntryBytes int) *snapshotCache {
+	if maxEntries <= 0 {
+		maxEntries = defaultSnapshotCacheMaxEntries
+	}
+	if maxBytes <= 0 {
+		maxBytes = defaultSnapshotCacheMaxBytes
+	}
+	if maxEntryBytes <= 0 || maxEntryBytes > maxBytes {
+		maxEntryBytes = maxBytes
 	}
 	return &snapshotCache{
-		max:     max,
-		entries: map[string]*list.Element{},
-		order:   list.New(),
+		max:          maxEntries,
+		maxBytes:     maxBytes,
+		maxEntrySize: maxEntryBytes,
+		entries:      map[string]*list.Element{},
+		order:        list.New(),
 	}
 }
 
-func (c *snapshotCache) get(ledgerID string, version int64) (int64, string, bool) {
+// get 返回同版本的 owner 内容与（若已生成）masked 内容；不复制字符串，
+// 调用方只读。版本不匹配时删除旧条目，避免旧大对象长期滞留。
+func (c *snapshotCache) get(ledgerID string, version int64) (changeID int64, owner, masked string, ok bool) {
 	if c == nil {
-		return 0, "", false
+		return 0, "", "", false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	el, ok := c.entries[ledgerID]
-	if !ok {
-		return 0, "", false
+	el, found := c.entries[ledgerID]
+	if !found {
+		return 0, "", "", false
 	}
 	entry := el.Value.(*snapshotCacheEntry)
 	if entry.version != version {
-		delete(c.entries, ledgerID)
-		c.order.Remove(el)
-		return 0, "", false
+		c.removeElementLocked(el)
+		return 0, "", "", false
 	}
 	c.order.MoveToFront(el)
-	return entry.changeID, entry.content, true
+	return entry.changeID, entry.owner, entry.masked, true
 }
 
-func (c *snapshotCache) put(ledgerID string, version, changeID int64, content string) {
+// put 写入 owner 视图。旧版本不会覆盖新版本；超过单条或总预算时不缓存。
+func (c *snapshotCache) put(ledgerID string, version, changeID int64, owner string) {
 	if c == nil || ledgerID == "" {
+		return
+	}
+	if len(owner) > c.maxEntrySize {
+		c.dropIfVersion(ledgerID, version)
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if el, ok := c.entries[ledgerID]; ok {
+	if el, found := c.entries[ledgerID]; found {
 		entry := el.Value.(*snapshotCacheEntry)
+		if entry.version > version {
+			return
+		}
+		c.bytes -= entry.byteSize()
 		entry.version = version
 		entry.changeID = changeID
-		entry.content = content
+		entry.owner = owner
+		entry.masked = ""
+		c.bytes += entry.byteSize()
 		c.order.MoveToFront(el)
+		c.evictLocked(el)
 		return
 	}
-	el := c.order.PushFront(&snapshotCacheEntry{
+	entry := &snapshotCacheEntry{
 		ledgerID: ledgerID,
 		version:  version,
 		changeID: changeID,
-		content:  content,
-	})
+		owner:    owner,
+	}
+	el := c.order.PushFront(entry)
 	c.entries[ledgerID] = el
-	for c.order.Len() > c.max {
+	c.bytes += entry.byteSize()
+	c.evictLocked(nil)
+}
+
+// putMasked 缓存同版本的脱敏副本；仅当 owner 条目仍存在且版本一致时生效。
+func (c *snapshotCache) putMasked(ledgerID string, version, changeID int64, masked string) {
+	if c == nil || ledgerID == "" || masked == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, found := c.entries[ledgerID]
+	if !found {
+		return
+	}
+	entry := el.Value.(*snapshotCacheEntry)
+	if entry.version != version || entry.changeID != changeID || entry.masked != "" {
+		return
+	}
+	if entry.byteSize()+len(masked) > c.maxEntrySize {
+		return
+	}
+	c.bytes += len(masked)
+	entry.masked = masked
+	c.order.MoveToFront(el)
+	c.evictLocked(el)
+}
+
+// dropIfVersion 在新版本过大不缓存时移除旧条目，避免继续占着旧版本的预算。
+func (c *snapshotCache) dropIfVersion(ledgerID string, version int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, found := c.entries[ledgerID]
+	if !found {
+		return
+	}
+	if entry := el.Value.(*snapshotCacheEntry); entry.version <= version {
+		c.removeElementLocked(el)
+	}
+}
+
+func (c *snapshotCache) evictLocked(keep *list.Element) {
+	for c.order.Len() > c.max || c.bytes > c.maxBytes {
 		back := c.order.Back()
 		if back == nil {
-			break
+			return
 		}
-		entry := back.Value.(*snapshotCacheEntry)
-		delete(c.entries, entry.ledgerID)
-		c.order.Remove(back)
+		if back == keep && c.order.Len() == 1 {
+			c.removeElementLocked(back)
+			return
+		}
+		c.removeElementLocked(back)
 	}
+}
+
+func (c *snapshotCache) removeElementLocked(el *list.Element) {
+	entry := el.Value.(*snapshotCacheEntry)
+	c.bytes -= entry.byteSize()
+	delete(c.entries, entry.ledgerID)
+	c.order.Remove(el)
 }
 
 // clear 清空全部账本缓存条目。
@@ -97,6 +197,7 @@ func (c *snapshotCache) clear() int {
 	removed := c.order.Len()
 	c.entries = map[string]*list.Element{}
 	c.order.Init()
+	c.bytes = 0
 	return removed
 }
 

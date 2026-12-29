@@ -62,9 +62,6 @@ func TestBuildExistingSets(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func sptr(s string) *string { return new(s) }
-
 func TestComputeStatsAndPayload(t *testing.T) {
 	t0 := time.Date(2024, 5, 1, 12, 30, 0, 0, time.UTC)
 	txs := []ImportTransaction{

@@ -17,6 +17,15 @@ func TestImportAPIErrorHelpers(t *testing.T) {
 	if e.Status != 413 || e.Extra["limit_rows"] != MaxRowCount {
 		t.Fatalf("too many rows err = %+v", e)
 	}
+	e = ErrUploadPayloadTooLarge(MaxTokenUserBytes)
+	if e.Status != 413 || e.Extra["error_code"] != CodePayloadTooLarge || e.Extra["limit_bytes"] != int64(MaxTokenUserBytes) {
+		t.Fatalf("payload too large err = %+v", e)
+	}
+	e = ErrUploadParseLimitExceeded(CSVLimitColumns, MaxCSVColumns)
+	if e.Status != 413 || e.Extra["error_code"] != CodeParseLimitExceeded ||
+		e.Extra["limit_kind"] != CSVLimitColumns || e.Extra["limit"] != MaxCSVColumns {
+		t.Fatalf("parse limit err = %+v", e)
+	}
 	if e := ErrImportTokenExpired(); e.Status != 410 || e.Extra["error_code"] != "IMPORT_TOKEN_EXPIRED" {
 		t.Fatalf("token expired err = %+v", e)
 	}

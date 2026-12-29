@@ -39,7 +39,14 @@ func VacuumInto(ctx context.Context, st *store.Store, targetPath string) error {
 		return err
 	}
 	safe := strings.ReplaceAll(targetPath, "'", "''")
-	if _, err := st.DB().ExecContext(ctx, "VACUUM INTO '"+safe+"'"); err != nil {
+	// VACUUM INTO 在同一 WAL 快照上读取正式库并写目标文件。它需要一个
+	// 不带 query_only 的只读连接，单独打开后不占唯一写连接，期间写入仍可继续。
+	snapshotDB, err := st.OpenReadOnlySnapshot(ctx)
+	if err != nil {
+		return fmt.Errorf("打开快照连接：%w", err)
+	}
+	defer snapshotDB.Close()
+	if _, err := snapshotDB.ExecContext(ctx, "VACUUM INTO '"+safe+"'"); err != nil {
 		return fmt.Errorf("VACUUM INTO: %w", err)
 	}
 	if _, err := os.Stat(targetPath); err != nil {

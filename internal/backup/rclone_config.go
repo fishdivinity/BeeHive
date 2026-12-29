@@ -161,7 +161,7 @@ func parseConfigSummary(raw string) (map[string]any, map[string]string) {
 		return cfg, secrets
 	}
 	var parsed map[string]any
-	if err := decodeJSONUseNumber([]byte(raw), &parsed); err != nil || parsed == nil {
+	if err := pyjson.DecodeUseNumber([]byte(raw), &parsed); err != nil || parsed == nil {
 		return cfg, secrets
 	}
 	if s, ok := parsed["_secrets"].(map[string]any); ok {
@@ -191,22 +191,37 @@ func marshalConfigSummary(cfg map[string]any, secrets map[string]string) (string
 	return string(raw), nil
 }
 
+// rcloneRemoteName 返回配置段与命令行共用的隔离 remote 名。
+//
+// 用户可自由命名 remote，同名不可避免；配置段只使用全局唯一的 remote ID，
+// 避免两个用户的同名 remote 在共享 rclone.conf 中互相覆盖或串用凭据。
+// 尚未落库的测试对象（ID=0）保留名称，便于纯路径函数单测。
+func rcloneRemoteName(r *Remote) string {
+	if r == nil {
+		return ""
+	}
+	if r.ID > 0 {
+		return fmt.Sprintf("bh_r%d", r.ID)
+	}
+	return r.Name
+}
+
 // RemotePath 是 rclone 命令行完整目标：`<name>:<bucket>/<filename>` 或 `<name>:<filename>`。
 func RemotePath(r *Remote, filename string) string {
 	cfg, _ := parseConfigSummary(r.ConfigSummary)
 	if bucket, ok := cfg["bucket"].(string); ok && strings.TrimSpace(bucket) != "" {
-		return fmt.Sprintf("%s:%s/%s", r.Name, strings.TrimSpace(bucket), filename)
+		return fmt.Sprintf("%s:%s/%s", rcloneRemoteName(r), strings.TrimSpace(bucket), filename)
 	}
-	return fmt.Sprintf("%s:%s", r.Name, filename)
+	return fmt.Sprintf("%s:%s", rcloneRemoteName(r), filename)
 }
 
 // RemoteRoot 是 lsjson/路径 root 操作：`<name>:<bucket>/` 或 `<name>:`。
 func RemoteRoot(r *Remote) string {
 	cfg, _ := parseConfigSummary(r.ConfigSummary)
 	if bucket, ok := cfg["bucket"].(string); ok && strings.TrimSpace(bucket) != "" {
-		return fmt.Sprintf("%s:%s/", r.Name, strings.TrimSpace(bucket))
+		return fmt.Sprintf("%s:%s/", rcloneRemoteName(r), strings.TrimSpace(bucket))
 	}
-	return r.Name + ":"
+	return rcloneRemoteName(r) + ":"
 }
 
 // RcloneConfigManager 管理单个 rclone.conf 的原子重写与读取。
@@ -247,12 +262,17 @@ func (m *RcloneConfigManager) ReadText() (string, error) {
 
 // RevealPassword 跑 `rclone reveal <obscured>`；失败/非 UTF-8 → ""（表示不是 obscured，保持原值）。
 func (m *RcloneConfigManager) RevealPassword(obscured string) string {
+	return m.RevealPasswordContext(context.Background(), obscured)
+}
+
+// RevealPasswordContext 同 RevealPassword，子进程随调用方 ctx 取消。
+func (m *RcloneConfigManager) RevealPasswordContext(ctx context.Context, obscured string) string {
 	if obscured == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.Binary, "reveal", obscured)
+	cmd := exec.CommandContext(runCtx, m.Binary, "reveal", obscured)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &bytes.Buffer{}
@@ -268,12 +288,17 @@ func (m *RcloneConfigManager) RevealPassword(obscured string) string {
 
 // ObscurePassword 跑 `rclone obscure <plain>`。
 func (m *RcloneConfigManager) ObscurePassword(plain string) (string, error) {
+	return m.ObscurePasswordContext(context.Background(), plain)
+}
+
+// ObscurePasswordContext 同 ObscurePassword，子进程随调用方 ctx 取消。
+func (m *RcloneConfigManager) ObscurePasswordContext(ctx context.Context, plain string) (string, error) {
 	if plain == "" {
 		return "", nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.Binary, "obscure", plain)
+	cmd := exec.CommandContext(runCtx, m.Binary, "obscure", plain)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -317,9 +342,11 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 	defer lock.Unlock()
 
 	// 1) 事务外只读快照：读完立即 Close rows，不能在持有连接时再开写事务或起子进程。
-	rows, err := st.DB().QueryContext(ctx, `SELECT id, user_id, name, backend_type, encrypted,
+	// 共享 conf 必须包含所有用户：否则 A 的重写会把 B 的段删掉，令并发中的 B 操作
+	// 找不到 remote 甚至按同名段用到 A 的凭据。段名用 remote ID 隔离。
+	rows, err := st.ReadDB().QueryContext(ctx, `SELECT id, user_id, name, backend_type, encrypted,
 		config_summary, last_test_at, last_test_ok, last_test_error, created_at, updated_at
-		FROM backup_remotes WHERE user_id = ? ORDER BY id ASC`, userID)
+		FROM backup_remotes ORDER BY id ASC`)
 	if err != nil {
 		return err
 	}
@@ -372,6 +399,7 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 	updates := make([]pendingUpdate, 0)
 	for i := range remotes {
 		r := &remotes[i]
+		ownedByCaller := r.UserID == userID
 		cfg, secrets := parseConfigSummary(r.ConfigSummary)
 		cleanedSecrets := map[string]string{}
 		plainSecrets := map[string]string{}
@@ -383,14 +411,18 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 		for _, k := range secretKeys {
 			stored := secrets[k]
 			if repairSecrets && stored != "" {
-				revealed := m.RevealPassword(stored)
+				revealed := m.RevealPasswordContext(ctx, stored)
 				if revealed != "" && revealed != stored {
-					cleanedSecrets[k] = revealed
+					if ownedByCaller {
+						cleanedSecrets[k] = revealed
+					}
 					stored = revealed
 				} else {
 					clean := strings.TrimSpace(stored)
 					if clean != stored {
-						cleanedSecrets[k] = clean
+						if ownedByCaller {
+							cleanedSecrets[k] = clean
+						}
 						stored = clean
 					}
 				}
@@ -398,7 +430,7 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 			plainSecrets[k] = stored
 		}
 		var section strings.Builder
-		section.WriteString("[" + r.Name + "]\n")
+		section.WriteString("[" + rcloneRemoteName(r) + "]\n")
 		section.WriteString("type = " + r.BackendType + "\n")
 		cfgKeys := make([]string, 0, len(cfg))
 		for k := range cfg {
@@ -429,7 +461,7 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 				continue
 			}
 			if k == "pass" && (r.BackendType == "webdav" || r.BackendType == "sftp" || r.BackendType == "ftp") {
-				if obscured, err := m.ObscurePassword(v); err == nil && obscured != "" {
+				if obscured, err := m.ObscurePasswordContext(ctx, v); err == nil && obscured != "" {
 					section.WriteString(k + " = " + obscured + "\n")
 				} else {
 					section.WriteString(k + " = " + v + "\n")
@@ -437,6 +469,9 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 			} else {
 				section.WriteString(k + " = " + v + "\n")
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		section.WriteString("\n")
 		content.WriteString(section.String())
@@ -541,9 +576,14 @@ func lastRunes(s string, n int) string {
 
 // TestPath 跑 `rclone lsd <path> --max-depth 1 -vv` 验证连通性。
 func (m *RcloneConfigManager) TestPath(path string) (bool, *string, []string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	return m.TestPathContext(context.Background(), path)
+}
+
+// TestPathContext 同 TestPath，子进程随调用方 ctx 取消。
+func (m *RcloneConfigManager) TestPathContext(ctx context.Context, path string) (bool, *string, []string) {
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.Binary, "--config", m.ConfPath, "lsd", path, "--max-depth", "1", "-vv")
+	cmd := exec.CommandContext(runCtx, m.Binary, "--config", m.ConfPath, "lsd", path, "--max-depth", "1", "-vv")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -557,8 +597,12 @@ func (m *RcloneConfigManager) TestPath(path string) (bool, *string, []string) {
 		return false, &msg, nil
 	}
 	waitErr := cmd.Wait()
-	if ctx.Err() == context.DeadlineExceeded {
+	if runCtx.Err() == context.DeadlineExceeded {
 		msg := "rclone timed out (30s)"
+		return false, &msg, nil
+	}
+	if runCtx.Err() == context.Canceled {
+		msg := "rclone canceled"
 		return false, &msg, nil
 	}
 	if waitErr != nil {

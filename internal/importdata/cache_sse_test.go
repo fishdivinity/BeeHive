@@ -26,11 +26,15 @@ func TestTokenCacheLifecycleAndTTL(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 123456789, time.UTC)
 	clock := func() time.Time { return now }
 	cache := NewTokenCache(clock)
+	t.Cleanup(cache.Close)
 	data := testTokenData()
 	mapping := data.SuggestedMapping
 	target := new("led-ext-1")
 
-	token, expiresAt := cache.SaveTokenData("u1", data, mapping, target, "skip_duplicates", nil)
+	token, expiresAt, err := cache.SaveTokenData("u1", data, mapping, target, "skip_duplicates", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !regexp.MustCompile(`^imp_[0-9a-f]{24}$`).MatchString(token) {
 		t.Fatalf("token format = %q", token)
 	}
@@ -58,7 +62,10 @@ func TestTokenCacheLifecycleAndTTL(t *testing.T) {
 
 	// preview 的 expires_at 是当前时刻 +30min（去微秒），不续期 TTL。
 	now = time.Date(2026, 8, 12, 13, 0, 0, 999999999, time.UTC)
-	token2, _ := cache.SaveTokenData("u1", data, mapping, nil, "skip_duplicates", []string{"a"})
+	token2, _, err := cache.SaveTokenData("u1", data, mapping, nil, "skip_duplicates", []string{"a"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	now = time.Date(2026, 8, 12, 13, 10, 0, 500000000, time.UTC)
 	if got := cache.ExpiresAtFor().Format(time.RFC3339); got != "2026-08-12T13:40:00Z" {
 		t.Fatalf("preview expires = %s", got)
@@ -74,9 +81,18 @@ func TestTokenCacheLifecycleAndTTL(t *testing.T) {
 
 	// 二次 upload 驱逐同 user 旧 token；不同 user 互不影响。
 	now = time.Date(2026, 8, 12, 14, 0, 0, 0, time.UTC)
-	t1, _ := cache.SaveTokenData("u1", data, mapping, nil, "skip_duplicates", nil)
-	t2, _ := cache.SaveTokenData("u1", data, mapping, nil, "insert_all", nil)
-	u2t, _ := cache.SaveTokenData("u2", data, mapping, nil, "skip_duplicates", nil)
+	t1, _, err := cache.SaveTokenData("u1", data, mapping, nil, "skip_duplicates", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, _, err := cache.SaveTokenData("u1", data, mapping, nil, "insert_all", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u2t, _, err := cache.SaveTokenData("u2", data, mapping, nil, "skip_duplicates", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if t1 == t2 || cache.GetTokenData(t1, "u1") != nil {
 		t.Fatalf("second upload must evict first: t1=%s t2=%s", t1, t2)
 	}
@@ -85,7 +101,10 @@ func TestTokenCacheLifecycleAndTTL(t *testing.T) {
 	}
 	// purge 过期项也会清 userActive。
 	now = now.Add(30*time.Minute + time.Nanosecond)
-	t3, _ := cache.SaveTokenData("u1", data, mapping, nil, "skip_duplicates", nil)
+	t3, _, err := cache.SaveTokenData("u1", data, mapping, nil, "skip_duplicates", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cache.GetTokenData(t3, "u1") == nil {
 		t.Fatal("new token after purge invalid")
 	}
@@ -94,8 +113,12 @@ func TestTokenCacheLifecycleAndTTL(t *testing.T) {
 func TestTokenCacheUpdateConsumeCancel(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	cache := NewTokenCache(func() time.Time { return now })
+	t.Cleanup(cache.Close)
 	data := testTokenData()
-	token, _ := cache.SaveTokenData("u1", data, data.SuggestedMapping, new("old"), "skip_duplicates", []string{"auto"})
+	token, _, err := cache.SaveTokenData("u1", data, data.SuggestedMapping, new("old"), "skip_duplicates", []string{"auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// UpdateToken：nil/未 set 字段保持；TargetSet=true 时可覆盖成空串/清空；AutoTagSet=true 可覆盖成 []。
 	newMapping := ImportFieldMapping{TxType: new("新类型"), Tags: []string{"x"}, StripCurrencySymbols: false}
@@ -134,13 +157,19 @@ func TestTokenCacheUpdateConsumeCancel(t *testing.T) {
 		t.Fatal("cancelled token still present")
 	}
 	// consume 成功后删除，再 consume 返回 nil。
-	token2, _ := cache.SaveTokenData("u1", data, data.SuggestedMapping, nil, "skip_duplicates", nil)
+	token2, _, err := cache.SaveTokenData("u1", data, data.SuggestedMapping, nil, "skip_duplicates", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	consumed := cache.ConsumeToken(token2, "u1")
 	if consumed == nil || consumed.UserID != "u1" || cache.GetTokenData(token2, "u1") != nil || cache.ConsumeToken(token2, "u1") != nil {
 		t.Fatal("consume success semantics wrong")
 	}
 	// 取消后同 user 可保存新 token；ClearAll。
-	token3, _ := cache.SaveTokenData("u1", data, data.SuggestedMapping, nil, "skip_duplicates", nil)
+	token3, _, err := cache.SaveTokenData("u1", data, data.SuggestedMapping, nil, "skip_duplicates", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cache.ClearAll()
 	if cache.GetTokenData(token3, "u1") != nil || cache.CancelToken(token3, "u1") {
 		t.Fatal("ClearAll did not clear")
@@ -151,8 +180,12 @@ func TestTokenCacheUpdateConsumeCancel(t *testing.T) {
 func TestTokenCacheConcurrency(t *testing.T) {
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	cache := NewTokenCache(func() time.Time { return now })
+	t.Cleanup(cache.Close)
 	data := testTokenData()
-	token, _ := cache.SaveTokenData("u1", data, data.SuggestedMapping, nil, "skip_duplicates", []string{"a"})
+	token, _, err := cache.SaveTokenData("u1", data, data.SuggestedMapping, nil, "skip_duplicates", []string{"a"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Add(1)

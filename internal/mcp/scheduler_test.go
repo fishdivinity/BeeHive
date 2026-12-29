@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -162,6 +164,47 @@ func TestSchedulerPrunesRealStore(t *testing.T) {
 	}
 	if len(remaining) != 2 || remaining[0] != "edge" || remaining[1] != "new" {
 		t.Fatalf("remaining call logs = %v want [edge new]", remaining)
+	}
+}
+
+// TestSchedulerPrunesExpiredStateRecords verifies the periodic retention pass
+// removes expired workflow state and export files when the store-backed default
+// pruner is used.
+func TestSchedulerPrunesExpiredStateRecords(t *testing.T) {
+	env := newProtocolEnv(t, nil)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	root := stateRetentionExportRoot(t, env)
+	stateRetentionInsertRecord(t, env, "sched-plan", "u1", "import_plan", "ready", `{"ready":true}`, now.Add(-8*24*time.Hour))
+	stateRetentionInsertRecord(t, env, "sched-export", "u1", "export", "ready",
+		`{"row_count":1,"dataset_revision":1,"file_bytes":7}`, now.Add(-48*time.Hour))
+	stateRetentionWriteFile(t, filepath.Join(root, "sched-export.csv"), "\ufeffa\r\n", time.Time{})
+	ticks := make(chan time.Time, 1)
+	stop := StartSchedulers(context.Background(), SchedulerOptions{
+		Clock:          func() time.Time { return now },
+		Store:          env.st,
+		RetentionTicks: ticks,
+	})
+	ticks <- now
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var count int
+		if err := env.st.ReadDB().QueryRow(`SELECT COUNT(*) FROM mcp_state_records
+			WHERE id IN ('sched-plan', 'sched-export')`).Scan(&count); err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		if count == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			stop()
+			t.Fatalf("expired state records still present: %d", count)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	if _, err := os.Stat(filepath.Join(root, "sched-export.csv")); !os.IsNotExist(err) {
+		t.Fatalf("expired export file still present: %v", err)
 	}
 }
 

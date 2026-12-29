@@ -63,7 +63,7 @@ func (s *Store) ListAuditLogsByUserActions(ctx context.Context, userID string, a
 	}
 	query.WriteString(`) ORDER BY id DESC LIMIT ?`)
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, query.String(), args...)
+	rows, err := s.ReadDB().QueryContext(ctx, query.String(), args...)
 	if err != nil {
 		return nil, fmt.Errorf("读取审计日志：%w", err)
 	}

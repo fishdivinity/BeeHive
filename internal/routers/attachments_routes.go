@@ -166,17 +166,34 @@ func formFile(form *multipart.Form, field string) (*multipart.FileHeader, *httpx
 	return files[0], nil
 }
 
-func readFileHeader(fh *multipart.FileHeader) ([]byte, *httpx.APIError) {
+// readUploadFileLimited reads at most limit bytes of a multipart file. A file
+// whose declared size already exceeds the limit is rejected without opening it,
+// and the read itself is bounded to limit+1 bytes so an oversized upload is
+// never buffered in full. A non-positive limit reads without a bound.
+func readUploadFileLimited(fh *multipart.FileHeader, limit int64) ([]byte, bool, *httpx.APIError) {
+	if fh == nil {
+		return nil, false, validationError("file", "Input should be a valid file")
+	}
+	if limit > 0 && fh.Size > limit {
+		return nil, true, nil
+	}
 	f, err := fh.Open()
 	if err != nil {
-		return nil, validationError("file", "Input should be a valid file")
+		return nil, false, validationError("file", "Input should be a valid file")
 	}
 	defer f.Close()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, validationError("file", "Input should be a valid file")
+	var reader io.Reader = f
+	if limit > 0 {
+		reader = io.LimitReader(f, limit+1)
 	}
-	return data, nil
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, false, validationError("file", "Input should be a valid file")
+	}
+	if limit > 0 && int64(len(data)) > limit {
+		return nil, true, nil
+	}
+	return data, false, nil
 }
 
 func formString(form *multipart.Form, field string) (string, bool) {
@@ -220,9 +237,12 @@ func (a *Attachments) upload(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	data, apiErr := readFileHeader(fh)
+	data, tooLarge, apiErr := readUploadFileLimited(fh, a.svc.MaxUploadBytes())
 	if apiErr != nil {
 		return apiErr
+	}
+	if tooLarge {
+		return a.mapError(attach.ErrUploadTooLarge)
 	}
 	authCtx, ok := CurrentAuth(c)
 	if !ok || authCtx.User == nil {
@@ -245,9 +265,12 @@ func (a *Attachments) uploadCategoryIcon(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	data, apiErr := readFileHeader(fh)
+	data, tooLarge, apiErr := readUploadFileLimited(fh, a.svc.MaxUploadBytes())
 	if apiErr != nil {
 		return apiErr
+	}
+	if tooLarge {
+		return a.mapError(attach.ErrUploadTooLarge)
 	}
 	authCtx, ok := CurrentAuth(c)
 	if !ok || authCtx.User == nil {

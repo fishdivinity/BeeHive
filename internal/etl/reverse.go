@@ -19,6 +19,13 @@ import (
 //go:embed reverse_schema.sql
 var reverseSchemaSQL string
 
+// reverseQueryer 让源库读取既可直接走 *sql.DB，也可在同一只读事务上执行，
+// 保证反向导出与校验看到同一份 WAL 快照。
+type reverseQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // ReverseOptions 是反向导出（Go → 上游 Python schema）参数。
 type ReverseOptions struct {
 	From                 string
@@ -133,10 +140,16 @@ func RunReverse(ctx context.Context, opts ReverseOptions) (*Result, error) {
 	if version != store.SchemaVersion() {
 		return setErr(fmt.Errorf("--from Go 库 schema 版本=%d，本工具支持 %d", version, store.SchemaVersion()))
 	}
+	// 所有源表读取共享同一只读事务，避免逐表 autocommit 跨不同提交时点。
+	srcTx, err := goDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return setErr(fmt.Errorf("开启源库只读快照：%w", err))
+	}
+	defer func() { _ = srcTx.Rollback() }()
 
 	if _, statErr := os.Stat(absTo); statErr == nil {
 		if opts.Verify {
-			rep, err := verifyReverse(ctx, goDB, absTo, opts)
+			rep, err := verifyReverse(ctx, srcTx, absTo, opts)
 			res.Mode = "reverse-verify"
 			res.Verify = rep
 			res.FinishedAt = store.FormatTime(time.Now())
@@ -178,7 +191,7 @@ func RunReverse(ctx context.Context, opts ReverseOptions) (*Result, error) {
 
 	for _, name := range CopyOrder {
 		spec, _ := SpecByName(name)
-		n, err := copyReverseTable(ctx, goDB, pyDB, spec, 2000)
+		n, err := copyReverseTable(ctx, srcTx, pyDB, spec, 2000)
 		if err != nil {
 			return setErr(fmt.Errorf("反向导出表 %s 失败：%w", spec.Target, err))
 		}
@@ -196,14 +209,14 @@ func RunReverse(ctx context.Context, opts ReverseOptions) (*Result, error) {
 	if err := execStatements(ctx, pyDB, indexStmts); err != nil {
 		return setErr(fmt.Errorf("创建反向索引：%w", err))
 	}
-	loss, err := buildLossReport(ctx, goDB, absTo)
+	loss, err := buildLossReport(ctx, srcTx, absTo)
 	if err != nil {
 		return setErr(err)
 	}
 	res.LossReport = loss
 
 	if opts.Verify {
-		rep, err := verifyReverse(ctx, goDB, tmpPath, opts)
+		rep, err := verifyReverse(ctx, srcTx, tmpPath, opts)
 		res.Verify = rep
 		if err != nil || rep == nil || !rep.OK {
 			if err == nil {
@@ -225,7 +238,7 @@ func RunReverse(ctx context.Context, opts ReverseOptions) (*Result, error) {
 }
 
 // copyReverseTable 把 Go 表按 Pairs.Target → Pairs.Source 写回上游 schema。
-func copyReverseTable(ctx context.Context, goDB, pyDB *sql.DB, spec *TableSpec, batchSize int) (int64, error) {
+func copyReverseTable(ctx context.Context, goDB reverseQueryer, pyDB *sql.DB, spec *TableSpec, batchSize int) (int64, error) {
 	goCols := make([]string, len(spec.Pairs))
 	pyCols := make([]string, len(spec.Pairs))
 	for i, p := range spec.Pairs {
@@ -300,7 +313,7 @@ func copyReverseTable(ctx context.Context, goDB, pyDB *sql.DB, spec *TableSpec, 
 	return n, nil
 }
 
-func tableRowCount(ctx context.Context, db *sql.DB, table string) (int64, error) {
+func tableRowCount(ctx context.Context, db reverseQueryer, table string) (int64, error) {
 	exists, err := tableExists(ctx, db, table)
 	if err != nil {
 		return 0, err
@@ -315,7 +328,7 @@ func tableRowCount(ctx context.Context, db *sql.DB, table string) (int64, error)
 	return n, nil
 }
 
-func buildLossReport(ctx context.Context, goDB *sql.DB, target string) (*LossReport, error) {
+func buildLossReport(ctx context.Context, goDB reverseQueryer, target string) (*LossReport, error) {
 	rep := &LossReport{GeneratedAt: store.FormatTime(time.Now())}
 	reasons := map[string]string{
 		"entity":            "Go 派生的实体最新状态镜像，可由 sync_changes 最新事件重建；上游无此表",
@@ -380,7 +393,7 @@ func buildLossReport(ctx context.Context, goDB *sql.DB, target string) (*LossRep
 }
 
 // verifyReverse 比较 Go 源库与反向导出的 Python schema 库（Pairs.Target ↔ Pairs.Source）。
-func verifyReverse(ctx context.Context, goDB *sql.DB, pyPath string, opts ReverseOptions) (*VerifyReport, error) {
+func verifyReverse(ctx context.Context, goDB reverseQueryer, pyPath string, opts ReverseOptions) (*VerifyReport, error) {
 	rep := &VerifyReport{OK: true, Direction: "go->python", GeneratedAt: store.FormatTime(time.Now())}
 	pyDB, err := OpenReadOnly(pyPath)
 	if err != nil {
@@ -458,7 +471,7 @@ func verifyReverse(ctx context.Context, goDB *sql.DB, pyPath string, opts Revers
 	return rep, nil
 }
 
-func compareReverseTable(ctx context.Context, goDB, pyDB *sql.DB, spec *TableSpec, sample int) (TableVerify, error) {
+func compareReverseTable(ctx context.Context, goDB reverseQueryer, pyDB *sql.DB, spec *TableSpec, sample int) (TableVerify, error) {
 	tv := TableVerify{Source: spec.Target, Target: spec.Source, OK: true}
 	if sample > 0 {
 		tv.Sampled = true

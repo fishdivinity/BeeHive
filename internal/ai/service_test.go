@@ -395,16 +395,16 @@ func TestTestProviderErrorsAndRateLimit(t *testing.T) {
 		return res
 	}
 	if res := resultFor(svc, "status-401"); res.Success || res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_AUTH" ||
-		res.ErrorMessage == nil || !strings.HasPrefix(*res.ErrorMessage, "401: ") || strings.Contains(*res.ErrorMessage, "sk-test") {
+		res.ErrorMessage == nil || *res.ErrorMessage != "provider returned HTTP 401" || strings.Contains(*res.ErrorMessage, "sk-test") {
 		t.Fatalf("401 result = %+v", res)
 	}
-	if res := resultFor(svc, "status-404"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_MODEL_NOT_FOUND" || !strings.HasPrefix(*res.ErrorMessage, "404: ") {
+	if res := resultFor(svc, "status-404"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_MODEL_NOT_FOUND" || *res.ErrorMessage != "provider returned HTTP 404" {
 		t.Fatalf("404 result = %+v", res)
 	}
 	if res := resultFor(svc, "status-400-temp"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" {
 		t.Fatalf("400 temp result = %+v", res)
 	}
-	if res := resultFor(svc, "status-500"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" || *res.ErrorMessage != "500: boom" {
+	if res := resultFor(svc, "status-500"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" || *res.ErrorMessage != "provider returned HTTP 500" {
 		t.Fatalf("500 result = %+v", res)
 	}
 	if res := resultFor(svc, "invalid-json"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" || res.ErrorMessage == nil || *res.ErrorMessage == "" {
@@ -752,13 +752,13 @@ func TestAskServiceAndStream(t *testing.T) {
 	if err := run2.Run(ctx, func(frame []byte) error { frames = append(frames, string(frame)); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(frames) != 1 || !strings.HasPrefix(frames[0], "data: {\"type\": \"error\", \"error_code\": \"AI_PROVIDER_ERROR\", \"message\": \"provider p1 returned 401: ") {
+	if len(frames) != 1 {
 		t.Fatalf("error frames = %q", frames)
 	}
 	var errEvt map[string]any
 	_ = json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(frames[0], "data: "), "\n\n")), &errEvt)
-	if len([]rune(errEvt["message"].(string))) != 200 {
-		t.Fatalf("error message truncation len=%d", len([]rune(errEvt["message"].(string))))
+	if errEvt["message"] != "provider p1 returned HTTP 401" {
+		t.Fatalf("error frame = %q", frames[0])
 	}
 
 	// 6) yield 错误原样返回。
@@ -994,7 +994,7 @@ func TestParseTxImageAndText(t *testing.T) {
 	mode = "provider-401"
 	_, apiErr = svc.ParseTxImage(ctx, "u1", ParseTxImageInput{ImageBytes: []byte("img"), ContentType: "image/jpeg"})
 	if apiErr == nil || apiErr.Status != 502 || apiErr.Extra["error_code"] != "AI_PROVIDER_ERROR" || len([]rune(apiErr.Message)) > 200 ||
-		!strings.Contains(apiErr.Message, "provider p1 returned 401") {
+		apiErr.Message != "provider p1 returned HTTP 401" {
 		t.Fatalf("provider 401 apiErr = %+v", apiErr)
 	}
 	// 非法响应 JSON / choices=[] → 500。

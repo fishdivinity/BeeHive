@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/fishdivinity/beehive/internal/contract"
+	"github.com/fishdivinity/beehive/internal/netguard"
 )
 
 // 直接读的进程级变量：它们不属于配置结构体，但启动期就要用。
@@ -74,10 +75,25 @@ type Config struct {
 	RAGIndexRefreshIntervalSec   int64    `env:"RAG_INDEX_REFRESH_INTERVAL_SECONDS"`
 	RAGIndexRefreshTimeout       float64  `env:"RAG_INDEX_REFRESH_TIMEOUT"`
 	AIHTTPVerifySSL              bool     `env:"AI_HTTP_VERIFY_SSL"`
+	AIPrivateNetworkAllowlist    string   `env:"AI_PRIVATE_NETWORK_ALLOWLIST"`
 	ExchangeRateProxyEnabled     bool     `env:"EXCHANGE_RATE_PROXY_ENABLED"`
 	ExchangeRateCacheTTLHours    int64    `env:"EXCHANGE_RATE_CACHE_TTL_HOURS"`
 	ExchangeRateUpstream         string   `env:"EXCHANGE_RATE_UPSTREAM"`
 	MCPRecurringEnabled          bool     `env:"MCP_RECURRING_ENABLED"`
+	HTTPReadTimeout              string   `env:"HTTP_READ_TIMEOUT"`
+	HTTPWriteTimeout             string   `env:"HTTP_WRITE_TIMEOUT"`
+	HTTPIdleTimeout              string   `env:"HTTP_IDLE_TIMEOUT"`
+	HTTPUploadReadTimeout        string   `env:"HTTP_UPLOAD_READ_TIMEOUT"`
+	HTTPStreamWriteTimeout       string   `env:"HTTP_STREAM_WRITE_TIMEOUT"`
+	WSIdleTimeout                string   `env:"WS_IDLE_TIMEOUT"`
+	HTTPMaxHeaderBytes           int64    `env:"HTTP_MAX_HEADER_BYTES"`
+	HTTPMaxHeaderCount           int64    `env:"HTTP_MAX_HEADER_COUNT"`
+	HTTPDefaultBodyLimitBytes    int64    `env:"HTTP_DEFAULT_BODY_LIMIT_BYTES"`
+	HTTPAuthBodyLimitBytes       int64    `env:"HTTP_AUTH_BODY_LIMIT_BYTES"`
+	WSMaxConnections             int64    `env:"WS_MAX_CONNECTIONS"`
+	WSMaxConnectionsPerUser      int64    `env:"WS_MAX_CONNECTIONS_PER_USER"`
+	WSSendQueueSize              int64    `env:"WS_SEND_QUEUE_SIZE"`
+	WSSendQueueBytes             int64    `env:"WS_SEND_QUEUE_BYTES"`
 }
 
 // Load 合并配置：契约默认值 → .env → .env.local → 进程环境。后者覆盖前者。
@@ -161,8 +177,14 @@ func (c *Config) IsWeakJWTSecret() bool {
 // Validate 在启动期拒绝不安全组合：非开发环境下用默认或过短的密钥、
 // 或把跨域来源放开成通配，都直接拒绝启动而不是打警告。
 func (c *Config) Validate() error {
+	if err := c.validateTransport(); err != nil {
+		return err
+	}
 	if strings.Contains(strings.ToLower(c.ExchangeRateUpstream), "open.er-api.com") {
 		return fmt.Errorf("EXCHANGE_RATE_UPSTREAM 不可指向 open.er-api.com")
+	}
+	if _, err := netguard.ParseAllowlist(c.AIPrivateNetworkAllowlist); err != nil {
+		return fmt.Errorf("AI_PRIVATE_NETWORK_ALLOWLIST 无效：%w", err)
 	}
 	if c.IsDevelopment() {
 		return nil

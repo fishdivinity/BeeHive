@@ -35,42 +35,68 @@ func SummarizeTransactions(transactions []Transaction) LedgerTotals {
 // AggregateAccountStats 复刻 /workspace/accounts 的账户统计：
 // 收支按原始 amount 聚合，转账按 from 减、to 加并各自计一笔（count 也包含转账）。
 func AggregateAccountStats(transactions []Transaction) map[string]AccountStats {
-	out := make(map[string]AccountStats)
-	transferNet := make(map[string]float64)
+	acc := NewAccountStatsAccumulator()
 	for _, tx := range transactions {
-		switch tx.TxType {
-		case "income", "expense":
-			if tx.AccountSyncID == "" {
-				continue
-			}
-			stat := out[tx.AccountSyncID]
+		acc.Add(tx)
+	}
+	return acc.Finish()
+}
+
+// AccountStatsAccumulator 逐条累加账户统计，允许读路径边查边算而不保留全部交易。
+type AccountStatsAccumulator struct {
+	out         map[string]AccountStats
+	transferNet map[string]float64
+}
+
+func NewAccountStatsAccumulator() *AccountStatsAccumulator {
+	return &AccountStatsAccumulator{
+		out:         make(map[string]AccountStats),
+		transferNet: make(map[string]float64),
+	}
+}
+
+func (a *AccountStatsAccumulator) Add(tx Transaction) {
+	if a == nil {
+		return
+	}
+	switch tx.TxType {
+	case "income", "expense":
+		if tx.AccountSyncID == "" {
+			return
+		}
+		stat := a.out[tx.AccountSyncID]
+		stat.Count++
+		if tx.TxType == "income" {
+			stat.Income += tx.Amount
+		} else {
+			stat.Expense += tx.Amount
+		}
+		a.out[tx.AccountSyncID] = stat
+	case "transfer":
+		if tx.FromAccountSyncID != "" {
+			stat := a.out[tx.FromAccountSyncID]
 			stat.Count++
-			if tx.TxType == "income" {
-				stat.Income += tx.Amount
-			} else {
-				stat.Expense += tx.Amount
-			}
-			out[tx.AccountSyncID] = stat
-		case "transfer":
-			if tx.FromAccountSyncID != "" {
-				stat := out[tx.FromAccountSyncID]
-				stat.Count++
-				out[tx.FromAccountSyncID] = stat
-				transferNet[tx.FromAccountSyncID] -= tx.Amount
-			}
-			if tx.ToAccountSyncID != "" {
-				stat := out[tx.ToAccountSyncID]
-				stat.Count++
-				out[tx.ToAccountSyncID] = stat
-				transferNet[tx.ToAccountSyncID] += tx.Amount
-			}
+			a.out[tx.FromAccountSyncID] = stat
+			a.transferNet[tx.FromAccountSyncID] -= tx.Amount
+		}
+		if tx.ToAccountSyncID != "" {
+			stat := a.out[tx.ToAccountSyncID]
+			stat.Count++
+			a.out[tx.ToAccountSyncID] = stat
+			a.transferNet[tx.ToAccountSyncID] += tx.Amount
 		}
 	}
-	for id, stat := range out {
-		stat.Balance = stat.Income - stat.Expense + transferNet[id]
-		out[id] = stat
+}
+
+func (a *AccountStatsAccumulator) Finish() map[string]AccountStats {
+	if a == nil {
+		return map[string]AccountStats{}
 	}
-	return out
+	for id, stat := range a.out {
+		stat.Balance = stat.Income - stat.Expense + a.transferNet[id]
+		a.out[id] = stat
+	}
+	return a.out
 }
 
 type TagRef struct {
@@ -97,56 +123,80 @@ func stringifyAnything(value any) string {
 // AggregateTagStats 复刻 /workspace/tags 的交易聚合：先按 tagIds 精确匹配，
 // 一个都没匹配上时再按 tags_csv 的名称（大小写不敏感）回退。排除标记在聚合前过滤。
 func AggregateTagStats(transactions []Transaction, tags []TagRef) map[string]TagStats {
-	byID := make(map[string]TagStats, len(tags))
-	nameToID := make(map[string]string, len(tags))
+	acc := NewTagStatsAccumulator(tags)
+	for _, tx := range transactions {
+		acc.Add(tx)
+	}
+	return acc.Finish()
+}
+
+// TagStatsAccumulator 逐条累加标签统计，交易过滤和回退规则与 AggregateTagStats 一致。
+type TagStatsAccumulator struct {
+	byID     map[string]TagStats
+	nameToID map[string]string
+}
+
+func NewTagStatsAccumulator(tags []TagRef) *TagStatsAccumulator {
+	acc := &TagStatsAccumulator{
+		byID:     make(map[string]TagStats, len(tags)),
+		nameToID: make(map[string]string, len(tags)),
+	}
 	for _, tag := range tags {
 		if tag.ID == "" {
 			continue
 		}
-		byID[tag.ID] = TagStats{}
+		acc.byID[tag.ID] = TagStats{}
 		name := strings.TrimSpace(tag.Name)
 		if name != "" {
-			nameToID[strings.ToLower(name)] = tag.ID
+			acc.nameToID[strings.ToLower(name)] = tag.ID
 		}
 	}
-	for _, tx := range transactions {
-		if tx.ExcludeFromStats {
-			continue
-		}
-		matched := make(map[string]struct{})
-		if tx.TagSyncIDsJSON != "" {
-			var rawIDs []any
-			if err := json.Unmarshal([]byte(tx.TagSyncIDsJSON), &rawIDs); err == nil {
-				for _, raw := range rawIDs {
-					id := strings.TrimSpace(stringifyAnything(raw))
-					if _, ok := byID[id]; ok {
-						matched[id] = struct{}{}
-					}
-				}
-			}
-		}
-		if len(matched) == 0 && tx.TagsCSV != "" {
-			for part := range strings.SplitSeq(tx.TagsCSV, ",") {
-				key := strings.ToLower(strings.TrimSpace(part))
-				if key == "" {
-					continue
-				}
-				if id, ok := nameToID[key]; ok {
+	return acc
+}
+
+func (a *TagStatsAccumulator) Add(tx Transaction) {
+	if a == nil || tx.ExcludeFromStats {
+		return
+	}
+	matched := make(map[string]struct{})
+	if tx.TagSyncIDsJSON != "" {
+		var rawIDs []any
+		if err := json.Unmarshal([]byte(tx.TagSyncIDsJSON), &rawIDs); err == nil {
+			for _, raw := range rawIDs {
+				id := strings.TrimSpace(stringifyAnything(raw))
+				if _, ok := a.byID[id]; ok {
 					matched[id] = struct{}{}
 				}
 			}
 		}
-		amount := tx.EffectiveAmount()
-		for id := range matched {
-			stat := byID[id]
-			stat.Count++
-			if tx.TxType == "expense" {
-				stat.ExpenseTotal += amount
-			} else if tx.TxType == "income" {
-				stat.IncomeTotal += amount
+	}
+	if len(matched) == 0 && tx.TagsCSV != "" {
+		for part := range strings.SplitSeq(tx.TagsCSV, ",") {
+			key := strings.ToLower(strings.TrimSpace(part))
+			if key == "" {
+				continue
 			}
-			byID[id] = stat
+			if id, ok := a.nameToID[key]; ok {
+				matched[id] = struct{}{}
+			}
 		}
 	}
-	return byID
+	amount := tx.EffectiveAmount()
+	for id := range matched {
+		stat := a.byID[id]
+		stat.Count++
+		if tx.TxType == "expense" {
+			stat.ExpenseTotal += amount
+		} else if tx.TxType == "income" {
+			stat.IncomeTotal += amount
+		}
+		a.byID[id] = stat
+	}
+}
+
+func (a *TagStatsAccumulator) Finish() map[string]TagStats {
+	if a == nil {
+		return map[string]TagStats{}
+	}
+	return a.byID
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/loggingring"
 	"github.com/fishdivinity/beehive/internal/store"
 )
@@ -274,119 +275,12 @@ func (e *Engine) UpdateLedgerMeta(ctx context.Context, sc Scope, payload map[str
 				maxSeq = seq
 			}
 			if hasCurrency && newCurrency != oldCurrencyUpper {
-				rows, err := tx.QueryContext(ctx, `
-					SELECT sync_id, tx_type, amount, happened_at, note,
-						category_sync_id, category_name, category_kind,
-						account_sync_id, account_name, from_account_sync_id, from_account_name,
-						to_account_sync_id, to_account_name, tags_csv, tag_sync_ids_json,
-						attachments_json, tx_index, created_by_user_id, last_edited_by_user_id,
-						exclude_from_stats, exclude_from_budget, currency_code, native_amount
-					FROM read_tx_projection WHERE ledger_id = ? ORDER BY sync_id`, ledger.ID)
+				seq, err := recalcLedgerTransactionsTx(ctx, tx, ledger, oldCurrencyUpper, newCurrency, recalcRates, sc.DeviceID, sc.UserID, now)
 				if err != nil {
-					return nil, &UnexpectedError{Err: fmt.Errorf("查账本交易重算：%w", err)}
+					return nil, err
 				}
-				type txRecalc struct {
-					row map[string]any
-					seq int64
-				}
-				var recalc []txRecalc
-				for rows.Next() {
-					var (
-						syncID, txType, happenedAt                 string
-						amount                                     float64
-						note, catID, catName, catKind              sql.NullString
-						accID, accName, fromID, fromName           sql.NullString
-						toID, toName, tagsCSV, tagIDs, attachments sql.NullString
-						createdBy, editedBy, currencyCode          sql.NullString
-						nativeAmount                               sql.NullFloat64
-						txIndex, exStats, exBudget                 int64
-					)
-					if err := rows.Scan(&syncID, &txType, &amount, &happenedAt, &note,
-						&catID, &catName, &catKind, &accID, &accName, &fromID, &fromName,
-						&toID, &toName, &tagsCSV, &tagIDs, &attachments, &txIndex,
-						&createdBy, &editedBy, &exStats, &exBudget, &currencyCode, &nativeAmount); err != nil {
-						rows.Close()
-						return nil, &UnexpectedError{Err: err}
-					}
-					row := map[string]any{
-						"syncId": syncID, "type": txType, "amount": amount, "happenedAt": happenedAt,
-						"excludeFromStats": exStats != 0, "excludeFromBudget": exBudget != 0,
-					}
-					setNull := func(k string, v sql.NullString) {
-						if v.Valid {
-							row[k] = v.String
-						}
-					}
-					setNull("note", note)
-					setNull("categoryId", catID)
-					setNull("categoryName", catName)
-					setNull("categoryKind", catKind)
-					setNull("accountId", accID)
-					setNull("accountName", accName)
-					setNull("fromAccountId", fromID)
-					setNull("fromAccountName", fromName)
-					setNull("toAccountId", toID)
-					setNull("toAccountName", toName)
-					setNull("tags", tagsCSV)
-					if tagIDs.Valid && tagIDs.String != "" {
-						row["tagIds"] = jsonAnyValue(tagIDs.String)
-					}
-					if attachments.Valid && attachments.String != "" {
-						row["attachments"] = jsonAnyValue(attachments.String)
-					}
-					if txIndex != 0 {
-						row["txIndex"] = txIndex
-					}
-					setNull("createdByUserId", createdBy)
-					setNull("updatedByUserId", editedBy)
-					setNull("currencyCode", currencyCode)
-					if nativeAmount.Valid {
-						row["nativeAmount"] = nativeAmount.Float64
-					}
-					recalc = append(recalc, txRecalc{row: row})
-				}
-				if err := rows.Err(); err != nil {
-					rows.Close()
-					return nil, &UnexpectedError{Err: err}
-				}
-				rows.Close()
-				for _, rec := range recalc {
-					row := rec.row
-					item := txItemFromProjection(row)
-					oldCCItem, _ := item["currencyCode"].(string)
-					oldCCItem = strings.ToUpper(strings.TrimSpace(oldCCItem))
-					oldNative, hasOldNative := item["nativeAmount"].(float64)
-					amount := looseFloat(item["amount"], 0)
-					cc := oldCCItem
-					if cc == "" {
-						cc = oldCurrencyUpper
-					}
-					newItem := cloneMap(item)
-					newCC := oldCCItem
-					if cc == newCurrency {
-						newItem["nativeAmount"] = amount
-					} else {
-						newItem["currencyCode"] = cc
-						newCC = cc
-						rate := recalcRates[cc]
-						if rate > 0 {
-							newItem["nativeAmount"] = amount / rate
-						} else {
-							newItem["nativeAmount"] = amount
-						}
-					}
-					newNative, _ := newItem["nativeAmount"].(float64)
-					if oldCCItem == newCC && hasOldNative && oldNative == newNative {
-						continue
-					}
-					wire := txReemitWire(newItem)
-					seq, err := emitTxUpsert(ctx, tx, ledger, stringValue(newItem["syncId"]), newItem, wire, sc.DeviceID, sc.UserID, now)
-					if err != nil {
-						return nil, err
-					}
-					if seq > maxSeq {
-						maxSeq = seq
-					}
+				if seq > maxSeq {
+					maxSeq = seq
 				}
 			}
 			if maxSeq == 0 {
@@ -410,6 +304,189 @@ func (e *Engine) UpdateLedgerMeta(ctx context.Context, sc Scope, payload map[str
 		return nil, err
 	}
 	return res.(*CommitMeta), nil
+}
+
+const ledgerRecalcBatchSize = 200
+
+// recalcLedgerTransactionsTx 按 sync_id 升序分批读取交易并重算币种/本位金额。
+// 每批读取并关闭游标后才写回，避免边扫表边更新；内存上限为单批行数，其余语义
+// （变更事件顺序、跳过未变化行、updatedBy 字段保留）与逐笔重发保持一致。
+func recalcLedgerTransactionsTx(
+	ctx context.Context, tx *sql.Tx, ledger *ledgerRef,
+	oldCurrency, newCurrency string, recalcRates map[string]float64,
+	deviceID, actorID string, now time.Time,
+) (int64, error) {
+	var maxSeq int64
+	lastSyncID := ""
+	first := true
+	for {
+		var (
+			rows *sql.Rows
+			err  error
+		)
+		if first {
+			rows, err = tx.QueryContext(ctx, `
+				SELECT sync_id, tx_type, amount, happened_at, note,
+					category_sync_id, category_name, category_kind,
+					account_sync_id, account_name, from_account_sync_id, from_account_name,
+					to_account_sync_id, to_account_name, tags_csv, tag_sync_ids_json,
+					attachments_json, tx_index, created_by_user_id, last_edited_by_user_id,
+					exclude_from_stats, exclude_from_budget, currency_code, native_amount
+				FROM read_tx_projection WHERE ledger_id = ?
+				ORDER BY sync_id ASC LIMIT ?`, ledger.ID, ledgerRecalcBatchSize)
+		} else {
+			rows, err = tx.QueryContext(ctx, `
+				SELECT sync_id, tx_type, amount, happened_at, note,
+					category_sync_id, category_name, category_kind,
+					account_sync_id, account_name, from_account_sync_id, from_account_name,
+					to_account_sync_id, to_account_name, tags_csv, tag_sync_ids_json,
+					attachments_json, tx_index, created_by_user_id, last_edited_by_user_id,
+					exclude_from_stats, exclude_from_budget, currency_code, native_amount
+				FROM read_tx_projection WHERE ledger_id = ? AND sync_id > ?
+				ORDER BY sync_id ASC LIMIT ?`, ledger.ID, lastSyncID, ledgerRecalcBatchSize)
+		}
+		if err != nil {
+			return 0, &UnexpectedError{Err: fmt.Errorf("查账本交易重算：%w", err)}
+		}
+		batch := make([]map[string]any, 0, ledgerRecalcBatchSize)
+		batchLastID := lastSyncID
+		for rows.Next() {
+			var (
+				syncID, txType, happenedAt                 string
+				amount                                     float64
+				note, catID, catName, catKind              sql.NullString
+				accID, accName, fromID, fromName           sql.NullString
+				toID, toName, tagsCSV, tagIDs, attachments sql.NullString
+				createdBy, editedBy, currencyCode          sql.NullString
+				nativeAmount                               sql.NullFloat64
+				txIndex, exStats, exBudget                 int64
+			)
+			if err := rows.Scan(&syncID, &txType, &amount, &happenedAt, &note,
+				&catID, &catName, &catKind, &accID, &accName, &fromID, &fromName,
+				&toID, &toName, &tagsCSV, &tagIDs, &attachments, &txIndex,
+				&createdBy, &editedBy, &exStats, &exBudget, &currencyCode, &nativeAmount); err != nil {
+				rows.Close()
+				return 0, &UnexpectedError{Err: err}
+			}
+			row := map[string]any{
+				"syncId": syncID, "type": txType, "amount": amount, "happenedAt": happenedAt,
+				"excludeFromStats": exStats != 0, "excludeFromBudget": exBudget != 0,
+			}
+			setNull := func(k string, v sql.NullString) {
+				if v.Valid {
+					row[k] = v.String
+				}
+			}
+			setNull("note", note)
+			setNull("categoryId", catID)
+			setNull("categoryName", catName)
+			setNull("categoryKind", catKind)
+			setNull("accountId", accID)
+			setNull("accountName", accName)
+			setNull("fromAccountId", fromID)
+			setNull("fromAccountName", fromName)
+			setNull("toAccountId", toID)
+			setNull("toAccountName", toName)
+			setNull("tags", tagsCSV)
+			if tagIDs.Valid && tagIDs.String != "" {
+				row["tagIds"] = jsonAnyValue(tagIDs.String)
+			}
+			if attachments.Valid && attachments.String != "" {
+				row["attachments"] = jsonAnyValue(attachments.String)
+			}
+			if txIndex != 0 {
+				row["txIndex"] = txIndex
+			}
+			setNull("createdByUserId", createdBy)
+			setNull("updatedByUserId", editedBy)
+			setNull("currencyCode", currencyCode)
+			if nativeAmount.Valid {
+				row["nativeAmount"] = nativeAmount.Float64
+			}
+			batch = append(batch, row)
+			batchLastID = syncID
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, &UnexpectedError{Err: err}
+		}
+		rows.Close()
+		for _, row := range batch {
+			item := txItemFromProjection(row)
+			oldCCItem, _ := item["currencyCode"].(string)
+			oldCCItem = strings.ToUpper(strings.TrimSpace(oldCCItem))
+			oldNative, hasOldNative := item["nativeAmount"].(float64)
+			amount := looseFloat(item["amount"], 0)
+			cc := oldCCItem
+			if cc == "" {
+				cc = oldCurrency
+			}
+			newItem := cloneMap(item)
+			newCC := oldCCItem
+			if cc == newCurrency {
+				newItem["nativeAmount"] = amount
+			} else {
+				newItem["currencyCode"] = cc
+				newCC = cc
+				rate := recalcRates[cc]
+				if rate > 0 {
+					newItem["nativeAmount"] = amount / rate
+				} else {
+					newItem["nativeAmount"] = amount
+				}
+			}
+			newNative, _ := newItem["nativeAmount"].(float64)
+			if oldCCItem == newCC && hasOldNative && oldNative == newNative {
+				continue
+			}
+			syncID := stringValue(newItem["syncId"])
+			wire := txReemitWire(newItem)
+			raw, err := encodeWirePayload(wire)
+			if err != nil {
+				return 0, &UnexpectedError{Err: fmt.Errorf("编码交易重算变更：%w", err)}
+			}
+			lid := ledger.ID
+			seq, err := appendChange(ctx, tx, &store.Change{
+				Scope:             store.ScopeLedger,
+				ScopeKey:          ledger.ID,
+				LedgerID:          &lid,
+				UserID:            ledger.UserID,
+				EntityType:        "transaction",
+				EntitySyncID:      syncID,
+				Action:            store.ActionUpsert,
+				Payload:           raw,
+				UpdatedAt:         now,
+				UpdatedByDeviceID: new(deviceID),
+				UpdatedByUserID:   new(actorID),
+			})
+			if err != nil {
+				return 0, err
+			}
+			res, err := tx.ExecContext(ctx, `
+				UPDATE read_tx_projection SET currency_code = ?, native_amount = ?, source_change_id = ?
+				WHERE ledger_id = ? AND sync_id = ?`, newCC, newNative, seq, ledger.ID, syncID)
+			if err != nil {
+				return 0, &UnexpectedError{Err: fmt.Errorf("更新交易重算投影：%w", err)}
+			}
+			if affected, err := res.RowsAffected(); err != nil {
+				return 0, &UnexpectedError{Err: err}
+			} else if affected != 1 {
+				return 0, &UnexpectedError{Err: fmt.Errorf("更新交易重算投影：sync_id=%s 影响 %d 行", syncID, affected)}
+			}
+			if err := putEntity(ctx, tx, ledger.ID, "transaction", syncID, wire, false, seq, now, deviceID); err != nil {
+				return 0, err
+			}
+			if seq > maxSeq {
+				maxSeq = seq
+			}
+		}
+		if len(batch) < ledgerRecalcBatchSize {
+			break
+		}
+		first = false
+		lastSyncID = batchLastID
+	}
+	return maxSeq, nil
 }
 
 // currentLedgerCurrency 在读事务里取调用方 owner 可见账本的当前币种。
@@ -532,27 +609,62 @@ func (e *Engine) DeleteLedger(ctx context.Context, sc Scope) (*CommitMeta, error
 	}
 	if meta, ok := res.(*CommitMeta); ok && !meta.IdempotencyReplayed {
 		for _, p := range unlinkPaths {
-			cleanupAttachmentFile(e.logger, sc.LedgerExternalID, p, e.attachmentDir)
+			cleanupAttachmentFile(e.logger, sc.LedgerExternalID, p, e.attachmentDir, e.attachmentStorageRoot)
 		}
 	}
 	return res.(*CommitMeta), nil
 }
 
 // cleanupAttachmentFile 在 DB commit 后删除物理附件并向上清理空目录；
-// 失败只记 warning，不回滚已提交的 DB 删除。
-func cleanupAttachmentFile(logger *slog.Logger, ledgerExternal, path, storageDir string) {
-	path = strings.TrimSpace(path)
-	if path == "" {
+// 失败只记 warning，不回滚已提交的 DB 删除。有存储根时只删除根内普通文件，
+// 根外路径、末级符号链接与非普通文件一律跳过；空根参数分支仅供低层单元测试
+// 保留旧的直接删除行为，引擎构造时已把空配置解析为默认附件根。
+func cleanupAttachmentFile(logger *slog.Logger, ledgerExternal, rawPath, storageDir, storageRoot string) {
+	rawPath = strings.TrimSpace(rawPath)
+	if rawPath == "" {
 		return
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		if logger == nil {
-			logger = loggingring.Named(slog.Default(), loggingring.NameWrite)
+	if logger == nil {
+		logger = loggingring.Named(slog.Default(), loggingring.NameWrite)
+	}
+	parentRoot := strings.TrimSpace(storageRoot)
+	if parentRoot == "" {
+		parentRoot = strings.TrimSpace(storageDir)
+	}
+	var target string
+	if parentRoot == "" {
+		info, err := os.Lstat(rawPath)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				logger.Warn("delete_ledger unlink failed", "ledger", ledgerExternal, "path", rawPath, "error", err)
+			}
+			return
 		}
-		logger.Warn("delete_ledger unlink failed", "ledger", ledgerExternal, "path", path, "error", err)
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			logger.Warn("delete_ledger unlink skipped: path outside storage root",
+				"ledger", ledgerExternal, "path", rawPath, "error", "not a regular file")
+			return
+		}
+		target = rawPath
+	} else {
+		resolved, _, err := attach.StatStorageFile(parentRoot, rawPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return
+			}
+			logger.Warn("delete_ledger unlink skipped: path outside storage root",
+				"ledger", ledgerExternal, "path", rawPath, "root", parentRoot, "error", err)
+			return
+		}
+		target = resolved
+	}
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		logger.Warn("delete_ledger unlink failed", "ledger", ledgerExternal, "path", rawPath, "error", err)
 		return
 	}
-	removeEmptyParents(path, storageDir)
+	if parentRoot != "" {
+		removeEmptyParents(target, parentRoot)
+	}
 }
 
 // removeEmptyParents 向上删除空目录直到 storageDir 根（不删根、不越界、非空即停）。

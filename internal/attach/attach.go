@@ -114,6 +114,7 @@ type Service struct {
 	maxUploadBytes int64
 	clock          func() time.Time
 	logger         *slog.Logger
+	thumbs         *thumbnailRenderer
 }
 
 // New 构造附件服务。
@@ -124,6 +125,7 @@ func New(st *store.Store, opts ...Option) *Service {
 		maxUploadBytes: DefaultUploadBytes,
 		clock:          time.Now,
 		logger:         loggingring.Named(slog.Default(), loggingring.NameAttachments),
+		thumbs:         newThumbnailRenderer(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -133,33 +135,13 @@ func New(st *store.Store, opts ...Option) *Service {
 	return s
 }
 
-// Root 返回展开后的附件根目录绝对路径。
-func (s *Service) Root() string { return expandRoot(s.root) }
+// Root 返回解析后的附件根目录绝对路径。
+func (s *Service) Root() string { return ResolveStorageRoot(s.root) }
 
 // MaxUploadBytes 返回附件大小上限。
 func (s *Service) MaxUploadBytes() int64 { return s.maxUploadBytes }
 
 func (s *Service) now() time.Time { return s.clock().UTC() }
-
-func expandRoot(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		raw = defaultRoot
-	}
-	if raw == "~" {
-		if home, err := os.UserHomeDir(); err == nil {
-			raw = home
-		}
-	} else if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil {
-			raw = filepath.Join(home, raw[2:])
-		}
-	}
-	if abs, err := filepath.Abs(raw); err == nil {
-		return abs
-	}
-	return raw
-}
 
 // SafeFileName 对齐上游 attachments._safe_file_name，并移除路径分隔符与控制字符。
 // 只保留 basename，去空白与控制字符，空或 "."/".." 回退 attachment.bin，截断到 255。
@@ -217,22 +199,22 @@ func uuid4Hex() string {
 	return hex.EncodeToString(b[:])
 }
 
-// secureJoin 在 root 内拼路径，并拒绝任何越出 root 的结果。
+// secureJoin 在 root 内拼路径，并拒绝任何越出 root（含符号链接解析后越界）的结果。
 func secureJoin(root string, elems ...string) (string, error) {
-	absRoot, err := filepath.Abs(root)
-	if err != nil {
-		return "", err
-	}
+	absRoot := ResolveStorageRoot(root)
 	parts := append([]string{absRoot}, elems...)
-	target := filepath.Join(parts...)
-	rel, err := filepath.Rel(absRoot, target)
-	if err != nil {
-		return "", err
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+	target := filepath.Clean(filepath.Join(parts...))
+	if !withinStorageRoot(absRoot, target) {
 		return "", fmt.Errorf("附件路径越出存储根目录")
 	}
-	return target, nil
+	resolved, err := resolveExistingPrefix(target)
+	if err != nil {
+		return "", err
+	}
+	if !withinStorageRoot(absRoot, resolved) {
+		return "", fmt.Errorf("附件路径越出存储根目录")
+	}
+	return resolved, nil
 }
 
 func parseDBTime(raw string) time.Time {
@@ -581,7 +563,7 @@ func (s *Service) DownloadAuthorized(ctx context.Context, caller *store.User, fi
 				return ErrAccessForbidden
 			}
 		}
-		info, statErr := os.Stat(row.StoragePath)
+		resolvedPath, info, statErr := StatStorageFile(s.Root(), row.StoragePath)
 		if statErr != nil || !info.Mode().IsRegular() {
 			return ErrFileMissing
 		}
@@ -593,7 +575,7 @@ func (s *Service) DownloadAuthorized(ctx context.Context, caller *store.User, fi
 		if strings.TrimSpace(name) == "" {
 			name = filepath.Base(row.StoragePath)
 		}
-		out = &Download{Path: row.StoragePath, FileName: name, MimeType: mime, SHA256: row.SHA256}
+		out = &Download{Path: resolvedPath, FileName: name, MimeType: mime, SHA256: row.SHA256}
 		return nil
 	})
 	if err != nil {

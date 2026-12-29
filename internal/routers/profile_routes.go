@@ -232,9 +232,12 @@ func (p *Profile) uploadAvatar(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	data, apiErr := readFileHeader(fh)
+	data, tooLarge, apiErr := readUploadFileLimited(fh, p.svc.AvatarMaxBytes())
 	if apiErr != nil {
 		return apiErr
+	}
+	if tooLarge {
+		return httpx.NewError(http.StatusRequestEntityTooLarge, "Profile avatar upload too large")
 	}
 	authCtx, ok := CurrentAuth(c)
 	if !ok || authCtx.User == nil {

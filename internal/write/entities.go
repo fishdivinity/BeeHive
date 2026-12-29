@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -31,6 +32,22 @@ func budgetProjectionSpec() contract.MergeSpec   { return ledgerEntitySpec("budg
 
 // loadSpecRows reads every projection row for a user- or ledger-scoped table.
 func loadSpecRows(ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, scopeKey string) ([]map[string]any, error) {
+	var out []map[string]any
+	err := querySpecRows(ctx, tx, spec, scopeKey, "", nil, func(row map[string]any) error {
+		out = append(out, row)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// querySpecRows 按 scope + 可选附加条件流式读取投影行，逐行转换后交给回调。
+func querySpecRows(
+	ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, scopeKey, extraWhere string, extraArgs []any,
+	fn func(map[string]any) error,
+) error {
 	scopeCol := "user_id"
 	if spec.Scope == store.ScopeLedger {
 		scopeCol = "ledger_id"
@@ -39,13 +56,15 @@ func loadSpecRows(ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, scop
 	for _, f := range spec.Fields {
 		cols = append(cols, f.Column)
 	}
-	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s = ?", strings.Join(cols, ", "), spec.Table, scopeCol)
-	rows, err := tx.QueryContext(ctx, query, scopeKey)
+	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s = ?%s", strings.Join(cols, ", "), spec.Table, scopeCol, extraWhere)
+	args := make([]any, 0, 1+len(extraArgs))
+	args = append(args, scopeKey)
+	args = append(args, extraArgs...)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, &UnexpectedError{Err: fmt.Errorf("读投影 %s：%w", spec.Table, err)}
+		return &UnexpectedError{Err: fmt.Errorf("读投影 %s：%w", spec.Table, err)}
 	}
 	defer rows.Close()
-	var out []map[string]any
 	for rows.Next() {
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -53,18 +72,251 @@ func loadSpecRows(ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, scop
 			ptrs[i] = &vals[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return nil, &UnexpectedError{Err: fmt.Errorf("扫描投影 %s：%w", spec.Table, err)}
+			return &UnexpectedError{Err: fmt.Errorf("扫描投影 %s：%w", spec.Table, err)}
 		}
 		row := make(map[string]any, len(spec.Fields))
 		for i, f := range spec.Fields {
 			row[f.Key] = columnToPayload(f.Column, f.Transform, vals[i])
 		}
-		out = append(out, row)
+		if err := fn(row); err != nil {
+			return err
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, &UnexpectedError{Err: fmt.Errorf("遍历投影 %s：%w", spec.Table, err)}
+		return &UnexpectedError{Err: fmt.Errorf("遍历投影 %s：%w", spec.Table, err)}
 	}
-	return out, nil
+	return nil
+}
+
+func specScopeColumn(spec contract.MergeSpec) string {
+	if spec.Scope == store.ScopeLedger {
+		return "ledger_id"
+	}
+	return "user_id"
+}
+
+// readProjectionRowByOffset 按投影表主键顺序取第 offset 行（legacy syncId 下标回退）。
+func readProjectionRowByOffset(ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, scopeKey string, offset int) (map[string]any, bool, error) {
+	cols := make([]string, 0, len(spec.Fields))
+	for _, f := range spec.Fields {
+		cols = append(cols, f.Column)
+	}
+	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s = ? ORDER BY sync_id ASC LIMIT 1 OFFSET ?",
+		strings.Join(cols, ", "), spec.Table, specScopeColumn(spec))
+	vals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	err := tx.QueryRowContext(ctx, query, scopeKey, offset).Scan(ptrs...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, &UnexpectedError{Err: fmt.Errorf("按序号读投影 %s：%w", spec.Table, err)}
+	}
+	row := make(map[string]any, len(spec.Fields))
+	for i, f := range spec.Fields {
+		row[f.Key] = columnToPayload(f.Column, f.Transform, vals[i])
+	}
+	return row, true, nil
+}
+
+// loadEntityForMutation 先按精确 sync_id 单查；未命中且符合 legacy 形态时，
+// 才按主键顺序用 OFFSET 定位对应行并完成 legacy sync_id 迁移。
+func loadEntityForMutation(ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, scopeKey, rawID, prefix string) (map[string]any, bool, error) {
+	normalized := strings.TrimSpace(rawID)
+	row, _, found, err := readProjectionPayload(ctx, tx, spec, scopeKey, normalized)
+	if err != nil {
+		return nil, false, &UnexpectedError{Err: err}
+	}
+	if found {
+		return row, true, nil
+	}
+	m := legacySyncIDPattern.FindStringSubmatch(normalized)
+	if m == nil || (prefix != "" && m[1] != prefix) {
+		return nil, false, nil
+	}
+	index, err := strconv.Atoi(m[2])
+	if err != nil || index < 0 {
+		return nil, false, nil
+	}
+	row, found, err = readProjectionRowByOffset(ctx, tx, spec, scopeKey, index)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	actualID := stringValue(row["syncId"])
+	if err := adoptLegacyEntitySyncID(ctx, tx, spec.Table, specScopeColumn(spec), scopeKey, spec.Entity, actualID, normalized); err != nil {
+		return nil, false, err
+	}
+	row["syncId"] = normalized
+	return row, true, nil
+}
+
+func accountNameDuplicate(ctx context.Context, tx *sql.Tx, userID, name, excludeSyncID string) (bool, error) {
+	want := strings.ToLower(strings.TrimSpace(name))
+	var one int
+	err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM user_account_projection
+		WHERE user_id = ? AND sync_id <> ?
+		  AND LOWER(TRIM(name, char(32, 9, 10, 13))) = ?
+		LIMIT 1`, userID, excludeSyncID, want).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &UnexpectedError{Err: fmt.Errorf("查账户重名：%w", err)}
+	}
+	return true, nil
+}
+
+func categoryNameKindDuplicate(ctx context.Context, tx *sql.Tx, userID, name, kind, excludeSyncID string) (bool, error) {
+	want := strings.ToLower(strings.TrimSpace(name))
+	var one int
+	err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM user_category_projection
+		WHERE user_id = ? AND sync_id <> ?
+		  AND TRIM(COALESCE(kind, ''), char(32, 9, 10, 13)) = ?
+		  AND LOWER(TRIM(COALESCE(name, ''), char(32, 9, 10, 13))) = ?
+		LIMIT 1`, userID, excludeSyncID, kind, want).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &UnexpectedError{Err: fmt.Errorf("查分类重名：%w", err)}
+	}
+	return true, nil
+}
+
+// categoryParentCandidate 复刻旧全表候选过滤：同类、顶级（level 为 1/nil）、无父字段、非自身。
+func categoryParentCandidate(row map[string]any, selfID, kind string) bool {
+	if row == nil || stringValue(row["syncId"]) == selfID {
+		return false
+	}
+	if categoryRowKind(row) != kind || !categoryLevelIsOne(row["level"]) {
+		return false
+	}
+	if pid, _ := trimString(row["parentSyncId"]); pid != "" {
+		return false
+	}
+	if pn, _ := trimString(row["parentName"]); pn != "" {
+		return false
+	}
+	return true
+}
+
+// findCategoryParentSQL 返回匹配的父分类与匹配数（用于显式父级的唯一性校验）。
+func findCategoryParentSQL(ctx context.Context, tx *sql.Tx, userID, selfID, kind, parentID, parentName string) (map[string]any, int, error) {
+	spec := categoryProjectionSpec()
+	if parentID != "" {
+		row, _, found, err := readProjectionPayload(ctx, tx, spec, userID, parentID)
+		if err != nil {
+			return nil, 0, &UnexpectedError{Err: err}
+		}
+		if !found || !categoryParentCandidate(row, selfID, kind) {
+			return nil, 0, nil
+		}
+		return row, 1, nil
+	}
+	if parentName == "" {
+		return nil, 0, nil
+	}
+	var (
+		match map[string]any
+		count int
+	)
+	err := querySpecRows(ctx, tx, spec, userID, " AND TRIM(COALESCE(kind, ''), char(32, 9, 10, 13)) = ?", []any{kind}, func(row map[string]any) error {
+		if !categoryParentCandidate(row, selfID, kind) {
+			return nil
+		}
+		if categoryRowName(row) != parentName {
+			return nil
+		}
+		count++
+		if count == 1 {
+			match = row
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return match, count, nil
+}
+
+func categoryChildrenSQL(ctx context.Context, tx *sql.Tx, userID string, category map[string]any) ([]map[string]any, error) {
+	var children []map[string]any
+	err := querySpecRows(ctx, tx, categoryProjectionSpec(), userID, "", nil, func(row map[string]any) error {
+		if categoryIsChild(row, category) {
+			children = append(children, row)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return children, nil
+}
+
+// setCategoryParentSQL 是实体写入路径的父分类解析：候选只按同类索引流式查询，
+// 不构造整表 map；语义与 setCategoryParent 相同（后者保留供导入快照校验复用）。
+func setCategoryParentSQL(ctx context.Context, tx *sql.Tx, userID string, category, payload map[string]any, creating bool) error {
+	explicit := creating
+	if _, ok := payload["parent_sync_id"]; ok {
+		explicit = true
+	}
+	if _, ok := payload["parent_name"]; ok {
+		explicit = true
+	}
+	parentID, _ := trimString(category["parentSyncId"])
+	parentName, _ := trimString(category["parentName"])
+	if raw, has := payload["parent_sync_id"]; has {
+		pid, _ := trimString(raw)
+		if pid != "" {
+			parentID = pid
+			parentName = ""
+		} else {
+			parentID = ""
+			if nm, ok := payload["parent_name"]; ok {
+				parentName, _ = trimString(nm)
+			} else {
+				parentName = ""
+			}
+		}
+	} else if raw, has := payload["parent_name"]; has {
+		newName, _ := trimString(raw)
+		if newName != parentName {
+			parentID = ""
+		}
+		parentName = newName
+	}
+	kind := categoryRowKind(category)
+	selfID := stringValue(category["syncId"])
+	if parentID != "" || parentName != "" {
+		match, count, err := findCategoryParentSQL(ctx, tx, userID, selfID, kind, parentID, parentName)
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			if explicit {
+				return validationf("write validation failed: invalid category parent")
+			}
+			return nil
+		}
+		if n, ok := intValue(payload["level"]); ok && n == 1 {
+			return validationf("write validation failed: top-level category cannot have a parent")
+		}
+		category["parentSyncId"] = stringValue(match["syncId"])
+		category["parentName"] = categoryRowName(match)
+		category["level"] = int64(2)
+	} else if explicit {
+		if n, ok := intValue(category["level"]); ok && n == 2 {
+			return validationf("write validation failed: child category requires a parent")
+		}
+		category["parentSyncId"] = nil
+		category["parentName"] = nil
+	}
+	return nil
 }
 
 func emitUserEntityUpsert(ctx context.Context, tx *sql.Tx, userID, entityType, syncID string, payload map[string]any, deviceID string, now time.Time) (int64, error) {
@@ -529,12 +781,12 @@ func (e *Engine) CreateAccount(ctx context.Context, sc Scope, payload map[string
 			if n := len([]rune(name)); n > 255 {
 				return nil, validationf("write validation failed: name is too long")
 			}
-			rows, err := loadSpecRows(ctx, tx, accountProjectionSpec(), sc.UserID)
+			dup, err := accountNameDuplicate(ctx, tx, sc.UserID, name, "")
 			if err != nil {
 				return nil, err
 			}
-			if err := validateAccountNameUnique(rows, name, ""); err != nil {
-				return nil, err
+			if dup {
+				return nil, validationf("write validation failed: duplicated account name")
 			}
 			accountID := newSyncID("acc")
 			item := map[string]any{"syncId": accountID}
@@ -573,20 +825,12 @@ func (e *Engine) UpdateAccount(ctx context.Context, sc Scope, accountID string, 
 		strictBase:       true,
 		newResult:        func() replayable { return &CommitMeta{} },
 		run: func(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, now time.Time) (replayable, error) {
-			rows, err := loadSpecRows(ctx, tx, accountProjectionSpec(), sc.UserID)
+			item, found, err := loadEntityForMutation(ctx, tx, accountProjectionSpec(), sc.UserID, accountID, "acc")
 			if err != nil {
 				return nil, err
 			}
-			before := make([]string, len(rows))
-			for i, row := range rows {
-				before[i] = stringValue(row["syncId"])
-			}
-			idx, item, found := findBySyncID(rows, accountID, "acc")
 			if !found {
 				return nil, &NotFoundError{Message: "Entity not found"}
-			}
-			if err := adoptLegacyEntitySyncID(ctx, tx, "user_account_projection", "user_id", sc.UserID, "account", before[idx], accountID); err != nil {
-				return nil, err
 			}
 			oldName, _ := trimString(item["name"])
 			if v, ok := payload["name"]; ok {
@@ -597,8 +841,12 @@ func (e *Engine) UpdateAccount(ctx context.Context, sc Scope, accountID string, 
 				if n := len([]rune(name)); n > 255 {
 					return nil, validationf("write validation failed: name is too long")
 				}
-				if err := validateAccountNameUnique(rows, name, accountID); err != nil {
+				dup, err := accountNameDuplicate(ctx, tx, sc.UserID, name, accountID)
+				if err != nil {
 					return nil, err
+				}
+				if dup {
+					return nil, validationf("write validation failed: duplicated account name")
 				}
 			}
 			if err := buildAccountFields(item, payload, false); err != nil {
@@ -648,20 +896,12 @@ func (e *Engine) DeleteAccount(ctx context.Context, sc Scope, accountID string) 
 		strictBase:       true,
 		newResult:        func() replayable { return &CommitMeta{} },
 		run: func(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, now time.Time) (replayable, error) {
-			rows, err := loadSpecRows(ctx, tx, accountProjectionSpec(), sc.UserID)
+			row, found, err := loadEntityForMutation(ctx, tx, accountProjectionSpec(), sc.UserID, accountID, "acc")
 			if err != nil {
-				return nil, &UnexpectedError{Err: err}
+				return nil, err
 			}
-			before := make([]string, len(rows))
-			for i, row := range rows {
-				before[i] = stringValue(row["syncId"])
-			}
-			idx, row, found := findBySyncID(rows, accountID, "acc")
 			if !found {
 				return nil, &NotFoundError{Message: "Entity not found"}
-			}
-			if err := adoptLegacyEntitySyncID(ctx, tx, "user_account_projection", "user_id", sc.UserID, "account", before[idx], accountID); err != nil {
-				return nil, err
 			}
 			oldName, _ := trimString(row["name"])
 			linked := 0
@@ -918,12 +1158,12 @@ func (e *Engine) CreateCategory(ctx context.Context, sc Scope, payload map[strin
 					return nil, err
 				}
 			}
-			rows, err := loadSpecRows(ctx, tx, categoryProjectionSpec(), sc.UserID)
+			dup, err := categoryNameKindDuplicate(ctx, tx, sc.UserID, name, kind, "")
 			if err != nil {
 				return nil, err
 			}
-			if err := validateCategoryNameKindUnique(rows, name, kind, ""); err != nil {
-				return nil, err
+			if dup {
+				return nil, validationf("write validation failed: duplicated category")
 			}
 			categoryID := newSyncID("cat")
 			item := map[string]any{
@@ -940,7 +1180,7 @@ func (e *Engine) CreateCategory(ctx context.Context, sc Scope, payload map[strin
 				"parentSyncId":    nil,
 				"parentName":      nil,
 			}
-			if err := setCategoryParent(rows, item, payload, true); err != nil {
+			if err := setCategoryParentSQL(ctx, tx, sc.UserID, item, payload, true); err != nil {
 				return nil, err
 			}
 			// Material 分类缺省 icon 时按名称补默认图标；custom/community 不覆盖。
@@ -977,28 +1217,18 @@ func (e *Engine) UpdateCategory(ctx context.Context, sc Scope, categoryID string
 		strictBase:       true,
 		newResult:        func() replayable { return &CommitMeta{} },
 		run: func(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, now time.Time) (replayable, error) {
-			rows, err := loadSpecRows(ctx, tx, categoryProjectionSpec(), sc.UserID)
+			item, found, err := loadEntityForMutation(ctx, tx, categoryProjectionSpec(), sc.UserID, categoryID, "cat")
 			if err != nil {
 				return nil, err
 			}
-			before := make([]string, len(rows))
-			for i, row := range rows {
-				before[i] = stringValue(row["syncId"])
-			}
-			idx, item, found := findBySyncID(rows, categoryID, "cat")
 			if !found {
 				return nil, &NotFoundError{Message: "Entity not found"}
 			}
-			if err := adoptLegacyEntitySyncID(ctx, tx, "user_category_projection", "user_id", sc.UserID, "category", before[idx], categoryID); err != nil {
-				return nil, err
-			}
 			oldName := categoryRowName(item)
 			oldKind := categoryRowKind(item)
-			children := make([]map[string]any, 0)
-			for _, row := range rows {
-				if categoryIsChild(row, item) {
-					children = append(children, row)
-				}
+			children, err := categoryChildrenSQL(ctx, tx, sc.UserID, item)
+			if err != nil {
+				return nil, err
 			}
 			if len(children) > 0 {
 				reject := false
@@ -1054,7 +1284,7 @@ func (e *Engine) UpdateCategory(ctx context.Context, sc Scope, categoryID string
 					}
 				}
 			}
-			if err := setCategoryParent(rows, item, payload, false); err != nil {
+			if err := setCategoryParentSQL(ctx, tx, sc.UserID, item, payload, false); err != nil {
 				return nil, err
 			}
 			// 改名/显式清空 icon/切回 material 时都要在发出事件前补齐，保证 wire
@@ -1062,8 +1292,12 @@ func (e *Engine) UpdateCategory(ctx context.Context, sc Scope, categoryID string
 			item = EnsureMaterialCategoryIcon(item)
 			newName := categoryRowName(item)
 			newKind := categoryRowKind(item)
-			if err := validateCategoryNameKindUnique(rows, newName, newKind, categoryID); err != nil {
+			dup, err := categoryNameKindDuplicate(ctx, tx, sc.UserID, newName, newKind, categoryID)
+			if err != nil {
 				return nil, err
+			}
+			if dup {
+				return nil, validationf("write validation failed: duplicated category")
 			}
 
 			var affectedTx []txRef
@@ -1127,27 +1361,18 @@ func (e *Engine) DeleteCategory(ctx context.Context, sc Scope, categoryID string
 		strictBase:       true,
 		newResult:        func() replayable { return &CommitMeta{} },
 		run: func(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, now time.Time) (replayable, error) {
-			rows, err := loadSpecRows(ctx, tx, categoryProjectionSpec(), sc.UserID)
+			item, found, err := loadEntityForMutation(ctx, tx, categoryProjectionSpec(), sc.UserID, categoryID, "cat")
 			if err != nil {
 				return nil, err
 			}
-			before := make([]string, len(rows))
-			for i, row := range rows {
-				before[i] = stringValue(row["syncId"])
-			}
-			idx, item, found := findBySyncID(rows, categoryID, "cat")
 			if !found {
 				return nil, &NotFoundError{Message: "Entity not found"}
 			}
-			if err := adoptLegacyEntitySyncID(ctx, tx, "user_category_projection", "user_id", sc.UserID, "category", before[idx], categoryID); err != nil {
+			children, err := categoryChildrenSQL(ctx, tx, sc.UserID, item)
+			if err != nil {
 				return nil, err
 			}
-			childCount := 0
-			for _, row := range rows {
-				if categoryIsChild(row, item) {
-					childCount++
-				}
-			}
+			childCount := len(children)
 			if childCount > 0 {
 				return nil, validationf("write validation failed: category has %d child categories", childCount)
 			}
@@ -1224,25 +1449,33 @@ func (e *Engine) CreateBudget(ctx context.Context, sc Scope, payload map[string]
 				categoryID = s
 			}
 			period := normalizeBudgetPeriod(payload["period"])
-			rows, err := loadSpecRows(ctx, tx, budgetProjectionSpec(), ledger.ID)
-			if err != nil {
-				return nil, err
-			}
 			if btype == "total" {
-				for _, row := range rows {
-					if normalizeBudgetType(row["type"]) == "total" {
-						return nil, validationf("write validation failed: total budget already exists")
-					}
+				var one int
+				err := tx.QueryRowContext(ctx, `
+					SELECT 1 FROM read_budget_projection
+					WHERE ledger_id = ? AND LOWER(TRIM(COALESCE(budget_type, ''))) <> 'category'
+					LIMIT 1`, ledger.ID).Scan(&one)
+				if err == nil {
+					return nil, validationf("write validation failed: total budget already exists")
+				}
+				if !errors.Is(err, sql.ErrNoRows) {
+					return nil, &UnexpectedError{Err: fmt.Errorf("查总预算：%w", err)}
 				}
 			} else {
 				if categoryID == "" {
 					return nil, validationf("write validation failed: category budget requires category_id")
 				}
-				for _, row := range rows {
-					existingCat := stringValue(row["categoryId"])
-					if normalizeBudgetType(row["type"]) == "category" && existingCat == categoryID {
-						return nil, validationf("write validation failed: category budget already exists")
-					}
+				var one int
+				err := tx.QueryRowContext(ctx, `
+					SELECT 1 FROM read_budget_projection
+					WHERE ledger_id = ? AND LOWER(TRIM(COALESCE(budget_type, ''))) = 'category'
+					  AND COALESCE(category_sync_id, '') = ?
+					LIMIT 1`, ledger.ID, categoryID).Scan(&one)
+				if err == nil {
+					return nil, validationf("write validation failed: category budget already exists")
+				}
+				if !errors.Is(err, sql.ErrNoRows) {
+					return nil, &UnexpectedError{Err: fmt.Errorf("查分类预算：%w", err)}
 				}
 			}
 			amountRaw := optionalSnapFloat(payload["amount"])

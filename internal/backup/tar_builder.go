@@ -4,12 +4,37 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+const (
+	maxTarEntries      = 1_000_000
+	defaultTarEntryMax = int64(8 << 30)
+	defaultTarTotalMax = int64(64 << 30)
+	diskCheckStep      = int64(32 << 20)
+	diskSafetyMargin   = int64(32 << 20)
+)
+
+type tarExtractLimits struct {
+	maxEntries  int
+	maxEntry    int64
+	maxTotal    int64
+	safetyBytes int64
+}
+
+func defaultTarExtractLimits() tarExtractLimits {
+	return tarExtractLimits{
+		maxEntries:  maxTarEntries,
+		maxEntry:    defaultTarEntryMax,
+		maxTotal:    defaultTarTotalMax,
+		safetyBytes: diskSafetyMargin,
+	}
+}
 
 // HardlinkTree 把 src 目录下的文件硬链接到 dst，返回处理的文件数。
 // 跨文件系统会失败，由调用方回退到 CopyTree。
@@ -199,7 +224,58 @@ func ExtractZip(zipPath, dstDir, passphrase string) error {
 }
 
 // ExtractTarGz 解 tar.gz（过滤绝对路径与 ..）到 dstDir。
+// 解包先写同父目录临时目录，成功后再整体换入；失败不留下半套文件。
 func ExtractTarGz(tarPath, dstDir string) error {
+	return extractTarGzWithLimits(tarPath, dstDir, defaultTarExtractLimits())
+}
+
+func extractTarGzWithLimits(tarPath, dstDir string, limits tarExtractLimits) error {
+	if limits.maxEntries <= 0 || limits.maxEntry <= 0 || limits.maxTotal <= 0 {
+		return errors.New("invalid tar extraction limits")
+	}
+	if info, err := os.Stat(dstDir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("tar destination is not a directory")
+		}
+		entries, err := os.ReadDir(dstDir)
+		if err != nil {
+			return err
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("tar destination is not empty")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	parent := filepath.Dir(dstDir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(parent, ".extract-tar-*")
+	if err != nil {
+		return err
+	}
+	stageReady := false
+	defer func() {
+		if !stageReady {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	if err := extractTarGzInto(tarPath, stage, limits); err != nil {
+		return err
+	}
+	// dstDir 已确认为不存在或空目录；先移除空目录，再整目录 rename。
+	if err := os.Remove(dstDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := renameWithRetry(stage, dstDir); err != nil {
+		return err
+	}
+	stageReady = true
+	return nil
+}
+
+func extractTarGzInto(tarPath, dstDir string, limits tarExtractLimits) error {
 	f, err := os.Open(tarPath)
 	if err != nil {
 		return err
@@ -214,6 +290,12 @@ func ExtractTarGz(tarPath, dstDir string) error {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return err
 	}
+	if ok, free := diskFreeBytes(dstDir); ok && free > 0 && free < limits.safetyBytes {
+		return fmt.Errorf("insufficient disk space for restore extraction: free %d bytes", free)
+	}
+	entryCount := int64(0)
+	totalWritten := int64(0)
+	nextDiskCheck := diskCheckStep
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -226,6 +308,10 @@ func ExtractTarGz(tarPath, dstDir string) error {
 		if name == "" || name == "." {
 			continue
 		}
+		entryCount++
+		if entryCount > int64(limits.maxEntries) {
+			return fmt.Errorf("tar archive exceeds %d entries", limits.maxEntries)
+		}
 		target, err := safeZipTarget(dstDir, name)
 		if err != nil {
 			return err
@@ -235,7 +321,7 @@ func ExtractTarGz(tarPath, dstDir string) error {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
@@ -247,12 +333,38 @@ func ExtractTarGz(tarPath, dstDir string) error {
 			if err != nil {
 				return err
 			}
-			if _, err := io.Copy(out, tr); err != nil {
-				out.Close()
-				return err
+			remaining := limits.maxTotal - totalWritten
+			if remaining <= 0 {
+				_ = out.Close()
+				return fmt.Errorf("tar archive exceeds total extracted size limit")
 			}
-			if err := out.Close(); err != nil {
-				return err
+			entryLimit := min(limits.maxEntry, remaining)
+			copied, copyErr := io.Copy(out, io.LimitReader(tr, entryLimit+1))
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			if copied > entryLimit {
+				if remaining < limits.maxEntry {
+					return fmt.Errorf("tar archive exceeds total extracted size limit")
+				}
+				return fmt.Errorf("tar entry %q exceeds per-entry extraction limit", name)
+			}
+			totalWritten += copied
+			if totalWritten >= nextDiskCheck {
+				if ok, free := diskFreeBytes(dstDir); ok && free > 0 && free < limits.safetyBytes {
+					return fmt.Errorf("insufficient disk space during restore extraction: free %d bytes", free)
+				}
+				nextDiskCheck = totalWritten + diskCheckStep
+			}
+			if copied < int64(hdr.Size) {
+				return fmt.Errorf("tar entry %q is truncated", name)
+			}
+			if copied > int64(hdr.Size) {
+				return fmt.Errorf("tar entry %q exceeds declared size", name)
 			}
 		case tar.TypeSymlink, tar.TypeLink:
 			return errors.New("tar contains unsupported link entry")

@@ -176,7 +176,7 @@ func (s *Service) PrepareWorkspaceCSV(
 	}
 	var export *CSVExport
 	now := s.now()
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledgers, err := s.loadLedgerViewsTx(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -318,7 +318,7 @@ func (e *CSVExport) WriteTo(ctx context.Context, w io.Writer) error {
 		return fmt.Errorf("写 CSV 表头：%w", err)
 	}
 
-	return e.service.db.WithTx(ctx, func(tx *sql.Tx) error {
+	return e.service.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		categoryByUserSync := make(map[string]categoryCSVMeta)
 		if len(e.ledgerIDs) > 0 {
 			catArgs := make([]any, 0, len(e.ledgerIDs))

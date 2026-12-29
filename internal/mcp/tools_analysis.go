@@ -11,6 +11,36 @@ import (
 	"time"
 )
 
+const maxAnalysisGroups = 10000
+
+// tagArraySQL mirrors the decoded tag-id view: only a JSON array contributes
+// tag IDs, and malformed or non-array values are treated as empty.
+const tagArraySQL = `(CASE WHEN json_valid(tag_sync_ids_json)
+	THEN CASE WHEN json_type(tag_sync_ids_json) = 'array' THEN tag_sync_ids_json ELSE '[]' END
+	ELSE '[]' END)`
+
+func tagMembershipSQL(tagID string) (string, []any) {
+	return `EXISTS (SELECT 1 FROM json_each(` + tagArraySQL + `) je WHERE je.value = ?)`, []any{tagID}
+}
+
+func tagsPresentSQL(tagIDs []string) (string, []any) {
+	args := make([]any, 0, len(tagIDs)+1)
+	for _, id := range tagIDs {
+		args = append(args, id)
+	}
+	args = append(args, len(tagIDs))
+	return `(SELECT COUNT(DISTINCT je.value) FROM json_each(` + tagArraySQL + `) je
+		WHERE je.value IN (` + placeholders(len(tagIDs)) + `)) = ?`, args
+}
+
+func nullableFloatPtr(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	f := v.Float64
+	return &f
+}
+
 func strconvParseFloat(s string) (float64, error) {
 	return strconv.ParseFloat(strings.TrimSpace(s), 64)
 }
@@ -210,46 +240,60 @@ func (s *Service) toolAnalyzeTransactions(ctx context.Context, call *ToolCall) (
 		if !criteria.IncludeExcluded {
 			where = append(where, "exclude_from_stats = 0")
 		}
-		rows, err := queryTxRows(ctx, s.db(), "SELECT "+txColumns+" FROM read_tx_projection WHERE "+
-			strings.Join(where, " AND ")+" ORDER BY happened_at ASC, sync_id ASC", params...)
+		if len(criteria.TagIDs) > 0 {
+			cond, targs := tagsPresentSQL(criteria.TagIDs)
+			where = append(where, cond)
+			params = append(params, targs...)
+		}
+		rows, err := s.db().QueryContext(ctx, `SELECT sync_id, tx_type, amount, native_amount, currency_code,
+			from_account_sync_id, happened_at, category_sync_id, category_name, account_sync_id,
+			tag_sync_ids_json, created_by_user_id
+			FROM read_tx_projection WHERE `+strings.Join(where, " AND ")+` ORDER BY happened_at ASC, sync_id ASC`, params...)
 		if err != nil {
 			return nil, err
 		}
-		if len(criteria.TagIDs) > 0 {
-			want := map[string]bool{}
-			for _, id := range criteria.TagIDs {
-				want[id] = true
-			}
-			filtered := rows[:0]
-			for _, row := range rows {
-				have := map[string]bool{}
-				for _, raw := range parseTagIDsJSON(row.TagSyncIDsJSON) {
-					if id, ok := raw.(string); ok {
-						have[id] = true
-					}
-				}
-				ok := true
-				for id := range want {
-					if !have[id] {
-						ok = false
-						break
-					}
-				}
-				if ok {
-					filtered = append(filtered, row)
-				}
-			}
-			rows = filtered
-		}
+		defer rows.Close()
 		totals := map[string]any{
 			"income": 0.0, "expense": 0.0, "transfer": 0.0,
-			"transaction_count": len(rows), "transfer_by_currency": map[string]any{},
+			"transaction_count": 0, "transfer_by_currency": map[string]any{},
 		}
 		totalIncome, totalExpense, totalTransfer := 0.0, 0.0, 0.0
 		totalTransferByCurrency := map[string]float64{}
 		groups := map[string]map[string]any{}
 		var first, last any
-		for _, row := range rows {
+		type analysisRow struct {
+			SyncID, TxType                string
+			Amount                        float64
+			NativeAmount                  *float64
+			CurrencyCode                  *string
+			FromAccountSyncID             *string
+			HappenedAt                    time.Time
+			CategorySyncID, CategoryName  *string
+			AccountSyncID, TagSyncIDsJSON *string
+			CreatedByUserID               *string
+		}
+		for rows.Next() {
+			var (
+				row                                             analysisRow
+				native                                          sql.NullFloat64
+				currency, fromAccount, categoryID, categoryName sql.NullString
+				accountID, tagIDs, createdBy                    sql.NullString
+				happened                                        string
+			)
+			if err := rows.Scan(&row.SyncID, &row.TxType, &row.Amount, &native, &currency, &fromAccount,
+				&happened, &categoryID, &categoryName, &accountID, &tagIDs, &createdBy); err != nil {
+				return nil, err
+			}
+			row.NativeAmount = nullableFloatPtr(native)
+			row.CurrencyCode = nullStr(currency)
+			row.FromAccountSyncID = nullStr(fromAccount)
+			row.HappenedAt, _ = parseStoredTime(happened)
+			row.CategorySyncID = nullStr(categoryID)
+			row.CategoryName = nullStr(categoryName)
+			row.AccountSyncID = nullStr(accountID)
+			row.TagSyncIDsJSON = nullStr(tagIDs)
+			row.CreatedByUserID = nullStr(createdBy)
+			totals["transaction_count"] = totals["transaction_count"].(int) + 1
 			amount := row.Amount
 			if row.NativeAmount != nil {
 				amount = *row.NativeAmount
@@ -330,6 +374,9 @@ func (s *Service) toolAnalyzeTransactions(ctx context.Context, call *ToolCall) (
 			for _, key := range keys {
 				slot, ok := groups[key]
 				if !ok {
+					if len(groups) >= maxAnalysisGroups {
+						return nil, ValueError("Analysis produced more than %d groups; narrow the date range or choose a coarser group_by", maxAnalysisGroups)
+					}
 					slot = map[string]any{
 						"key": key, "income": 0.0, "expense": 0.0, "transfer": 0.0,
 						"transfer_by_currency": map[string]any{}, "transaction_count": 0,
@@ -359,6 +406,9 @@ func (s *Service) toolAnalyzeTransactions(ctx context.Context, call *ToolCall) (
 					slot["sample_sync_ids"] = append(samples, row.SyncID)
 				}
 			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
 		}
 		totals["income"] = totalIncome
 		totals["expense"] = totalExpense

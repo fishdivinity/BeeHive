@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +26,11 @@ type StoreProvider interface {
 
 // GCLoop 是到期 pending 附件清理的后台循环，实现 app.Component。
 type GCLoop struct {
-	st       *store.Store
-	provider StoreProvider
-	clock    func() time.Time
-	logger   *slog.Logger
+	st          *store.Store
+	provider    StoreProvider
+	clock       func() time.Time
+	logger      *slog.Logger
+	storageRoot string
 
 	batchLimit      int
 	successInterval time.Duration
@@ -93,12 +93,22 @@ func WithGCLoopRunner(run func(ctx context.Context, st *store.Store, now time.Ti
 	}
 }
 
+// WithGCLoopStorageRoot 注入到期 GC 的附件存储根；到期行的物理 unlink 只允许落在根内。
+func WithGCLoopStorageRoot(root string) GCLoopOption {
+	return func(g *GCLoop) {
+		// An explicitly supplied option opts into root containment; an empty
+		// configured directory resolves to the same default as attachment storage.
+		g.storageRoot = ResolveStorageRoot(root)
+	}
+}
+
 // NewGCLoop 用已打开的 store 构造后台 GC 部件。
 func NewGCLoop(st *store.Store, opts ...GCLoopOption) *GCLoop {
 	g := &GCLoop{
 		st:              st,
 		clock:           time.Now,
 		logger:          loggingring.Named(slog.Default(), loggingring.NameAttachments),
+		storageRoot:     ResolveStorageRoot(""),
 		batchLimit:      DefaultGCBatchLimit,
 		successInterval: DefaultGCSuccessWait,
 		idleInterval:    DefaultGCIdleWait,
@@ -135,7 +145,7 @@ func (g *GCLoop) runOnce(ctx context.Context, st *store.Store) (int, error) {
 	if g.runner != nil {
 		return g.runner(ctx, st, g.clock().UTC(), g.batchLimit, g.logger)
 	}
-	return ExpirePendingAttachmentGC(ctx, st, g.clock().UTC(), g.batchLimit, g.logger)
+	return ExpirePendingAttachmentGC(ctx, st, g.clock().UTC(), g.batchLimit, g.logger, g.storageRoot)
 }
 
 // RunOnce 同步执行一批到期清理（测试与运维用）。
@@ -215,6 +225,3 @@ func (g *GCLoop) Close(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-
-// Placeholder 保持 strings 在后续选项扩展时可用。
-var _ = strings.TrimSpace

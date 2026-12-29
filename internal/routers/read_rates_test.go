@@ -132,11 +132,16 @@ func TestReadHTTPExchangeRatesProxyDisabled(t *testing.T) {
 		t.Fatalf("proxy=false 不应访问上游，调用 %d 次", calls.Load())
 	}
 
-	// 开启但未注入 provider 同样按 disabled 处理。
+	// Read 路由自身未注入 provider 时仍按 disabled 处理（Build 会为生产组合
+	// 自动接入 RateProxy，所以这里直接构造只挂 read 的应用验证路由行为）。
 	env := newReadTestEnvWith(t, func(cfg *config.Config) {
 		cfg.ExchangeRateProxyEnabled = true
 	}, nil)
-	noProvider := buildRatesTestApp(t, env, nil)
+	injected, err := NewRead(env.auth, env.svc)
+	if err != nil {
+		t.Fatalf("NewRead without provider: %v", err)
+	}
+	noProvider := mountReadOnlyApp(t, env, injected)
 	user := registerUser(t, noProvider, "rates-no-provider@example.com", "web")
 	token = readStringField(user, "access_token")
 	status, parsed, raw = readJSON(t, noProvider, "/api/v1/read/exchange-rates?base=USD", bearer(token))
@@ -369,7 +374,11 @@ func TestReadHTTPExchangeRatesUpstreamFailureAndStale(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	env, app, token := newRatesRouterEnv(t, true, upstream.URL, "rates-failure@example.com")
+	var env *readTestEnv
+	var app *fiber.App
+	var token string
+	env, app, token = newRatesRouterEnv(t, true, upstream.URL, "rates-failure@example.com",
+		rates.WithProxyClock(func() time.Time { return env.now }))
 	headers := bearer(token)
 	status, parsed, raw := readJSON(t, app, "/api/v1/read/exchange-rates?base=USD", headers)
 	if status != http.StatusServiceUnavailable {
@@ -380,12 +389,13 @@ func TestReadHTTPExchangeRatesUpstreamFailureAndStale(t *testing.T) {
 		t.Fatalf("503 detail = %q", detail)
 	}
 	status, _, raw = readJSON(t, app, "/api/v1/read/exchange-rates?base=USD", headers)
-	if status != http.StatusServiceUnavailable || calls.Load() != 2 {
-		t.Fatalf("无负缓存 = %d calls=%d %s", status, calls.Load(), raw)
+	if status != http.StatusServiceUnavailable || calls.Load() != 1 {
+		t.Fatalf("负缓存窗口内不应重打上游 = %d calls=%d %s", status, calls.Load(), raw)
 	}
 
 	oldFetched := env.now.Add(-13 * time.Hour)
 	seedRouterRatesCache(t, env, "USD", "2026-06-01", "old-source", `{"CNY":"7.1"}`, oldFetched)
+	env.now = env.now.Add(11 * time.Second)
 	for i := range 2 {
 		status, parsed, raw = readJSON(t, app, "/api/v1/read/exchange-rates?base=USD", headers)
 		if status != http.StatusOK {
@@ -401,8 +411,8 @@ func TestReadHTTPExchangeRatesUpstreamFailureAndStale(t *testing.T) {
 			t.Fatalf("第 %d 次 stale rates = %v", i+1, parsed["rates"])
 		}
 	}
-	if calls.Load() != 4 {
-		t.Fatalf("stale 也应每次重打上游：calls=%d", calls.Load())
+	if calls.Load() != 2 {
+		t.Fatalf("负缓存过期后才应重打上游，窗口内复用失败结果：calls=%d", calls.Load())
 	}
 	rateDate, source, payload, fetchedAt, found := routerRatesCacheRow(t, env, "USD")
 	if !found || rateDate != "2026-06-01" || source != "old-source" ||

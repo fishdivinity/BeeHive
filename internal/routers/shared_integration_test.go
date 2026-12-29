@@ -63,6 +63,7 @@ func sharedTestConfig(t *testing.T) *config.Config {
 		BackupStagingDir:          filepath.Join(root, "backup-staging"),
 		RestoreDir:                filepath.Join(root, "restore"),
 		InviteShareOrigin:         "",
+		AIPrivateNetworkAllowlist: "127.0.0.1/32,::1/128",
 		ExchangeRateCacheTTLHours: 12,
 	}
 }
@@ -346,9 +347,6 @@ func (e *sharedTestEnv) ledgerInternalID(ledgerID, ownerID string) string {
 	}
 	return id
 }
-
-//go:fix inline
-func sharedPtr(v string) *string { return new(v) }
 
 func (e *sharedTestEnv) setProfile(userID string, displayName, avatarFileID *string, avatarVersion int) {
 	e.t.Helper()
@@ -1425,9 +1423,6 @@ func TestSharedResourcesHTTP(t *testing.T) {
 }
 
 // ---- member-stats ----
-
-//go:fix inline
-func sharedFloatPtr(v float64) *float64 { return new(v) }
 
 func TestSharedMemberStatsHTTP(t *testing.T) {
 	env := newSharedTestEnv(t, nil)

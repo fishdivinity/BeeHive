@@ -14,13 +14,19 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/fishdivinity/beehive/internal/netguard"
 )
 
 const (
-	requiredKeyModel    = "model"
-	requiredKeyMessages = "messages"
-	requiredKeyStream   = "stream"
-	maxParamStrips      = 3
+	requiredKeyModel         = "model"
+	requiredKeyMessages      = "messages"
+	requiredKeyStream        = "stream"
+	maxParamStrips           = 3
+	maxProviderResponseBytes = 8 << 20
+	maxProviderErrorBytes    = 64 << 10
+	maxProviderStreamBytes   = 32 << 20
+	maxProviderSSELineBytes  = 4 << 20
 )
 
 var requiredChatKeys = map[string]struct{}{
@@ -34,9 +40,21 @@ var (
 	firstObjectRe = regexp.MustCompile(`(?s)\{.*\}`)
 )
 
-// NewHTTPClient 构造 provider/embedding 用的默认 HTTP client：
-// 不跟随重定向（httpx 默认 follow_redirects=False）；超时由每次调用显式控制。
-func NewHTTPClient(verifySSL bool) *http.Client {
+// NewHTTPClient 构造用户可控 AI provider 用的 HTTP client：
+// 不跟随重定向、不使用环境代理，并在拨号时校验目标地址是否符合白名单。
+// 默认只允许公网目标；本地模型等私网地址必须由调用方显式传入允许列表。
+func NewHTTPClient(verifySSL bool, allowlists ...string) *http.Client {
+	policy, err := netguard.ParseAllowlist(strings.Join(allowlists, ","))
+	if err != nil {
+		// 配置校验应已拒绝非法白名单；这里失败时按空列表继续，保持默认拒绝私网。
+		policy = &netguard.Policy{}
+	}
+	return policy.HTTPClient(verifySSL)
+}
+
+// newEmbeddingHTTPClient 供部署方配置的 embedding 地址使用；该地址不是
+// 普通用户可控输入，因此不受 provider 私网白名单约束，但仍不跟随重定向。
+func newEmbeddingHTTPClient(verifySSL bool) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if !verifySSL {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 对应 AI_HTTP_VERIFY_SSL=false
@@ -58,6 +76,12 @@ type transportNetworkError struct{ err error }
 
 func (e *transportNetworkError) Error() string { return e.err.Error() }
 func (e *transportNetworkError) Unwrap() error { return e.err }
+
+type transportResponseTooLargeError struct{}
+
+func (*transportResponseTooLargeError) Error() string { return "provider response too large" }
+
+var errProviderStreamTooLarge = errors.New("provider stream too large")
 
 func isTimeoutError(err error) bool {
 	if _, ok := errors.AsType[*transportTimeoutError](err); ok {
@@ -105,12 +129,15 @@ func doPostRaw(ctx context.Context, client *http.Client, url string, headers map
 		return nil, &transportNetworkError{err: err}
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponseBytes+1))
 	if err != nil {
 		if isTimeoutError(err) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return nil, &transportTimeoutError{err: err}
 		}
 		return nil, &transportNetworkError{err: err}
+	}
+	if len(raw) > maxProviderResponseBytes {
+		return nil, &transportResponseTooLargeError{}
 	}
 	return &HTTPResult{StatusCode: resp.StatusCode, Body: raw, Header: resp.Header}, nil
 }
@@ -322,11 +349,18 @@ func CallChatJSON(ctx context.Context, cfg *ChatProviderConfig, messages []ChatM
 				}
 				return nil, lastErr
 			}
-			return nil, &ChatProviderError{Message: fmt.Sprintf("network error: %s", err.Error())}
+			if _, ok := errors.AsType[*transportResponseTooLargeError](err); ok {
+				return nil, &ChatProviderError{Message: fmt.Sprintf("provider %s response too large", cfg.ProviderID)}
+			}
+			message := fmt.Sprintf("provider %s network error", cfg.ProviderID)
+			if errors.Is(err, netguard.ErrBlocked) {
+				message = fmt.Sprintf("provider %s target is not allowed by network policy", cfg.ProviderID)
+			}
+			return nil, &ChatProviderError{Message: message}
 		}
 		if resp.StatusCode >= 400 {
 			return nil, &ChatProviderError{Message: fmt.Sprintf(
-				"provider %s returned %d: %s", cfg.ProviderID, resp.StatusCode, truncRunes(resp.Text(), 200))}
+				"provider %s returned HTTP %d", cfg.ProviderID, resp.StatusCode)}
 		}
 		parsedResp, err := ParseJSONValue(resp.Text())
 		if err != nil {
@@ -387,17 +421,21 @@ func StreamChatCompletion(ctx context.Context, cfg *ChatProviderConfig, messages
 	for iter := 0; iter <= maxParamStrips; iter++ {
 		resp, cancel, err := startStream(ctx, client, url, headers, attemptPayload, timeout)
 		if err != nil {
-			return &ChatProviderError{Message: fmt.Sprintf("network error: %s", err.Error())}
+			message := fmt.Sprintf("provider %s network error", cfg.ProviderID)
+			if errors.Is(err, netguard.ErrBlocked) {
+				message = fmt.Sprintf("provider %s target is not allowed by network policy", cfg.ProviderID)
+			}
+			return &ChatProviderError{Message: message}
 		}
 		if resp.StatusCode >= 400 {
-			raw, _ := io.ReadAll(resp.Body)
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderErrorBytes))
 			resp.Body.Close()
 			cancel()
 			body := string(raw)
 			param := RejectedParam(attemptPayload, resp.StatusCode, body)
 			if param == "" {
 				return &ChatProviderError{Message: fmt.Sprintf(
-					"provider %s returned %d: %s", cfg.ProviderID, resp.StatusCode, truncRunes(body, 200))}
+					"provider %s returned HTTP %d", cfg.ProviderID, resp.StatusCode)}
 			}
 			attemptPayload = attemptPayload.Without(param)
 			continue
@@ -429,10 +467,18 @@ func startStream(ctx context.Context, client *http.Client, url string, headers m
 		resp *http.Response
 		err  error
 	}
-	ch := make(chan result, 1)
+	ch := make(chan result)
+	abandon := make(chan struct{})
 	go func() {
 		resp, err := client.Do(req)
-		ch <- result{resp: resp, err: err}
+		res := result{resp: resp, err: err}
+		select {
+		case ch <- res:
+		case <-abandon:
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+		}
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -448,9 +494,11 @@ func startStream(ctx context.Context, client *http.Client, url string, headers m
 		return r.resp, cancel, nil
 	case <-timer.C:
 		cancel()
+		close(abandon)
 		return nil, nil, &transportTimeoutError{err: errors.New("timed out waiting for response headers")}
 	case <-ctx.Done():
 		cancel()
+		close(abandon)
 		return nil, nil, &transportNetworkError{err: ctx.Err()}
 	}
 }
@@ -463,10 +511,13 @@ func readSSEStream(ctx context.Context, resp *http.Response, cancel context.Canc
 	}
 	lines := make(chan lineMsg)
 	stopReader := make(chan struct{})
+	readerDone := make(chan struct{})
 	go func() {
+		defer close(readerDone)
 		defer close(lines)
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
+		limited := &io.LimitedReader{R: resp.Body, N: maxProviderStreamBytes + 1}
+		scanner := bufio.NewScanner(limited)
+		scanner.Buffer(make([]byte, 64*1024), maxProviderSSELineBytes)
 		for scanner.Scan() {
 			select {
 			case lines <- lineMsg{line: scanner.Text()}:
@@ -475,6 +526,9 @@ func readSSEStream(ctx context.Context, resp *http.Response, cancel context.Canc
 			}
 		}
 		err := scanner.Err()
+		if err == nil && limited.N == 0 {
+			err = errProviderStreamTooLarge
+		}
 		select {
 		case lines <- lineMsg{err: err, done: true}:
 		case <-stopReader:
@@ -483,7 +537,8 @@ func readSSEStream(ctx context.Context, resp *http.Response, cancel context.Canc
 	defer func() {
 		close(stopReader)
 		cancel()
-		resp.Body.Close()
+		_ = resp.Body.Close()
+		<-readerDone
 	}()
 
 	timer := time.NewTimer(timeout)
@@ -582,7 +637,10 @@ loop:
 		return &ChatProviderError{Message: "network error: read timed out"}
 	}
 	if readErr != nil {
-		return &ChatProviderError{Message: fmt.Sprintf("network error: %s", readErr.Error())}
+		if errors.Is(readErr, errProviderStreamTooLarge) || errors.Is(readErr, bufio.ErrTooLong) {
+			return &ChatProviderError{Message: "provider response too large"}
+		}
+		return &ChatProviderError{Message: "network error: read failed"}
 	}
 	_ = finished
 	return nil

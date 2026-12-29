@@ -300,7 +300,7 @@ func (s *Service) runPrepareRestore(ctx context.Context, userID string, runID in
 		runStatus         string
 		backupFilenameRaw sql.NullString
 	)
-	err := s.st.DB().QueryRowContext(ctx, `SELECT user_id, status, backup_filename FROM backup_runs WHERE id = ?`, runID).
+	err := s.st.ReadDB().QueryRowContext(ctx, `SELECT user_id, status, backup_filename FROM backup_runs WHERE id = ?`, runID).
 		Scan(&ownerID, &runStatus, &backupFilenameRaw)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && ownerID != userID) {
 		fail(fmt.Errorf("run %d not found", runID))
@@ -320,7 +320,7 @@ func (s *Service) runPrepareRestore(ctx context.Context, userID string, runID in
 	}
 	// 找第一个 succeeded target。
 	var target restoreTargetRow
-	err = s.st.DB().QueryRowContext(ctx, `SELECT remote_id FROM backup_run_targets
+	err = s.st.ReadDB().QueryRowContext(ctx, `SELECT remote_id FROM backup_run_targets
 		WHERE run_id = ? AND status = 'succeeded' ORDER BY id ASC LIMIT 1`, runID).Scan(&target.remoteID)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(errors.New("no succeeded target found for this run"))
@@ -330,7 +330,7 @@ func (s *Service) runPrepareRestore(ctx context.Context, userID string, runID in
 		fail(err)
 		return
 	}
-	remote, err := s.remoteByID(ctx, s.st.DB(), target.remoteID)
+	remote, err := s.remoteByID(ctx, s.st.ReadDB(), target.remoteID)
 	if err != nil {
 		fail(err)
 		return
@@ -339,24 +339,36 @@ func (s *Service) runPrepareRestore(ctx context.Context, userID string, runID in
 		fail(fmt.Errorf("remote %d no longer exists", target.remoteID))
 		return
 	}
-	isEncrypted := remote.Encrypted
-	baseLabel := backupFilenameRaw.String
+	rawFilename := strings.TrimSpace(backupFilenameRaw.String)
+	baseLabel := rawFilename
 	for _, suffix := range []string{".tar.gz.age", ".tar.gz", ".zip"} {
 		if strings.HasSuffix(baseLabel, suffix) {
 			baseLabel = baseLabel[:len(baseLabel)-len(suffix)]
 			break
 		}
 	}
-	actualFilename := baseLabel + ".tar.gz"
-	if isEncrypted {
-		actualFilename = baseLabel + ".zip"
+	candidates := make([]string, 0, 2)
+	for _, candidate := range []string{rawFilename, baseLabel + ".tar.gz", baseLabel + ".zip"} {
+		if candidate == "" {
+			continue
+		}
+		seen := false
+		for _, existing := range candidates {
+			if existing == candidate {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			candidates = append(candidates, candidate)
+		}
 	}
 	rid := remote.ID
 	ridVal := rid
 	rname := remote.Name
 	st.SourceRemoteID = &ridVal
 	st.SourceRemoteName = &rname
-	st.BackupFilename = &actualFilename
+	st.BackupFilename = &rawFilename
 	s.writeRestoreStatus(runID, st)
 	push(map[string]any{"type": "restore_progress", "phase": "downloading"})
 
@@ -365,12 +377,6 @@ func (s *Service) runPrepareRestore(ctx context.Context, userID string, runID in
 		fail(err)
 		return
 	}
-	downloadedName := "raw.tar.gz"
-	if isEncrypted {
-		downloadedName = "raw.zip"
-	}
-	downloaded := filepath.Join(rdir, downloadedName)
-
 	// 进度回调：bytes（rclone 统计）— 对齐上游重写 status 与推送。
 	onProgress := func(p Progress) {
 		transferred := p.BytesTransferred
@@ -385,9 +391,31 @@ func (s *Service) runPrepareRestore(ctx context.Context, userID string, runID in
 			"bytesTransferred": p.BytesTransferred, "bytesTotal": p.BytesTotal, "speed": p.Speed,
 		})
 	}
-	rc, logText := s.rclone.CopyTo(ctx, RemotePath(remote, actualFilename), downloaded, onProgress, 0)
-	if rc != 0 {
-		fail(fmt.Errorf("rclone copy failed: %s", lastRunes(logText, 500)))
+	var (
+		actualFilename string
+		downloaded     string
+		isEncrypted    bool
+		lastLog        string
+	)
+	for i, candidate := range candidates {
+		downloadedName := "raw.tar.gz"
+		if strings.HasSuffix(candidate, ".zip") {
+			downloadedName = "raw.zip"
+		}
+		target := filepath.Join(rdir, fmt.Sprintf("%d-%s", i, downloadedName))
+		rc, logText := s.rclone.CopyTo(ctx, RemotePath(remote, candidate), target, onProgress, 0)
+		if rc == 0 {
+			actualFilename = candidate
+			downloaded = target
+			isEncrypted = strings.HasSuffix(candidate, ".zip")
+			st.BackupFilename = &actualFilename
+			s.writeRestoreStatus(runID, st)
+			break
+		}
+		lastLog = logText
+	}
+	if actualFilename == "" {
+		fail(fmt.Errorf("rclone copy failed: %s", lastRunes(lastLog, 500)))
 		return
 	}
 	if stat, err := os.Stat(downloaded); err == nil {

@@ -176,105 +176,133 @@ func BuildAnalyticsInRange(in AnalyticsInput, rr AnalyticsRange) (WorkspaceAnaly
 	return buildAnalyticsResolved(in, rr, scope, metric)
 }
 
-func buildAnalyticsResolved(in AnalyticsInput, rr AnalyticsRange, scope, metric string) (WorkspaceAnalyticsOut, error) {
-	monthStartDay := ClampMonthStartDay(rr.MonthStartDay)
-	loc := time.FixedZone("local", in.TZOffsetMinutes*60)
-	seriesAcc := make(map[string]*WorkspaceAnalyticsSeriesItemOut)
-	type catAcc struct {
-		income  float64
-		expense float64
-		count   int
-	}
-	categoryMap := make(map[string]*catAcc)
-	categoryByBucket := make(map[string]map[string]float64)
-	distinctDays := make(map[string]struct{})
+type analyticsCategoryAcc struct {
+	income  float64
+	expense float64
+	count   int
+}
 
-	var (
-		transactionCount int
-		incomeTotal      float64
-		expenseTotal     float64
-		firstTxAt        *time.Time
-		lastTxAt         *time.Time
-	)
-	for _, tx := range in.Transactions {
-		if tx.ExcludeFromStats {
-			continue
-		}
-		happened := tx.HappenedAt.UTC()
-		if rr.Start != nil && happened.Before(*rr.Start) {
-			continue
-		}
-		if rr.End != nil && !happened.Before(*rr.End) {
-			continue
-		}
-		amount := tx.EffectiveAmount()
-		transactionCount++
-		localTime := happened.In(loc)
-		distinctDays[localTime.Format("2006-01-02")] = struct{}{}
-		if firstTxAt == nil || happened.Before(*firstTxAt) {
-			t := happened
-			firstTxAt = &t
-		}
-		if lastTxAt == nil || happened.After(*lastTxAt) {
-			t := happened
-			lastTxAt = &t
-		}
-		bucket := BucketKey(scope, happened, in.TZOffsetMinutes, monthStartDay)
-		slot := seriesAcc[bucket]
-		if slot == nil {
-			slot = &WorkspaceAnalyticsSeriesItemOut{Bucket: bucket}
-			seriesAcc[bucket] = slot
-		}
-		switch tx.TxType {
-		case "income":
-			incomeTotal += amount
-			slot.Income += amount
-		case "expense":
-			expenseTotal += amount
-			slot.Expense += amount
-		default:
-			continue
-		}
-		category := strings.TrimSpace(tx.CategoryName)
-		if category == "" {
-			category = "Uncategorized"
-		}
-		cs := categoryMap[category]
-		if cs == nil {
-			cs = &catAcc{}
-			categoryMap[category] = cs
-		}
-		cs.count++
-		if tx.TxType == "income" {
-			cs.income += amount
-		} else {
-			cs.expense += amount
-			bm := categoryByBucket[bucket]
-			if bm == nil {
-				bm = make(map[string]float64)
-				categoryByBucket[bucket] = bm
-			}
-			bm[category] += amount
-		}
-	}
+// AnalyticsAccumulator 逐条吸收交易并复用 BuildAnalyticsInRange 的过滤/分桶算法，
+// 让读路径无需先把全部交易载入切片。
+type AnalyticsAccumulator struct {
+	in               AnalyticsInput
+	rr               AnalyticsRange
+	scope, metric    string
+	monthStartDay    int
+	loc              *time.Location
+	seriesAcc        map[string]*WorkspaceAnalyticsSeriesItemOut
+	categoryMap      map[string]*analyticsCategoryAcc
+	categoryByBucket map[string]map[string]float64
+	distinctDays     map[string]struct{}
+	transactionCount int
+	incomeTotal      float64
+	expenseTotal     float64
+	firstTxAt        *time.Time
+	lastTxAt         *time.Time
+}
 
-	seriesKeys := make([]string, 0, len(seriesAcc))
-	for bucket := range seriesAcc {
+func NewAnalyticsAccumulator(in AnalyticsInput, rr AnalyticsRange) (*AnalyticsAccumulator, error) {
+	scope, metric, err := normalizeAnalyticsScopeMetric(in.Scope, in.Metric)
+	if err != nil {
+		return nil, err
+	}
+	return &AnalyticsAccumulator{
+		in:               in,
+		rr:               rr,
+		scope:            scope,
+		metric:           metric,
+		monthStartDay:    ClampMonthStartDay(rr.MonthStartDay),
+		loc:              time.FixedZone("local", in.TZOffsetMinutes*60),
+		seriesAcc:        make(map[string]*WorkspaceAnalyticsSeriesItemOut),
+		categoryMap:      make(map[string]*analyticsCategoryAcc),
+		categoryByBucket: make(map[string]map[string]float64),
+		distinctDays:     make(map[string]struct{}),
+	}, nil
+}
+
+func (a *AnalyticsAccumulator) Add(tx Transaction) {
+	if a == nil || tx.ExcludeFromStats {
+		return
+	}
+	happened := tx.HappenedAt.UTC()
+	if a.rr.Start != nil && happened.Before(*a.rr.Start) {
+		return
+	}
+	if a.rr.End != nil && !happened.Before(*a.rr.End) {
+		return
+	}
+	amount := tx.EffectiveAmount()
+	a.transactionCount++
+	localTime := happened.In(a.loc)
+	a.distinctDays[localTime.Format("2006-01-02")] = struct{}{}
+	if a.firstTxAt == nil || happened.Before(*a.firstTxAt) {
+		t := happened
+		a.firstTxAt = &t
+	}
+	if a.lastTxAt == nil || happened.After(*a.lastTxAt) {
+		t := happened
+		a.lastTxAt = &t
+	}
+	bucket := BucketKey(a.scope, happened, a.in.TZOffsetMinutes, a.monthStartDay)
+	slot := a.seriesAcc[bucket]
+	if slot == nil {
+		slot = &WorkspaceAnalyticsSeriesItemOut{Bucket: bucket}
+		a.seriesAcc[bucket] = slot
+	}
+	switch tx.TxType {
+	case "income":
+		a.incomeTotal += amount
+		slot.Income += amount
+	case "expense":
+		a.expenseTotal += amount
+		slot.Expense += amount
+	default:
+		return
+	}
+	category := strings.TrimSpace(tx.CategoryName)
+	if category == "" {
+		category = "Uncategorized"
+	}
+	cs := a.categoryMap[category]
+	if cs == nil {
+		cs = &analyticsCategoryAcc{}
+		a.categoryMap[category] = cs
+	}
+	cs.count++
+	if tx.TxType == "income" {
+		cs.income += amount
+	} else {
+		cs.expense += amount
+		bm := a.categoryByBucket[bucket]
+		if bm == nil {
+			bm = make(map[string]float64)
+			a.categoryByBucket[bucket] = bm
+		}
+		bm[category] += amount
+	}
+}
+
+func (a *AnalyticsAccumulator) Finish() WorkspaceAnalyticsOut {
+	if a == nil {
+		return WorkspaceAnalyticsOut{}
+	}
+	seriesKeys := make([]string, 0, len(a.seriesAcc))
+	for bucket := range a.seriesAcc {
 		seriesKeys = append(seriesKeys, bucket)
 	}
 	sort.Strings(seriesKeys)
 	series := make([]WorkspaceAnalyticsSeriesItemOut, 0, len(seriesKeys))
 	for _, bucket := range seriesKeys {
-		slot := seriesAcc[bucket]
+		slot := a.seriesAcc[bucket]
 		slot.Balance = slot.Income - slot.Expense
 		series = append(series, *slot)
 	}
 
 	categoryRanks := make([]WorkspaceAnalyticsCategoryRankOut, 0)
-	if metric != MetricBalance {
-		for name, values := range categoryMap {
+	if a.metric != MetricBalance {
+		for name, values := range a.categoryMap {
 			total := values.expense
-			if metric == MetricIncome {
+			if a.metric == MetricIncome {
 				total = values.income
 			}
 			if total > 0 {
@@ -292,35 +320,48 @@ func buildAnalyticsResolved(in AnalyticsInput, rr AnalyticsRange, scope, metric 
 	}
 
 	anomalyMonths := make([]WorkspaceAnalyticsAnomalyMonthOut, 0)
-	if scope == ScopeYear {
-		anomalyMonths = ComputeAnomalyMonths(series, categoryByBucket)
+	if a.scope == ScopeYear {
+		anomalyMonths = ComputeAnomalyMonths(series, a.categoryByBucket)
 	}
 
 	rangeOut := WorkspaceAnalyticsRangeOut{
-		Scope:   scope,
-		Metric:  metric,
-		Period:  rr.Period,
-		StartAt: formatOptionalTime(rr.Start),
+		Scope:   a.scope,
+		Metric:  a.metric,
+		Period:  a.rr.Period,
+		StartAt: formatOptionalTime(a.rr.Start),
 	}
-	if rr.End != nil {
-		end := rr.End.Add(-time.Second)
+	if a.rr.End != nil {
+		end := a.rr.End.Add(-time.Second)
 		rangeOut.EndAt = formatOptionalTime(&end)
 	}
 	return WorkspaceAnalyticsOut{
 		Summary: WorkspaceAnalyticsSummaryOut{
-			TransactionCount: transactionCount,
-			IncomeTotal:      incomeTotal,
-			ExpenseTotal:     expenseTotal,
-			Balance:          incomeTotal - expenseTotal,
-			DistinctDays:     len(distinctDays),
-			FirstTxAt:        formatOptionalTime(firstTxAt),
-			LastTxAt:         formatOptionalTime(lastTxAt),
+			TransactionCount: a.transactionCount,
+			IncomeTotal:      a.incomeTotal,
+			ExpenseTotal:     a.expenseTotal,
+			Balance:          a.incomeTotal - a.expenseTotal,
+			DistinctDays:     len(a.distinctDays),
+			FirstTxAt:        formatOptionalTime(a.firstTxAt),
+			LastTxAt:         formatOptionalTime(a.lastTxAt),
 		},
 		Series:        series,
 		CategoryRanks: categoryRanks,
 		AnomalyMonths: anomalyMonths,
 		Range:         rangeOut,
-	}, nil
+	}
+}
+
+func buildAnalyticsResolved(in AnalyticsInput, rr AnalyticsRange, scope, metric string) (WorkspaceAnalyticsOut, error) {
+	_ = scope
+	_ = metric
+	acc, err := NewAnalyticsAccumulator(in, rr)
+	if err != nil {
+		return WorkspaceAnalyticsOut{}, err
+	}
+	for _, tx := range in.Transactions {
+		acc.Add(tx)
+	}
+	return acc.Finish(), nil
 }
 
 func median(values []float64) float64 {

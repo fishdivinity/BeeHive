@@ -40,7 +40,7 @@ func (s *Service) db() *sql.DB {
 	if s.opts.Store == nil {
 		return nil
 	}
-	return s.opts.Store.DB()
+	return s.opts.Store.ReadDB()
 }
 
 func (s *Service) nowUTC() time.Time { return s.now().UTC() }
@@ -327,7 +327,7 @@ func (s *Service) decodeCursor(value string) (map[string]any, error) {
 		return nil, ValueError("Invalid continuation cursor")
 	}
 	var out map[string]any
-	if err := decodeJSONUseNumber(data, &out); err != nil {
+	if err := pyjson.DecodeUseNumber(data, &out); err != nil {
 		return nil, ValueError("Invalid continuation cursor")
 	}
 	return out, nil

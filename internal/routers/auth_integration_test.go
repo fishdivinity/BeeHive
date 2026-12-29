@@ -46,18 +46,19 @@ func newProxyAuthTestEnv(t *testing.T, mutate func(*config.Config), opts func(*A
 func newAuthTestEnvImpl(t *testing.T, mutate func(*config.Config), opts func(*AuthOptions), trustForwardedFor bool) *authTestEnv {
 	t.Helper()
 	cfg := &config.Config{
-		AppName:                  "BeeCount Cloud",
-		AppEnv:                   "development",
-		APIPrefix:                "/api/v1",
-		JWTSecret:                "test-secret-at-least-32-bytes-long!!",
-		JWTAlgorithm:             "HS256",
-		AccessTokenExpireMinutes: 60,
-		RefreshTokenExpireDays:   30,
-		RateLimitWindowSeconds:   60,
-		RateLimitMaxRequests:     30,
-		AllowAppRWScopes:         true,
-		RegistrationEnabled:      true,
-		TOTPIssuerName:           "BeeCount",
+		AppName:                   "BeeCount Cloud",
+		AppEnv:                    "development",
+		APIPrefix:                 "/api/v1",
+		JWTSecret:                 "test-secret-at-least-32-bytes-long!!",
+		JWTAlgorithm:              "HS256",
+		AccessTokenExpireMinutes:  60,
+		RefreshTokenExpireDays:    30,
+		RateLimitWindowSeconds:    60,
+		RateLimitMaxRequests:      30,
+		AllowAppRWScopes:          true,
+		RegistrationEnabled:       true,
+		TOTPIssuerName:            "BeeCount",
+		AIPrivateNetworkAllowlist: "127.0.0.1/32,::1/128",
 	}
 	if mutate != nil {
 		mutate(cfg)

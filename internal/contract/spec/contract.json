@@ -31,7 +31,7 @@
       "path": "/api/v1/version",
       "scope": "public",
       "level": "FROZEN",
-      "summary": "{\"name\":\"BeeCount Cloud\",\"version\":\"x.y.z\",\"capabilities\":[]}，免认证"
+      "summary": "返回 name、version、min_app_version、recommended_app_version、commit、build_time、capabilities；version 是 Cloud 兼容号，默认值分别为 1.13.0 / 4.0.0 / 4.3.0，capabilities 当前为 []；免认证"
     },
     {
       "id": "GET /api/v1/web-config",
@@ -1010,7 +1010,7 @@
       "method": "GET",
       "path": "/api/v1/admin/backup/runs",
       "scope": "admin",
-      "summary": "?schedule_id\u0026limit=50\u0026offset=0 → {items, total}，id DESC；limit/offset 未做边界校验"
+      "summary": "schedule_id, limit(50,1–200), offset(0,≥0) → {items, total}，id DESC"
     },
     {
       "id": "GET /api/v1/admin/backup/runs/{id}",
@@ -1526,6 +1526,13 @@
       "gotype": "bool"
     },
     {
+      "field": "ai_private_network_allowlist",
+      "env": "AI_PRIVATE_NETWORK_ALLOWLIST",
+      "default": "",
+      "note": "（逗号分隔的 host、host:port、IP 或 CIDR；默认只允许公网目标，私网与回环须显式放行）",
+      "gotype": "string"
+    },
+    {
       "field": "exchange_rate_proxy_enabled",
       "env": "EXCHANGE_RATE_PROXY_ENABLED",
       "default": "true",
@@ -1548,6 +1555,100 @@
       "env": "MCP_RECURRING_ENABLED",
       "default": "true",
       "gotype": "bool"
+    },
+    {
+      "field": "http_read_timeout",
+      "env": "HTTP_READ_TIMEOUT",
+      "default": "60s",
+      "note": "（Go duration 或整数秒）",
+      "gotype": "string"
+    },
+    {
+      "field": "http_write_timeout",
+      "env": "HTTP_WRITE_TIMEOUT",
+      "default": "120s",
+      "note": "（Go duration 或整数秒）",
+      "gotype": "string"
+    },
+    {
+      "field": "http_idle_timeout",
+      "env": "HTTP_IDLE_TIMEOUT",
+      "default": "60s",
+      "note": "（Go duration 或整数秒）",
+      "gotype": "string"
+    },
+    {
+      "field": "http_upload_read_timeout",
+      "env": "HTTP_UPLOAD_READ_TIMEOUT",
+      "default": "600s",
+      "note": "（Go duration 或整数秒）",
+      "gotype": "string"
+    },
+    {
+      "field": "http_stream_write_timeout",
+      "env": "HTTP_STREAM_WRITE_TIMEOUT",
+      "default": "1800s",
+      "note": "（Go duration 或整数秒）",
+      "gotype": "string"
+    },
+    {
+      "field": "ws_idle_timeout",
+      "env": "WS_IDLE_TIMEOUT",
+      "default": "90s",
+      "note": "（Go duration 或整数秒）",
+      "gotype": "string"
+    },
+    {
+      "field": "http_max_header_bytes",
+      "env": "HTTP_MAX_HEADER_BYTES",
+      "default": "16384",
+      "note": "(16 KiB)",
+      "gotype": "int"
+    },
+    {
+      "field": "http_max_header_count",
+      "env": "HTTP_MAX_HEADER_COUNT",
+      "default": "100",
+      "gotype": "int"
+    },
+    {
+      "field": "http_default_body_limit_bytes",
+      "env": "HTTP_DEFAULT_BODY_LIMIT_BYTES",
+      "default": "1048576",
+      "note": "(1 MiB)",
+      "gotype": "int"
+    },
+    {
+      "field": "http_auth_body_limit_bytes",
+      "env": "HTTP_AUTH_BODY_LIMIT_BYTES",
+      "default": "65536",
+      "note": "(64 KiB)",
+      "gotype": "int"
+    },
+    {
+      "field": "ws_max_connections",
+      "env": "WS_MAX_CONNECTIONS",
+      "default": "4096",
+      "gotype": "int"
+    },
+    {
+      "field": "ws_max_connections_per_user",
+      "env": "WS_MAX_CONNECTIONS_PER_USER",
+      "default": "16",
+      "gotype": "int"
+    },
+    {
+      "field": "ws_send_queue_size",
+      "env": "WS_SEND_QUEUE_SIZE",
+      "default": "64",
+      "gotype": "int"
+    },
+    {
+      "field": "ws_send_queue_bytes",
+      "env": "WS_SEND_QUEUE_BYTES",
+      "default": "1048576",
+      "note": "(1 MiB)",
+      "gotype": "int"
     }
   ],
   "client_breakages": [

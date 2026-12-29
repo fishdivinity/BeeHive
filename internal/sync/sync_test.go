@@ -21,6 +21,7 @@ type testEnv struct {
 	store  *store.Store
 	engine *Engine
 	now    time.Time
+	root   string
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -52,15 +53,13 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("seed identity: %v", err)
 	}
 	clockNow := now
-	eng, err := New(st, WithClock(func() time.Time { return clockNow }))
+	root := t.TempDir()
+	eng, err := New(st, WithClock(func() time.Time { return clockNow }), WithAttachmentStorageRoot(root))
 	if err != nil {
 		t.Fatalf("new engine: %v", err)
 	}
-	return &testEnv{t: t, ctx: ctx, store: st, engine: eng, now: now}
+	return &testEnv{t: t, ctx: ctx, store: st, engine: eng, now: now, root: root}
 }
-
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
 
 func (env *testEnv) push(device string, changes ...PushChange) *PushResponse {
 	env.t.Helper()
@@ -706,6 +705,3 @@ func TestPushRollsBackWholeBatchOnError(t *testing.T) {
 		t.Fatalf("failed batch left rows: %d", count)
 	}
 }
-
-//go:fix inline
-func testStrPtr(v string) *string { return new(v) }

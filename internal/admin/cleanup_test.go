@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
@@ -101,12 +102,6 @@ func newAdminEnv(t *testing.T) *adminEnv {
 	env.svc = svc
 	return env
 }
-
-//go:fix inline
-func strPtr(s string) *string { return new(s) }
-
-//go:fix inline
-func boolPtr(b bool) *bool { return new(b) }
 
 func (e *adminEnv) exec(query string, args ...any) {
 	if _, err := e.st.DB().ExecContext(context.Background(), query, args...); err != nil {
@@ -511,7 +506,7 @@ func TestRemoveEmptyParentsRootSafety(t *testing.T) {
 	if err := os.MkdirAll(deep, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	removeEmptyParents(filepath.Join(deep, "f.bin"), stop)
+	attach.RemoveEmptyParents(filepath.Join(deep, "f.bin"), stop)
 	if _, err := os.Stat(stop); err != nil {
 		t.Fatalf("root removed: %v", err)
 	}
@@ -523,13 +518,13 @@ func TestRemoveEmptyParentsRootSafety(t *testing.T) {
 	if err := os.MkdirAll(outside, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	removeEmptyParents(filepath.Join(outside, "f.bin"), stop)
+	attach.RemoveEmptyParents(filepath.Join(outside, "f.bin"), stop)
 	if _, err := os.Stat(outside); err != nil {
 		t.Fatalf("outside dir removed: %v", err)
 	}
 }
 
-func TestCleanDiskFileMissingPathIsBestEffort(t *testing.T) {
+func TestCleanDiskFileWithoutPathIsRejected(t *testing.T) {
 	env := newAdminEnv(t)
 	result, err := env.svc.Clean(context.Background(), []OrphanRecord{
 		{Type: OrphanDiskFileNoRow, Title: "t", Subtitle: "s"},
@@ -537,8 +532,8 @@ func TestCleanDiskFileMissingPathIsBestEffort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clean: %v", err)
 	}
-	if result.SuccessCount != 1 || len(result.Failures) != 0 {
-		t.Fatalf("file op failure must not fail record: %+v", result)
+	if result.SuccessCount != 0 || len(result.Failures) != 1 {
+		t.Fatalf("record without file_path must be rejected: %+v", result)
 	}
 }
 

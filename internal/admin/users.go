@@ -39,7 +39,7 @@ func (s *Service) ListUsers(ctx context.Context, q, status string, limit, offset
 	if len(conditions) > 0 {
 		where = " WHERE " + strings.Join(conditions, " AND ")
 	}
-	db := s.st.DB()
+	db := s.st.ReadDB()
 	var total int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`+where, args...).Scan(&total); err != nil {
 		return nil, s.internalErr("list users total", err)
@@ -96,7 +96,7 @@ func (s *Service) loadProfileMap(ctx context.Context, ids []string) (map[string]
 		placeholders[i] = "?"
 		args[i] = id
 	}
-	rows, err := s.st.DB().QueryContext(ctx, `SELECT user_id, display_name, avatar_file_id, avatar_version
+	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT user_id, display_name, avatar_file_id, avatar_version
 		FROM user_profiles WHERE user_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -364,7 +364,7 @@ type OverviewOut struct {
 
 // Overview 按上游规则统计计数（projection 是权威源）。
 func (s *Service) Overview(ctx context.Context) (*OverviewOut, error) {
-	db := s.st.DB()
+	db := s.st.ReadDB()
 	out := &OverviewOut{}
 	counts := []struct {
 		query string

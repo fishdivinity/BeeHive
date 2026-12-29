@@ -13,7 +13,10 @@ import (
 
 func seedAttachmentRow(t *testing.T, env *testEnv, id, ledgerID, userID, kind, name string, data []byte) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(env.root, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("create attachment dir: %v", err)
+	}
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatalf("write attachment file: %v", err)

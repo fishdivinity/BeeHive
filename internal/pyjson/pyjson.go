@@ -149,6 +149,25 @@ func (e *Encoder) Encode(v any) error {
 	return err
 }
 
+// DecodeUseNumber 严格解码单个 JSON 值并保留 json.Number 词法类型。
+// 拒绝尾随数据；供参数解析、持久 JSON 列与指纹输入共用，避免整数经
+// float64 往返后变成 .0。
+func DecodeUseNumber(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("invalid JSON: trailing data")
+		}
+		return err
+	}
+	return nil
+}
+
 // Raw 是已按 Python 兼容语义编码好的 JSON 片段：Marshal 只校验其为一个完整
 // 合法 JSON 值（允许 Python 的 NaN/Infinity 常量），随后原样输出（去掉首尾
 // JSON 空白）。SortKeys、EnsureASCII、Indent、AllowNaN 不作用于 Raw 内部；

@@ -74,18 +74,17 @@ loginctl enable-linger "$USER"
 
 ## RAG 文档索引（`/app/data`）
 
-镜像构建时由 `docs-index-fetcher` 阶段从 BeeCount-Website 仓库的 `data/` 拉取 `docs-index.{zh,en}.sqlite` 与 `docs-index.hash` 并复制到 `/app/data`（与上游 BeeCount-Cloud 同源）。可用构建参数覆盖仓库/分支，例如镜像源：
+镜像构建时由 `docs-index-fetcher` 阶段从 BeeCount-Website 仓库的 `data/` 拉取 `docs-index.{zh,en}.sqlite` 与 `docs-index.hash` 并复制到 `/app/data`（与上游 BeeCount-Cloud 同源）。默认固定到某个 Website commit 并核对语料 hash；可用构建参数覆盖仓库/commit/hash，例如镜像源：
 
 ```bash
 docker build \
   --build-arg DOCS_INDEX_REPO=https://example.invalid/BeeCount-Website.git \
-  --build-arg DOCS_INDEX_BRANCH=main \
+  --build-arg DOCS_INDEX_COMMIT=db691c3f031b28853cd8ef60c9ea2e30f5ff296e \
+  --build-arg DOCS_INDEX_HASH=b02562712b5700a12fea0f2ef45404d7892d9eebcf8c30bc95422e4c5fea7185 \
   -t beehive:latest .
 ```
 
-拉取失败或目录为空不会阻止构建/启动，运行期 `/api/v1/ai/docs-index/status` 会报告空/降级索引；需要验证内置索引可用时，用真实产物构建并在容器内检查 `/api/v1/ai/docs-index/status` 与一次 `/ai/ask` 命中。需要出网时不要把这个阶段当成离线构建保证。
-
-默认 `DOCS_INDEX_BRANCH=main` 是可移动分支，`git clone` 失败时也只会留下空目录。**发布构建要在日志或证据中记录实际使用的 `DOCS_INDEX_REPO`、解析到的 Website commit、`docs-index.hash` 和 SQLite 文件 sha256，并在容器内验证 `/api/v1/ai/docs-index/status` 以及一次 `/ai/ask` 命中**；静默降级不能算内置索引可用。发布前如需可复现构建，可为 `docs-index-fetcher` 增加固定 commit/ref 的 build-arg（先核实上游固定 SHA）。
+拉取失败、commit 不一致或语料 hash 不匹配都会让镜像构建失败，不再生成静默缺索引的镜像。需要验证内置索引可用时，在容器内检查 `/api/v1/ai/docs-index/status` 与一次 `/ai/ask` 命中；需要出网时不要把这个阶段当成离线构建保证。**发布构建要在证据中记录实际使用的 `DOCS_INDEX_REPO`、commit、语料 hash 与 SQLite 文件 sha256**。
 
 ## Web 控制台静态产物（`/app/static`）
 

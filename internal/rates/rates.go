@@ -15,9 +15,16 @@ import (
 // DefaultTTL 与配置 EXCHANGE_RATE_CACHE_TTL_HOURS 默认值一致。
 const DefaultTTL = 12 * time.Hour
 
+const (
+	rateMaxRefreshConc  = 4
+	rateNegativeTTL     = 10 * time.Second
+	rateMaxNegativeKeys = 256
+)
+
 // DBTX 是缓存核心需要的存储能力。
 type DBTX interface {
 	WithTx(ctx context.Context, fn func(tx *sql.Tx) error) error
+	WithReadTx(ctx context.Context, fn func(tx *sql.Tx) error) error
 }
 
 // Rates 是 provider 返回的一次汇率快照（1 base = x quote）。

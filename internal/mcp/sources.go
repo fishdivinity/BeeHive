@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -59,7 +61,7 @@ func (src sourceInput) metadata() map[string]any {
 func sourceOut(ref *store.MCPSourceReference) map[string]any {
 	meta := map[string]any{}
 	if strings.TrimSpace(ref.MetadataJSON) != "" {
-		_ = decodeJSONUseNumber([]byte(ref.MetadataJSON), &meta)
+		_ = pyjson.DecodeUseNumber([]byte(ref.MetadataJSON), &meta)
 		if meta == nil {
 			meta = map[string]any{}
 		}
@@ -164,33 +166,11 @@ func (s *Service) reserveSource(ctx context.Context, tx *sql.Tx, userID string, 
 	meta["_reserved"] = true
 	ref := &store.MCPSourceReference{
 		ID: newUUID(), LedgerID: ledger.ID,
-		TxSyncID:     "pending:" + planID + ":" + itoa(itemIndex),
+		TxSyncID:     "pending:" + planID + ":" + strconv.Itoa(itemIndex),
 		SourceSystem: src.SourceSystem, SourceID: src.SourceID,
 		MetadataJSON: encodeJSON(meta), CreatedByUserID: userID, CreatedAt: s.nowUTC(),
 	}
 	return store.InsertMCPSourceReferenceTx(ctx, tx, ref)
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }
 
 func isUniqueConstraintError(err error) bool {

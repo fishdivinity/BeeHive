@@ -28,6 +28,11 @@ type ValidationError struct {
 	Type    string
 }
 
+const (
+	maxProfileJSONBytes = 64 << 10
+	maxProfileJSONDepth = 16
+)
+
 func (e *ValidationError) Error() string { return e.Message }
 
 var (
@@ -158,12 +163,18 @@ func BuildPatch(obj map[string]any) (*PatchInput, *ValidationError) {
 		if !ok {
 			return nil, &ValidationError{Field: "appearance", Message: "Input should be a valid dictionary", Type: "dict_type"}
 		}
+		if verr := validateProfileJSON("appearance", m); verr != nil {
+			return nil, verr
+		}
 		out.Appearance = &m
 	}
 	if raw, ok := obj["ai_config"]; ok && raw != nil {
 		m, ok := raw.(map[string]any)
 		if !ok {
 			return nil, &ValidationError{Field: "ai_config", Message: "Input should be a valid dictionary", Type: "dict_type"}
+		}
+		if verr := validateProfileJSON("ai_config", m); verr != nil {
+			return nil, verr
 		}
 		out.AIConfig = &m
 	}
@@ -179,6 +190,63 @@ func BuildPatch(obj map[string]any) (*PatchInput, *ValidationError) {
 		out.PrimaryCurrency = &upper
 	}
 	return out, nil
+}
+
+// validateProfileJSON 限制可持久化的 appearance/ai_config 结构与体积；
+// 先查深度再做序列化，避免在拒绝之前先为超深对象付出编码成本。
+func validateProfileJSON(field string, value map[string]any) *ValidationError {
+	if exceedsJSONDepth(value, maxProfileJSONDepth) {
+		return &ValidationError{
+			Field: field, Message: "Value error, " + field + " is too deeply nested", Type: "value_error",
+		}
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil || len(encoded) > maxProfileJSONBytes {
+		return &ValidationError{
+			Field: field, Message: "Value error, " + field + " is too large", Type: "value_error",
+		}
+	}
+	opts := pyjson.DefaultOptions()
+	opts.EnsureASCII = false
+	opts.SortKeys = true
+	stored, err := pyjson.Marshal(value, opts)
+	if err != nil || len(stored) > maxProfileJSONBytes {
+		return &ValidationError{
+			Field: field, Message: "Value error, " + field + " is too large", Type: "value_error",
+		}
+	}
+	return nil
+}
+
+func exceedsJSONDepth(root any, maxDepth int) bool {
+	type frame struct {
+		value any
+		depth int
+	}
+	stack := []frame{{value: root}}
+	for len(stack) > 0 {
+		last := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch v := last.value.(type) {
+		case map[string]any:
+			depth := last.depth + 1
+			if depth > maxDepth {
+				return true
+			}
+			for _, child := range v {
+				stack = append(stack, frame{value: child, depth: depth})
+			}
+		case []any:
+			depth := last.depth + 1
+			if depth > maxDepth {
+				return true
+			}
+			for _, child := range v {
+				stack = append(stack, frame{value: child, depth: depth})
+			}
+		}
+	}
+	return false
 }
 
 // parsePydanticLaxBool 对齐 Pydantic v2 lax bool：
@@ -271,7 +339,7 @@ func parseAppearanceJSON(raw sql.NullString) any {
 		return nil
 	}
 	stripped := strings.TrimSpace(raw.String)
-	if stripped == "" {
+	if stripped == "" || len(stripped) > maxProfileJSONBytes {
 		return nil
 	}
 	dec := json.NewDecoder(strings.NewReader(stripped))

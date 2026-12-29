@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-//go:fix inline
-func testStrPtr(s string) *string { return new(s) }
-
-//go:fix inline
-func testIntPtr(n int) *int { return new(n) }
-
 func fullTestMapping() ImportFieldMapping {
 	return ImportFieldMapping{
 		TxType:               new("类型"),

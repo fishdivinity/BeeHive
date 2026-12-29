@@ -150,9 +150,6 @@ func clientIP(c fiber.Ctx) string {
 	return ip
 }
 
-//go:fix inline
-func stringPtr(v string) *string { return new(v) }
-
 func lastIPPtr(c fiber.Ctx) *string {
 	ip := strings.TrimSpace(c.IP())
 	if ip == "" {

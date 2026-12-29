@@ -427,7 +427,7 @@ func (s *Service) buildRunOut(ctx context.Context, runID int64, scheduleID *int6
 	finishedAt *string, status string, backupFilename *string, bytesTotal *int64,
 	errorMessage *string, logText *string) (*RunOut, error) {
 	targets := make([]RunTargetOut, 0)
-	rows, err := s.st.DB().QueryContext(ctx, `SELECT id, remote_id, status, started_at, finished_at,
+	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT id, remote_id, status, started_at, finished_at,
 		bytes_transferred, error_message FROM backup_run_targets WHERE run_id = ? ORDER BY id ASC`, runID)
 	if err != nil {
 		return nil, err
@@ -471,7 +471,7 @@ func (s *Service) buildRunOut(ctx context.Context, runID int64, scheduleID *int6
 			continue
 		}
 		var name sql.NullString
-		err := s.st.DB().QueryRowContext(ctx, `SELECT name FROM backup_remotes WHERE id = ?`, rid).Scan(&name)
+		err := s.st.ReadDB().QueryRowContext(ctx, `SELECT name FROM backup_remotes WHERE id = ?`, rid).Scan(&name)
 		if err == nil && name.Valid {
 			v := name.String
 			remoteNames[rid] = v
@@ -483,7 +483,7 @@ func (s *Service) buildRunOut(ctx context.Context, runID int64, scheduleID *int6
 	var scheduleName *string
 	if scheduleID != nil {
 		var name sql.NullString
-		err := s.st.DB().QueryRowContext(ctx, `SELECT name FROM backup_schedules WHERE id = ?`, *scheduleID).Scan(&name)
+		err := s.st.ReadDB().QueryRowContext(ctx, `SELECT name FROM backup_schedules WHERE id = ?`, *scheduleID).Scan(&name)
 		if err == nil && name.Valid {
 			v := name.String
 			scheduleName = &v
@@ -534,8 +534,19 @@ func (s *Service) RunScheduleNow(ctx context.Context, userID string, id int64) (
 	}, nil
 }
 
-// ListRuns 分页列当前用户 runs（id DESC）；limit/offset 不做边界校验。
+// ListRuns 分页列当前用户 runs（id DESC）。
+//
+// limit 限制在 1..200，offset 负值归零，避免无界查询；targets、remote 名与
+// schedule 名按页批量取，不为每个 run 重查单连接。
 func (s *Service) ListRuns(ctx context.Context, userID string, scheduleID *int64, limit, offset int64) ([]RunOut, int64, error) {
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	where := `user_id = ?`
 	args := []any{userID}
 	if scheduleID != nil {
@@ -543,11 +554,11 @@ func (s *Service) ListRuns(ctx context.Context, userID string, scheduleID *int64
 		args = append(args, *scheduleID)
 	}
 	var total int64
-	if err := s.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM backup_runs WHERE `+where, args...).Scan(&total); err != nil {
+	if err := s.st.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM backup_runs WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, s.internalErr("count runs", err)
 	}
 	queryArgs := append(append([]any(nil), args...), limit, offset)
-	rows, err := s.st.DB().QueryContext(ctx, `SELECT id, schedule_id, started_at, finished_at, status,
+	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT id, schedule_id, started_at, finished_at, status,
 		backup_filename, bytes_total, error_message, log_text FROM backup_runs WHERE `+where+
 		` ORDER BY id DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
@@ -576,42 +587,177 @@ func (s *Service) ListRuns(ctx context.Context, userID string, scheduleID *int64
 		return nil, 0, s.internalErr("list runs rows", err)
 	}
 	rows.Close()
+	if len(list) == 0 {
+		return []RunOut{}, total, nil
+	}
+	runIDs := make([]any, len(list))
+	scheduleIDs := map[int64]struct{}{}
+	for i, r := range list {
+		runIDs[i] = r.id
+		if r.scheduleID.Valid {
+			scheduleIDs[r.scheduleID.Int64] = struct{}{}
+		}
+	}
+	targetsByRun := map[int64][]RunTargetOut{}
+	remoteIDs := map[int64]struct{}{}
+	targs, err := s.st.ReadDB().QueryContext(ctx, `SELECT run_id, id, remote_id, status, started_at,
+		finished_at, bytes_transferred, error_message FROM backup_run_targets
+		WHERE run_id IN (`+placeholderList(len(runIDs))+`) ORDER BY id ASC`, runIDs...)
+	if err != nil {
+		return nil, 0, s.internalErr("list run targets", err)
+	}
+	for targs.Next() {
+		var (
+			runID                     int64
+			t                         RunTargetOut
+			started, finished, errMsg sql.NullString
+			bytes                     sql.NullInt64
+		)
+		if err := targs.Scan(&runID, &t.ID, &t.RemoteID, &t.Status, &started, &finished, &bytes, &errMsg); err != nil {
+			targs.Close()
+			return nil, 0, s.internalErr("scan run target", err)
+		}
+		if started.Valid {
+			t.StartedAt = formatTimePtr(&started.String, s.formatTime)
+		}
+		if finished.Valid {
+			t.FinishedAt = formatTimePtr(&finished.String, s.formatTime)
+		}
+		if bytes.Valid {
+			v := bytes.Int64
+			t.BytesTransferred = &v
+		}
+		if errMsg.Valid {
+			v := errMsg.String
+			t.ErrorMessage = &v
+		}
+		targetsByRun[runID] = append(targetsByRun[runID], t)
+		remoteIDs[t.RemoteID] = struct{}{}
+	}
+	if err := targs.Err(); err != nil {
+		targs.Close()
+		return nil, 0, s.internalErr("list run targets rows", err)
+	}
+	targs.Close()
+	remoteNames, err := s.remoteNameMap(ctx, remoteIDs)
+	if err != nil {
+		return nil, 0, s.internalErr("list run remote names", err)
+	}
+	for runID, targets := range targetsByRun {
+		for i := range targets {
+			if name, ok := remoteNames[targets[i].RemoteID]; ok {
+				targets[i].RemoteName = &name
+			}
+		}
+		targetsByRun[runID] = targets
+	}
+	scheduleNames, err := s.scheduleNameMap(ctx, scheduleIDs)
+	if err != nil {
+		return nil, 0, s.internalErr("list run schedule names", err)
+	}
 	out := make([]RunOut, 0, len(list))
 	for _, r := range list {
 		var schedPtr *int64
+		var scheduleName *string
 		if r.scheduleID.Valid {
 			v := r.scheduleID.Int64
 			schedPtr = &v
+			if name, ok := scheduleNames[v]; ok {
+				scheduleName = &name
+			}
 		}
-		var finished, filename, errMsg, logText *string
-		if r.finishedAt.Valid {
-			v := r.finishedAt.String
-			finished = &v
+		startedAt := r.startedAt
+		if t, err := store.ParseTime(startedAt); err == nil {
+			startedAt = s.formatTime(t)
 		}
-		if r.filename.Valid {
-			v := r.filename.String
-			filename = &v
+		out = append(out, RunOut{
+			ID: r.id, ScheduleID: schedPtr, ScheduleName: scheduleName, StartedAt: startedAt,
+			FinishedAt: formatTimePtr(optionalStringFromNull(r.finishedAt), s.formatTime),
+			Status:     r.status, BackupFilename: optionalStringFromNull(r.filename),
+			BytesTotal: optionalInt64FromNull(r.bytesTotal), ErrorMessage: optionalStringFromNull(r.errMsg),
+			LogText: optionalStringFromNull(r.logText), Targets: targetsByRun[r.id],
+		})
+		if out[len(out)-1].Targets == nil {
+			out[len(out)-1].Targets = []RunTargetOut{}
 		}
-		if r.errMsg.Valid {
-			v := r.errMsg.String
-			errMsg = &v
-		}
-		if r.logText.Valid {
-			v := r.logText.String
-			logText = &v
-		}
-		var bytesPtr *int64
-		if r.bytesTotal.Valid {
-			v := r.bytesTotal.Int64
-			bytesPtr = &v
-		}
-		ro, err := s.buildRunOut(ctx, r.id, schedPtr, r.startedAt, finished, r.status, filename, bytesPtr, errMsg, logText)
-		if err != nil {
-			return nil, 0, s.internalErr("build run out", err)
-		}
-		out = append(out, *ro)
 	}
 	return out, total, nil
+}
+
+func placeholderList(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func (s *Service) remoteNameMap(ctx context.Context, ids map[int64]struct{}) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids))
+	for id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT id, name FROM backup_remotes
+		WHERE id IN (`+placeholderList(len(args))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name sql.NullString
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		if name.Valid {
+			out[id] = name.String
+		}
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) scheduleNameMap(ctx context.Context, ids map[int64]struct{}) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids))
+	for id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT id, name FROM backup_schedules
+		WHERE id IN (`+placeholderList(len(args))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name sql.NullString
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		if name.Valid {
+			out[id] = name.String
+		}
+	}
+	return out, rows.Err()
+}
+
+func optionalStringFromNull(v sql.NullString) *string {
+	if !v.Valid {
+		return nil
+	}
+	s := v.String
+	return &s
+}
+
+func optionalInt64FromNull(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	n := v.Int64
+	return &n
 }
 
 // GetRun 返回单个 run；不属于当前用户按 404。

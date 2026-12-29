@@ -22,9 +22,9 @@ var (
 	ErrInvalidTZOffset = errors.New("invalid tz_offset_minutes")
 )
 
-// DBTX 只要求 store 的公开事务入口；读路径在事务内执行只读 SELECT，不触碰私有字段。
+// DBTX 只要求 store 的公开只读事务入口；读路径不触碰私有字段，也不能拿到写连接。
 type DBTX interface {
-	WithTx(ctx context.Context, fn func(tx *sql.Tx) error) error
+	WithReadTx(ctx context.Context, fn func(tx *sql.Tx) error) error
 }
 
 // RateCacheLoader 读取汇率代理缓存；默认实现直接查正式迁移后的 exchange_rate_cache。
@@ -57,11 +57,22 @@ func WithPayloadCodec(codec payload.Codec) Option {
 	}
 }
 
+// WithAPIPrefix 设置响应里 avatar/attachment URL 使用的外部 API 前缀。
+func WithAPIPrefix(prefix string) Option {
+	return func(s *Service) {
+		prefix = strings.TrimSuffix(strings.TrimSpace(prefix), "/")
+		if prefix != "" {
+			s.apiPrefix = prefix
+		}
+	}
+}
+
 type Service struct {
 	db           DBTX
 	clock        func() time.Time
 	rateCache    RateCacheLoader
 	payloadCodec payload.Codec
+	apiPrefix    string
 }
 
 func New(db DBTX, opts ...Option) *Service {
@@ -70,6 +81,7 @@ func New(db DBTX, opts ...Option) *Service {
 		clock:        func() time.Time { return time.Now().UTC() },
 		rateCache:    loadCachedRatesTx,
 		payloadCodec: payload.Identity(),
+		apiPrefix:    "/api/v1",
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -114,11 +126,6 @@ func timePtrFormatted(t *time.Time) *string {
 	}
 	formatted := httpx.FormatTime(*t)
 	return &formatted
-}
-
-//go:fix inline
-func strPtr(value string) *string {
-	return new(value)
 }
 
 func nullableString(raw sql.NullString) *string {
@@ -464,24 +471,24 @@ func loadUserInfoMapTx(ctx context.Context, tx *sql.Tx, ids map[string]struct{})
 	return out, nil
 }
 
-func applyOwnerIdentity(dto *ReadTransactionOut, identity ownerIdentity) {
+func (s *Service) applyOwnerIdentity(dto *ReadTransactionOut, identity ownerIdentity) {
 	if identity.UserID != "" {
 		dto.CreatedByUserID = new(identity.UserID)
 	}
 	dto.CreatedByEmail = identity.Email
 	dto.CreatedByDisplayName = identity.DisplayName
 	if identity.AvatarFileID != nil && *identity.AvatarFileID != "" {
-		dto.CreatedByAvatarURL = new("/api/v1/attachments/" + *identity.AvatarFileID)
+		dto.CreatedByAvatarURL = new(s.apiPrefix + "/attachments/" + *identity.AvatarFileID)
 	}
 	version := identity.AvatarVersion
 	dto.CreatedByAvatarVersion = &version
 }
 
-func avatarURL(userID string, info userInfo) *string {
+func (s *Service) avatarURL(userID string, info userInfo) *string {
 	if userID == "" || info.AvatarFileID == nil || *info.AvatarFileID == "" {
 		return nil
 	}
-	return new(fmt.Sprintf("/api/v1/profile/avatar/%s?v=%d", userID, info.AvatarVersion))
+	return new(fmt.Sprintf("%s/profile/avatar/%s?v=%d", s.apiPrefix, userID, info.AvatarVersion))
 }
 
 func avatarVersionPtr(info userInfo) *int {
@@ -492,7 +499,7 @@ func avatarVersionPtr(info userInfo) *int {
 	return &version
 }
 
-func applyWorkspaceActors(dto *ReadTransactionOut, row txProjectionRow, ownerID string, infos map[string]userInfo) {
+func (s *Service) applyWorkspaceActors(dto *ReadTransactionOut, row txProjectionRow, ownerID string, infos map[string]userInfo) {
 	creatorUID := firstNonEmpty(derefOrEmpty(row.CreatedByUserID), ownerID)
 	editorUID := firstNonEmpty(derefOrEmpty(row.LastEditedByUserID), creatorUID)
 	creatorInfo := infos[creatorUID]
@@ -504,14 +511,14 @@ func applyWorkspaceActors(dto *ReadTransactionOut, row txProjectionRow, ownerID 
 		dto.CreatedByUserID = new(creatorUID)
 		dto.CreatedByEmail = creatorInfo.Email
 		dto.CreatedByDisplayName = creatorInfo.DisplayName
-		dto.CreatedByAvatarURL = avatarURL(creatorUID, creatorInfo)
+		dto.CreatedByAvatarURL = s.avatarURL(creatorUID, creatorInfo)
 		dto.CreatedByAvatarVersion = avatarVersionPtr(creatorInfo)
 	}
 	if editorUID != "" {
 		dto.LastEditedByUserID = new(editorUID)
 		dto.LastEditedByEmail = editorInfo.Email
 		dto.LastEditedByDisplayName = editorInfo.DisplayName
-		dto.LastEditedByAvatarURL = avatarURL(editorUID, editorInfo)
+		dto.LastEditedByAvatarURL = s.avatarURL(editorUID, editorInfo)
 		dto.LastEditedByAvatarVersion = avatarVersionPtr(editorInfo)
 	}
 }

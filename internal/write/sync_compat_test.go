@@ -229,6 +229,3 @@ func TestWriterAndSyncProjectionColumnsMatch(t *testing.T) {
 		t.Fatalf("AttachmentsJSON empty = %#v", got)
 	}
 }
-
-//go:fix inline
-func strPtr(s string) *string { return new(s) }

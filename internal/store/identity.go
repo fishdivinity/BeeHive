@@ -61,15 +61,15 @@ type RefreshToken struct {
 }
 
 func textTime(t time.Time) string { return FormatTime(t) }
-func timePtr(raw sql.NullString) *time.Time {
+func timePtr(raw sql.NullString) (*time.Time, error) {
 	if !raw.Valid || raw.String == "" {
-		return nil
+		return nil, nil
 	}
 	t, err := ParseTime(raw.String)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return &t
+	return &t, nil
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -103,7 +103,9 @@ func scanUser(row rowScanner) (*User, error) {
 		v := secret.String
 		u.TOTPSecretEncrypted = &v
 	}
-	u.TOTPEnabledAt = timePtr(enabledAt)
+	if u.TOTPEnabledAt, err = timePtr(enabledAt); err != nil {
+		return nil, fmt.Errorf("解析用户两步验证启用时间：%w", err)
+	}
 	return &u, nil
 }
 
@@ -113,7 +115,7 @@ const userColumns = `id, email, password_hash, is_admin, is_enabled, created_at,
 // HasAnyUser 判断 users 表里是否已有任意账号。
 // 首个管理员初始化只在空库时执行：已有普通账号也不能被环境变量追加管理员。
 func (s *Store) HasAnyUser(ctx context.Context) (bool, error) {
-	return hasAnyUser(ctx, s.db)
+	return hasAnyUser(ctx, s.ReadDB())
 }
 
 // HasAnyUserTx 在调用方事务里复查空库，避免并发启动时各自建出一个管理员。
@@ -135,7 +137,7 @@ func hasAnyUser(ctx context.Context, q queryer) (bool, error) {
 
 // UserByEmail 按已规范化的小写邮箱读取用户。
 func (s *Store) UserByEmail(ctx context.Context, email string) (*User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE email = ?`, email))
+	u, err := scanUser(s.ReadDB().QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE email = ?`, email))
 	if err != nil {
 		return nil, fmt.Errorf("按邮箱读用户：%w", err)
 	}
@@ -144,7 +146,7 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (*User, error) {
 
 // UserByID 按主键读取用户。
 func (s *Store) UserByID(ctx context.Context, id string) (*User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id))
+	u, err := scanUser(s.ReadDB().QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id))
 	if err != nil {
 		return nil, fmt.Errorf("按 id 读用户：%w", err)
 	}
@@ -231,7 +233,9 @@ func scanDevice(row rowScanner) (*Device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解析设备创建时间：%w", err)
 	}
-	d.RevokedAt = timePtr(revokedRaw)
+	if d.RevokedAt, err = timePtr(revokedRaw); err != nil {
+		return nil, fmt.Errorf("解析设备撤销时间：%w", err)
+	}
 	return &d, nil
 }
 
@@ -336,7 +340,7 @@ func (s *Store) ListDevices(ctx context.Context, userID string, activeWithinDays
 		args = append(args, textTime(now.Add(-time.Duration(activeWithinDays)*24*time.Hour)))
 	}
 	query += ` ORDER BY last_seen_at DESC`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.ReadDB().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("列设备：%w", err)
 	}
@@ -407,7 +411,9 @@ func scanRefreshToken(row rowScanner) (*RefreshToken, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解析刷新令牌创建时间：%w", err)
 	}
-	rt.RevokedAt = timePtr(revoke)
+	if rt.RevokedAt, err = timePtr(revoke); err != nil {
+		return nil, fmt.Errorf("解析刷新令牌撤销时间：%w", err)
+	}
 	return &rt, nil
 }
 

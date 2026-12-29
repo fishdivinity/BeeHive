@@ -32,9 +32,6 @@ func openTestStore(t *testing.T) *Store {
 	return s
 }
 
-//go:fix inline
-func ledgerID(v string) *string { return new(v) }
-
 // TestOpenAppliesPragmas 锁住三件会静默坏掉的事：WAL、外键、写锁等待。
 func TestOpenAppliesPragmas(t *testing.T) {
 	ctx := context.Background()
@@ -346,6 +343,3 @@ func TestMigrateRefusesNewerSchema(t *testing.T) {
 		t.Fatalf("错误信息没有指出库的版本号：%v", err)
 	}
 }
-
-//go:fix inline
-func testStrPtr(v string) *string { return new(v) }

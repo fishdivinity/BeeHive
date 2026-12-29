@@ -121,40 +121,76 @@ func trimSpace(s string) string {
 
 // BuildBudgetUsage 计算每个去重后预算在当前账本周期内的已用金额。
 func BuildBudgetUsage(in BudgetUsageInput) []BudgetUsageItem {
-	budgets := DedupeBudgets(in.Budgets)
-	start, end := CurrentPeriodRange(in.MonthStartDay, in.Now)
+	acc := NewBudgetUsageAccumulator(in.Budgets, in.Categories, in.MonthStartDay, in.Now)
+	for _, tx := range in.Transactions {
+		acc.Add(tx)
+	}
+	return acc.Finish()
+}
+
+// BudgetUsageAccumulator 逐笔累加各预算的周期已用金额；每个预算内部的加法顺序
+// 仍与原始交易顺序一致，读路径可以边查边算而不保存整段交易。
+type BudgetUsageAccumulator struct {
+	budgets      []Budget
+	categorySets []map[string]struct{}
+	start, end   time.Time
+	used         []float64
+}
+
+func NewBudgetUsageAccumulator(budgets []Budget, categories []Category, monthStartDay int, now time.Time) *BudgetUsageAccumulator {
+	deduped := DedupeBudgets(budgets)
+	start, end := CurrentPeriodRange(monthStartDay, now)
 	children := make(map[string][]string)
-	for _, category := range in.Categories {
+	for _, category := range categories {
 		if category.ParentSyncID != "" {
 			children[category.ParentSyncID] = append(children[category.ParentSyncID], category.SyncID)
 		}
 	}
-	items := make([]BudgetUsageItem, 0, len(budgets))
-	for _, budget := range budgets {
-		categorySet := map[string]struct{}{}
+	sets := make([]map[string]struct{}, len(deduped))
+	for i, budget := range deduped {
 		if budget.Type == "category" && budget.CategorySyncID != "" {
-			categorySet[budget.CategorySyncID] = struct{}{}
+			set := map[string]struct{}{budget.CategorySyncID: {}}
 			for _, childID := range children[budget.CategorySyncID] {
-				categorySet[childID] = struct{}{}
+				set[childID] = struct{}{}
 			}
+			sets[i] = set
 		}
-		used := 0.0
-		for _, tx := range in.Transactions {
-			if tx.TxType != "expense" || tx.ExcludeFromBudget {
+	}
+	return &BudgetUsageAccumulator{
+		budgets:      deduped,
+		categorySets: sets,
+		start:        start,
+		end:          end,
+		used:         make([]float64, len(deduped)),
+	}
+}
+
+func (a *BudgetUsageAccumulator) Add(tx Transaction) {
+	if a == nil || tx.TxType != "expense" || tx.ExcludeFromBudget {
+		return
+	}
+	happened := tx.HappenedAt.UTC()
+	if happened.Before(a.start) || !happened.Before(a.end) {
+		return
+	}
+	amount := tx.EffectiveAmount()
+	for i, budget := range a.budgets {
+		if budget.Type == "category" && budget.CategorySyncID != "" {
+			if _, ok := a.categorySets[i][tx.CategorySyncID]; !ok {
 				continue
 			}
-			happened := tx.HappenedAt.UTC()
-			if happened.Before(start) || !happened.Before(end) {
-				continue
-			}
-			if budget.Type == "category" && budget.CategorySyncID != "" {
-				if _, ok := categorySet[tx.CategorySyncID]; !ok {
-					continue
-				}
-			}
-			used += tx.EffectiveAmount()
 		}
-		items = append(items, BudgetUsageItem{BudgetID: budget.SyncID, Used: math.Abs(used)})
+		a.used[i] += amount
+	}
+}
+
+func (a *BudgetUsageAccumulator) Finish() []BudgetUsageItem {
+	if a == nil {
+		return []BudgetUsageItem{}
+	}
+	items := make([]BudgetUsageItem, 0, len(a.budgets))
+	for i, budget := range a.budgets {
+		items = append(items, BudgetUsageItem{BudgetID: budget.SyncID, Used: math.Abs(a.used[i])})
 	}
 	return items
 }

@@ -15,6 +15,56 @@ import (
 
 // ---------- workflow 读工具（4） ----------
 
+// workflowListFullDataBytes bounds inline list payloads. Smaller records keep
+// their existing full data shape; larger records return a per-kind summary
+// computed in SQL so list responses never scale with stored data_json size.
+const workflowListFullDataBytes = 4096
+
+const workflowListSummarySQL = `CASE WHEN json_valid(data_json) THEN CASE kind
+	WHEN 'export' THEN json_object(
+		'row_count', json_extract(data_json, '$.row_count'),
+		'dataset_revision', json_extract(data_json, '$.dataset_revision'),
+		'sha256', json_extract(data_json, '$.sha256'),
+		'file_bytes', json_extract(data_json, '$.file_bytes'))
+	WHEN 'import_plan' THEN json_object(
+		'ready', json_extract(data_json, '$.ready'),
+		'base_revision', json_extract(data_json, '$.base_revision'),
+		'item_count', CASE WHEN json_type(data_json, '$.items') = 'array' THEN json_array_length(data_json, '$.items') END,
+		'error_count', CASE WHEN json_type(data_json, '$.errors') = 'array' THEN json_array_length(data_json, '$.errors') END,
+		'operation_id', json_extract(data_json, '$.operation_id'))
+	WHEN 'classification_preview' THEN json_object(
+		'rule_id', json_extract(data_json, '$.rule_id'),
+		'rule_revision', json_extract(data_json, '$.rule_revision'),
+		'step_count', CASE WHEN json_type(data_json, '$.steps') = 'array' THEN json_array_length(data_json, '$.steps') END,
+		'preview_count', CASE WHEN json_type(data_json, '$.preview') = 'array' THEN json_array_length(data_json, '$.preview') END)
+	WHEN 'checkpoint' THEN json_object(
+		'account_id', json_extract(data_json, '$.account.account_id'),
+		'at', json_extract(data_json, '$.at'),
+		'actual_balance', json_extract(data_json, '$.actual_balance'),
+		'calculated_balance', json_extract(data_json, '$.calculated_balance'),
+		'difference', json_extract(data_json, '$.difference'),
+		'reconciled', json_extract(data_json, '$.reconciled'),
+		'source_system', json_extract(data_json, '$.source_system'))
+	WHEN 'review_item' THEN json_object(
+		'status', json_extract(data_json, '$.status'),
+		'question', json_extract(data_json, '$.question'),
+		'transaction_count', CASE WHEN json_type(data_json, '$.transaction_ids') = 'array'
+			THEN json_array_length(data_json, '$.transaction_ids') END)
+	WHEN 'classification_rule' THEN json_object(
+		'name', json_extract(data_json, '$.name'),
+		'enabled', json_extract(data_json, '$.enabled'),
+		'confirmed', json_extract(data_json, '$.confirmed'),
+		'tx_type', json_extract(data_json, '$.tx_type'),
+		'category_id', json_extract(data_json, '$.category_id'),
+		'note_contains', json_extract(data_json, '$.note_contains'))
+	WHEN 'recurring_rule' THEN json_object(
+		'rule', json_extract(data_json, '$.rule'),
+		'anchor_local', json_extract(data_json, '$.anchor_local'),
+		'executed_count', json_extract(data_json, '$.executed_count'),
+		'next_index', json_extract(data_json, '$.next_index'))
+	ELSE json_object('keys', (SELECT json_group_array(je.key) FROM json_each(data_json) je))
+END ELSE '{}' END`
+
 func (s *Service) toolListWorkflowRecords(ctx context.Context, call *ToolCall) (any, error) {
 	args := call.Arguments
 	led, err := s.requireLedger(ctx, s.db(), call.Auth.UserID, argString(args, "ledger_id"), false, false)
@@ -34,25 +84,70 @@ func (s *Service) toolListWorkflowRecords(ctx context.Context, call *ToolCall) (
 	}
 	limit := min(max(argInt(args, "limit", 50), 1), 100)
 	offset := max(argInt(args, "offset", 0), 0)
-	rows, err := s.db().QueryContext(ctx, `SELECT id, user_id, ledger_id, kind, revision, status, data_json,
+	queryArgs := make([]any, 0, len(qargs)+3)
+	queryArgs = append(queryArgs, workflowListFullDataBytes)
+	queryArgs = append(queryArgs, qargs...)
+	queryArgs = append(queryArgs, limit, offset)
+	rows, err := s.db().QueryContext(ctx, `SELECT id, user_id, ledger_id, kind, revision, status,
+		CASE WHEN length(CAST(data_json AS BLOB)) <= ? THEN data_json END,
+		`+workflowListSummarySQL+`,
+		length(CAST(data_json AS BLOB)) AS data_bytes,
 		next_due_at, created_at, updated_at FROM mcp_state_records`+where+
-		` ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`, append(qargs, limit, offset)...)
+		` ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	items := make([]any, 0)
 	for rows.Next() {
-		rec, err := scanStateRecord(rows)
-		if err != nil {
+		var (
+			rec                store.MCPStateRecord
+			small, summaryJSON sql.NullString
+			dataBytes          int64
+			nextDue            sql.NullString
+			created, updated   string
+		)
+		if err := rows.Scan(&rec.ID, &rec.UserID, &rec.LedgerID, &rec.Kind, &rec.Revision, &rec.Status,
+			&small, &summaryJSON, &dataBytes, &nextDue, &created, &updated); err != nil {
 			return nil, err
 		}
-		items = append(items, recordOut(rec, true))
+		if nextDue.Valid && nextDue.String != "" {
+			parsed, _ := parseStoredTime(nextDue.String)
+			rec.NextDueAt = &parsed
+		}
+		rec.CreatedAt, _ = parseStoredTime(created)
+		rec.UpdatedAt, _ = parseStoredTime(updated)
+		truncated := dataBytes > workflowListFullDataBytes
+		rawData := small.String
+		if truncated {
+			rawData = summaryJSON.String
+		}
+		items = append(items, workflowListRecordOut(&rec, decodeJSONObject(rawData), dataBytes, truncated))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return map[string]any{"items": items, "total": total}, nil
+}
+
+func workflowListRecordOut(rec *store.MCPStateRecord, data map[string]any, dataBytes int64, truncated bool) map[string]any {
+	var nextDue any
+	if rec.NextDueAt != nil {
+		nextDue = formatISO(*rec.NextDueAt)
+	}
+	return map[string]any{
+		"id":                 rec.ID,
+		"ledger_internal_id": rec.LedgerID,
+		"kind":               rec.Kind,
+		"revision":           rec.Revision,
+		"status":             rec.Status,
+		"data":               data,
+		"next_due_at":        nextDue,
+		"created_at":         formatISO(rec.CreatedAt),
+		"updated_at":         formatISO(rec.UpdatedAt),
+		"data_bytes":         dataBytes,
+		"data_truncated":     truncated,
+	}
 }
 
 func scanStateRecord(scanner interface{ Scan(...any) error }) (*store.MCPStateRecord, error) {
@@ -294,7 +389,7 @@ func cloneMapJSON(m map[string]any) map[string]any {
 		return map[string]any{}
 	}
 	out := map[string]any{}
-	if err := decodeJSONUseNumber(raw, &out); err != nil {
+	if err := pyjson.DecodeUseNumber(raw, &out); err != nil {
 		return map[string]any{}
 	}
 	return out

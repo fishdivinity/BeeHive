@@ -124,7 +124,7 @@ func (s *Service) WorkspaceTransactions(
 	out := WorkspaceTransactionPageOut{
 		Items: []WorkspaceTransactionOut{}, Limit: limit, Offset: offset,
 	}
-	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledgers, err := s.loadLedgerViewsTx(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -190,7 +190,7 @@ func (s *Service) WorkspaceTransactions(
 				continue
 			}
 			dto := txProjectionToDTO(row, meta.SourceChangeID, meta.ExternalID, meta.Name)
-			applyWorkspaceActors(&dto, row, meta.OwnerID, infos)
+			s.applyWorkspaceActors(&dto, row, meta.OwnerID, infos)
 			out.Items = append(out.Items, dto)
 		}
 		return nil

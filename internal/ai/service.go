@@ -14,40 +14,44 @@ import (
 
 	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/httpx"
+	"github.com/fishdivinity/beehive/internal/netguard"
 	"github.com/fishdivinity/beehive/internal/ragdocs"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
 const (
-	maxImageBytes  = 5 * 1024 * 1024
-	maxTopK        = 4
-	hybridVectorK  = 12
-	hybridKeywordK = 12
-	defaultEmbed   = "https://api.siliconflow.cn/v1"
-	defaultModel   = "BAAI/bge-m3"
+	maxImageBytes           = 5 * 1024 * 1024
+	maxTopK                 = 4
+	hybridVectorK           = 12
+	hybridKeywordK          = 12
+	defaultEmbed            = "https://api.siliconflow.cn/v1"
+	defaultModel            = "BAAI/bge-m3"
+	maxAIProfileConfigBytes = 64 << 10
 )
 
 // Options 构造 AI 服务；所有外部依赖可注入（测试用 httptest fake server）。
 type Options struct {
-	Store               *store.Store
-	ProfileReader       func(ctx context.Context, userID string) (*string, error)
-	RAG                 *ragdocs.Service
-	HTTPClient          *http.Client
-	EmbeddingHTTPClient *http.Client
-	EmbeddingBaseURL    string
-	EmbeddingAPIKey     string
-	EmbeddingModel      string
-	EmbeddingTimeout    time.Duration
-	HTTPVerifySSL       *bool
-	Clock               func() time.Time
-	Logger              *slog.Logger
-	ImageCache          *attach.ImageCache
-	RateLimiter         *RateLimiter
-	JSONTimeout         time.Duration
-	StreamTimeout       time.Duration
-	TestTextTimeout     time.Duration
-	TestVisionTimeout   time.Duration
-	TestSpeechTimeout   time.Duration
+	Store                     *store.Store
+	ProfileReader             func(ctx context.Context, userID string) (*string, error)
+	RAG                       *ragdocs.Service
+	HTTPClient                *http.Client
+	EmbeddingHTTPClient       *http.Client
+	CallLimiter               *CallLimiter
+	EmbeddingBaseURL          string
+	EmbeddingAPIKey           string
+	EmbeddingModel            string
+	EmbeddingTimeout          time.Duration
+	HTTPVerifySSL             *bool
+	AIPrivateNetworkAllowlist string
+	Clock                     func() time.Time
+	Logger                    *slog.Logger
+	ImageCache                *attach.ImageCache
+	RateLimiter               *RateLimiter
+	JSONTimeout               time.Duration
+	StreamTimeout             time.Duration
+	TestTextTimeout           time.Duration
+	TestVisionTimeout         time.Duration
+	TestSpeechTimeout         time.Duration
 }
 
 // Service 是 AI 域的只读/调用核心（HTTP 路由由 routers 接线）。
@@ -57,6 +61,7 @@ type Service struct {
 	rag                 *ragdocs.Service
 	httpClient          *http.Client
 	embeddingHTTPClient *http.Client
+	callLimiter         *CallLimiter
 	embeddingBaseURL    string
 	embeddingAPIKey     string
 	embeddingModel      string
@@ -84,11 +89,16 @@ func New(opts Options) *Service {
 	}
 	client := opts.HTTPClient
 	if client == nil {
-		client = NewHTTPClient(verify)
+		client = NewHTTPClient(verify, opts.AIPrivateNetworkAllowlist)
 	}
 	embedClient := opts.EmbeddingHTTPClient
 	if embedClient == nil {
-		embedClient = client
+		embedClient = newEmbeddingHTTPClient(verify)
+	}
+	callLimiter := opts.CallLimiter
+	if callLimiter == nil {
+		callLimiter = NewCallLimiter(defaultCallWindow, defaultCallRequestsPerUser,
+			defaultCallPerUserConcurrent, defaultCallGlobalConcurrent, clock)
 	}
 	imageCache := opts.ImageCache
 	if imageCache == nil {
@@ -122,6 +132,7 @@ func New(opts Options) *Service {
 		rag:                 opts.RAG,
 		httpClient:          client,
 		embeddingHTTPClient: embedClient,
+		callLimiter:         callLimiter,
 		embeddingBaseURL:    baseURL,
 		embeddingAPIKey:     opts.EmbeddingAPIKey,
 		embeddingModel:      model,
@@ -214,7 +225,7 @@ func (s *Service) aiConfigJSON(ctx context.Context, userID string) (*string, err
 		return nil, nil
 	}
 	var raw sql.NullString
-	err := s.store.DB().QueryRowContext(ctx, `SELECT ai_config_json FROM user_profiles WHERE user_id = ?`, userID).Scan(&raw)
+	err := s.store.ReadDB().QueryRowContext(ctx, `SELECT ai_config_json FROM user_profiles WHERE user_id = ?`, userID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -223,6 +234,9 @@ func (s *Service) aiConfigJSON(ctx context.Context, userID string) (*string, err
 	}
 	if !raw.Valid {
 		return nil, nil
+	}
+	if len(raw.String) > maxAIProfileConfigBytes {
+		return nil, fmt.Errorf("ai_config exceeds %d bytes", maxAIProfileConfigBytes)
 	}
 	v := raw.String
 	return &v, nil
@@ -421,6 +435,14 @@ type AskRun struct {
 	messages []ChatMessage
 	sources  []askSource
 	svc      *Service
+	lease    *CallLease
+}
+
+// Close 归还调用名额；幂等，Run 正常结束后也会调用。
+func (r *AskRun) Close() {
+	if r != nil && r.lease != nil {
+		r.lease.Release()
+	}
 }
 
 func askSSEFrame(eventType string, fields *Object) ([]byte, error) {
@@ -440,7 +462,16 @@ func askSSEFrame(eventType string, fields *Object) ([]byte, error) {
 }
 
 // PrepareAsk 执行上游 ask 的前 4 步同步校验（provider → 索引 → embedding → 检索/拼 prompt）。
-func (s *Service) PrepareAsk(ctx context.Context, userID string, req AskRequest) (*AskRun, *httpx.APIError) {
+func (s *Service) PrepareAsk(ctx context.Context, userID string, req AskRequest) (run *AskRun, runErr *httpx.APIError) {
+	lease, limitErr := s.callLimiter.Acquire(userID)
+	if limitErr != nil {
+		return nil, limitErr
+	}
+	defer func() {
+		if runErr != nil || run == nil {
+			lease.Release()
+		}
+	}()
 	req.applyDefaults()
 	aiCfg, err := s.aiConfigJSON(ctx, userID)
 	if err != nil {
@@ -494,11 +525,12 @@ func (s *Service) PrepareAsk(ctx context.Context, userID string, req AskRequest)
 			URL:      c.Chunk.URL,
 		})
 	}
-	return &AskRun{provider: provider, messages: messages, sources: sources, svc: s}, nil
+	return &AskRun{provider: provider, messages: messages, sources: sources, svc: s, lease: lease}, nil
 }
 
 // Run 流式输出 data: SSE 帧（"data: {...}\n\n"）；provider 错误转为 error 事件后结束。
 func (r *AskRun) Run(ctx context.Context, yield func([]byte) error) error {
+	defer r.Close()
 	emit := func(eventType string, fields *Object) error {
 		frame, err := askSSEFrame(eventType, fields)
 		if err != nil {
@@ -585,6 +617,11 @@ func mapDraftsError(err error, result any) *httpx.APIError {
 
 // ParseTxImage 实现 /ai/parse-tx-image 的业务流程（multipart 解析由路由层负责）。
 func (s *Service) ParseTxImage(ctx context.Context, userID string, in ParseTxImageInput) (*ParseTxImageResult, *httpx.APIError) {
+	lease, limitErr := s.callLimiter.Acquire(userID)
+	if limitErr != nil {
+		return nil, limitErr
+	}
+	defer lease.Release()
 	mime := strings.ToLower(in.ContentType)
 	switch mime {
 	case "image/jpeg", "image/png", "image/webp", "image/gif":
@@ -646,6 +683,11 @@ func (s *Service) ParseTxImage(ctx context.Context, userID string, in ParseTxIma
 
 // ParseTxText 实现 /ai/parse-tx-text 的业务流程。
 func (s *Service) ParseTxText(ctx context.Context, userID string, in ParseTxTextInput) (*ParseTxTextResult, *httpx.APIError) {
+	lease, limitErr := s.callLimiter.Acquire(userID)
+	if limitErr != nil {
+		return nil, limitErr
+	}
+	defer lease.Release()
 	aiCfg, err := s.aiConfigJSON(ctx, userID)
 	if err != nil {
 		return nil, internalAPIError()
@@ -687,9 +729,6 @@ func (s *Service) ParseTxText(ctx context.Context, userID string, in ParseTxText
 	}
 	return &ParseTxTextResult{TxDrafts: drafts}, nil
 }
-
-//go:fix inline
-func stringPtr(s string) *string { return new(s) }
 
 // TestProvider 实现 /ai/test-provider（固定 200 诊断结果；仅限流返回 429）。
 func (s *Service) TestProvider(ctx context.Context, userID string, req *TestProviderRequest) (*TestProviderResponse, *httpx.APIError) {
@@ -746,19 +785,26 @@ func (s *Service) TestProvider(ctx context.Context, userID string, req *TestProv
 		var upstream *testUpstreamHTTPError
 		var timeoutErr *testTimeoutError
 		var networkErr *testNetworkError
+		var tooLarge *transportResponseTooLargeError
 		switch {
+		case errors.Is(err, netguard.ErrBlocked):
+			resp.ErrorCode = new("AI_TEST_NETWORK")
+			resp.ErrorMessage = new("network target blocked by AI_PRIVATE_NETWORK_ALLOWLIST")
 		case errors.As(err, &upstream):
 			resp.ErrorCode = new(ClassifyTestProviderError(upstream.StatusCode, upstream.Body))
-			resp.ErrorMessage = new(fmt.Sprintf("%d: %s", upstream.StatusCode, truncRunes(upstream.Body, 200)))
+			resp.ErrorMessage = new(fmt.Sprintf("provider returned HTTP %d", upstream.StatusCode))
 		case errors.As(err, &timeoutErr):
 			resp.ErrorCode = new("AI_TEST_TIMEOUT")
-			resp.ErrorMessage = new(timeoutErr.Error())
+			resp.ErrorMessage = new("request timed out")
 		case errors.As(err, &networkErr):
 			resp.ErrorCode = new("AI_TEST_NETWORK")
-			resp.ErrorMessage = new(networkErr.Error())
+			resp.ErrorMessage = new("network request failed")
+		case errors.As(err, &tooLarge):
+			resp.ErrorCode = new("AI_TEST_UNKNOWN")
+			resp.ErrorMessage = new("provider response too large")
 		default:
 			resp.ErrorCode = new("AI_TEST_UNKNOWN")
-			resp.ErrorMessage = new(err.Error())
+			resp.ErrorMessage = new("provider test failed")
 		}
 		return resp, nil
 	}

@@ -130,7 +130,7 @@ func querySingleString(ctx context.Context, db *sql.DB, query string, args ...an
 	return s.String, nil
 }
 
-func tableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
+func tableExists(ctx context.Context, db reverseQueryer, table string) (bool, error) {
 	var n int
 	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n)
 	return n > 0, err

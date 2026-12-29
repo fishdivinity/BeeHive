@@ -14,7 +14,14 @@ import (
 func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*FullResponse, error) {
 	now := e.now()
 	resp := &FullResponse{LedgerID: ledgerExternalID}
-	err := e.store.WithTx(ctx, func(tx *sql.Tx) error {
+	var (
+		maskRef      *LedgerRef
+		maskVersion  int64
+		maskChangeID int64
+		maskOwner    string
+		needMask     bool
+	)
+	err := e.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		access, err := e.access.LedgersForUserTx(ctx, tx, userID)
 		if err != nil {
 			return err
@@ -60,15 +67,17 @@ func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*Fu
 		}
 		cacheVersion := max(ownerUserCursor, ledgerChangeID)
 		isOwner := ref.Role == "owner"
-		if cachedChangeID, content, ok := e.snapshotCache.get(ref.ID, cacheVersion); ok {
-			if !isOwner {
-				masked, err := maskSnapshotInitialBalances(content)
-				if err != nil {
-					return fmt.Errorf("脱敏共享快照：%w", err)
-				}
-				content = masked
+		if cachedChangeID, ownerContent, maskedContent, ok := e.snapshotCache.get(ref.ID, cacheVersion); ok {
+			if isOwner {
+				resp.Snapshot = newFullSnapshot(ref, cachedChangeID, ownerContent, now)
+				return nil
 			}
-			resp.Snapshot = newFullSnapshot(ref, cachedChangeID, content, now)
+			if maskedContent != "" {
+				resp.Snapshot = newFullSnapshot(ref, cachedChangeID, maskedContent, now)
+				return nil
+			}
+			maskRef, maskVersion, maskChangeID, maskOwner, needMask =
+				ref, cacheVersion, cachedChangeID, ownerContent, true
 			return nil
 		}
 		snapshot, err := buildSnapshot(ctx, tx, ref)
@@ -85,18 +94,26 @@ func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*Fu
 		}
 		contentText := string(content)
 		e.snapshotCache.put(ref.ID, cacheVersion, ledgerChangeID, contentText)
-		if !isOwner {
-			masked, err := maskSnapshotInitialBalances(contentText)
-			if err != nil {
-				return fmt.Errorf("脱敏共享快照：%w", err)
-			}
-			contentText = masked
+		if isOwner {
+			resp.Snapshot = newFullSnapshot(ref, ledgerChangeID, contentText, now)
+			return nil
 		}
-		resp.Snapshot = newFullSnapshot(ref, ledgerChangeID, contentText, now)
+		maskRef, maskVersion, maskChangeID, maskOwner, needMask =
+			ref, cacheVersion, ledgerChangeID, contentText, true
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if needMask {
+		masked, err := maskSnapshotInitialBalances(maskOwner)
+		if err != nil {
+			return nil, fmt.Errorf("脱敏共享快照：%w", err)
+		}
+		// 脱敏副本按 (ledger, version) 单独缓存；只有同版本同 changeID 的
+		// owner 条目仍在时才会写入，避免与并发重建的版本混用。
+		e.snapshotCache.putMasked(maskRef.ID, maskVersion, maskChangeID, masked)
+		resp.Snapshot = newFullSnapshot(maskRef, maskChangeID, masked, now)
 	}
 	return resp, nil
 }

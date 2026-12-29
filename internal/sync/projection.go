@@ -13,7 +13,6 @@ import (
 	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/contract"
 	"github.com/fishdivinity/beehive/internal/pyjson"
-	"github.com/fishdivinity/beehive/internal/store"
 	"github.com/fishdivinity/beehive/internal/write"
 )
 
@@ -21,104 +20,6 @@ func newJSONDecoder(s string) *json.Decoder {
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.UseNumber()
 	return dec
-}
-
-// projectionColumns 是按 merge spec 写列时的固定顺序；列名全部来自生成物。
-type projectionRow struct {
-	columns []string
-	values  []any
-}
-
-func (p *projectionRow) add(column string, value any) {
-	p.columns = append(p.columns, column)
-	p.values = append(p.values, value)
-}
-
-func derefString(p *string) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-func stringOrEmpty(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
-func intPtrToAny(p *int64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-func floatPtrToAny(p *float64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func encodeJSONColumn(v any) any {
-	if v == nil {
-		return nil
-	}
-	switch x := v.(type) {
-	case string:
-		s := strings.TrimSpace(x)
-		if s == "" {
-			return nil
-		}
-		if json.Valid([]byte(s)) {
-			return s
-		}
-		b, err := pyjson.Dumps(x)
-		if err != nil {
-			return nil
-		}
-		return string(b)
-	default:
-		b, err := pyjson.Dumps(x)
-		if err != nil {
-			return nil
-		}
-		return string(b)
-	}
-}
-
-func tagsCSVValue(v any) any {
-	return write.TagsCSVValue(v)
-}
-
-// tagSyncIDsJSON 对齐上游：空数组落 NULL，非空数组存 JSON 文本。
-func tagSyncIDsJSON(v any) any {
-	return write.TagSyncIDsJSON(v)
-}
-
-// attachmentsJSON 必须保留三态：缺键/None → NULL（快照省略），[] → "[]"，有值 → JSON。
-func attachmentsJSON(v any) any {
-	return write.AttachmentsJSON(v)
-}
-
-func timeColumnValue(v any, now time.Time) any {
-	if t, ok := parsePayloadTime(v, nil); ok {
-		return store.FormatTime(t)
-	}
-	return store.FormatTime(now)
-}
-
-func projectionColumnValue(spec contract.MergeSpec, field contract.MergeField, merged map[string]any, syncID string, now time.Time) any {
-	return write.ProjectionColumnValue(spec, field, merged, syncID, now)
 }
 
 // upsertProjectionRow 按 spec 的列与作用域写一行，ON CONFLICT 更新所有非主键列。

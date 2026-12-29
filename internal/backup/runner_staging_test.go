@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -252,7 +253,7 @@ func TestConcurrentSameSecondRunsIsolatedStaging(t *testing.T) {
 	}
 	seenSrc := map[string]bool{}
 	for _, up := range ups {
-		wantDst := "loc:" + label + ".tar.gz"
+		wantDst := RemotePath(&Remote{ID: rPlain.ID}, label+".tar.gz")
 		if up.Dst != wantDst {
 			t.Fatalf("upload dst = %q, want %q", up.Dst, wantDst)
 		}
@@ -275,7 +276,7 @@ func TestConcurrentSameSecondRunsIsolatedStaging(t *testing.T) {
 		}
 		matched := false
 		for _, up := range ups {
-			if strings.HasSuffix(up.Src, "-"+itoa(int(run.ID))+".tar.gz") {
+			if strings.HasSuffix(up.Src, "-"+strconv.Itoa(int(run.ID))+".tar.gz") {
 				matched = true
 				if int64(len(up.Data)) != *run.BytesTotal {
 					t.Fatalf("run %d bytes_total=%d, uploaded bytes=%d", run.ID, *run.BytesTotal, len(up.Data))
@@ -300,7 +301,8 @@ func TestConcurrentSameSecondRunsIsolatedStaging(t *testing.T) {
 	}
 	env.svc.Wait()
 	ups2 := takeUploads()
-	if len(ups2) != 2 || ups2[0].Dst != "loc:"+label+".tar.gz" || ups2[1].Dst != "loc:"+label+".tar.gz" || ups2[0].Src == ups2[1].Src {
+	wantPlainDst := RemotePath(&Remote{ID: rPlain.ID}, label+".tar.gz")
+	if len(ups2) != 2 || ups2[0].Dst != wantPlainDst || ups2[1].Dst != wantPlainDst || ups2[0].Src == ups2[1].Src {
 		t.Fatalf("two schedules uploads = %+v", ups2)
 	}
 	for _, up := range ups2 {
@@ -328,14 +330,14 @@ func TestConcurrentSameSecondRunsIsolatedStaging(t *testing.T) {
 	}
 	encSources := map[string]bool{}
 	for i, up := range upsEnc {
-		if up.Dst != "enc:"+label+".zip" {
+		if up.Dst != RemotePath(&Remote{ID: rEnc.ID}, label+".zip") {
 			t.Fatalf("encrypted upload dst = %q", up.Dst)
 		}
 		if encSources[up.Src] {
 			t.Fatalf("encrypted runs shared staging src %s", up.Src)
 		}
 		encSources[up.Src] = true
-		zipFile := filepath.Join(t.TempDir(), "upload-"+itoa(i)+".zip")
+		zipFile := filepath.Join(t.TempDir(), "upload-"+strconv.Itoa(i)+".zip")
 		if err := os.WriteFile(zipFile, up.Data, 0o644); err != nil {
 			t.Fatal(err)
 		}

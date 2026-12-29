@@ -63,25 +63,20 @@ func tagWirePayload(syncID, name string, color any) map[string]any {
 }
 
 func ensureTagNameUnique(ctx context.Context, tx *sql.Tx, userID, name, excludeSyncID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT sync_id, name FROM user_tag_projection WHERE user_id = ?`, userID)
-	if err != nil {
+	want := strings.ToLower(strings.TrimSpace(name))
+	var one int
+	err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM user_tag_projection
+		WHERE user_id = ? AND sync_id <> ?
+		  AND LOWER(TRIM(COALESCE(name, ''), char(32, 9, 10, 13))) = ?
+		LIMIT 1`, userID, excludeSyncID, want).Scan(&one)
+	if err == nil {
+		return validationf("write validation failed: duplicated tag")
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return &UnexpectedError{Err: fmt.Errorf("查标签重名：%w", err)}
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var existing sql.NullString
-		if err := rows.Scan(&id, &existing); err != nil {
-			return &UnexpectedError{Err: err}
-		}
-		if id == excludeSyncID {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(existing.String), name) {
-			return validationf("write validation failed: duplicated tag")
-		}
-	}
-	return rows.Err()
+	return nil
 }
 
 // validateTagNameUnique 在给定投影行集合上做标签重名校验（上游 create_tag 对
@@ -325,20 +320,12 @@ func (e *Engine) UpdateTag(ctx context.Context, sc Scope, tagID string, payload 
 		strictBase:       true,
 		newResult:        func() replayable { return &CommitMeta{} },
 		run: func(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, now time.Time) (replayable, error) {
-			rows, err := loadSpecRows(ctx, tx, tagProjectionSpec(), sc.UserID)
+			row, found, err := loadEntityForMutation(ctx, tx, tagProjectionSpec(), sc.UserID, tagID, "tag")
 			if err != nil {
 				return nil, err
 			}
-			before := make([]string, len(rows))
-			for i, row := range rows {
-				before[i] = stringValue(row["syncId"])
-			}
-			idx, row, found := findBySyncID(rows, tagID, "tag")
 			if !found {
 				return nil, &NotFoundError{Message: "Tag not found"}
-			}
-			if err := adoptLegacyEntitySyncID(ctx, tx, "user_tag_projection", "user_id", sc.UserID, "tag", before[idx], tagID); err != nil {
-				return nil, err
 			}
 			oldName, _ := trimString(row["name"])
 			name := oldName
@@ -543,20 +530,12 @@ func (e *Engine) DeleteTag(ctx context.Context, sc Scope, tagID string) (*Commit
 		strictBase:       true,
 		newResult:        func() replayable { return &CommitMeta{} },
 		run: func(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, now time.Time) (replayable, error) {
-			rows, err := loadSpecRows(ctx, tx, tagProjectionSpec(), sc.UserID)
+			row, found, err := loadEntityForMutation(ctx, tx, tagProjectionSpec(), sc.UserID, tagID, "tag")
 			if err != nil {
 				return nil, err
 			}
-			before := make([]string, len(rows))
-			for i, row := range rows {
-				before[i] = stringValue(row["syncId"])
-			}
-			idx, row, found := findBySyncID(rows, tagID, "tag")
 			if !found {
 				return nil, &NotFoundError{Message: "Tag not found"}
-			}
-			if err := adoptLegacyEntitySyncID(ctx, tx, "user_tag_projection", "user_id", sc.UserID, "tag", before[idx], tagID); err != nil {
-				return nil, err
 			}
 			oldName, _ := trimString(row["name"])
 			affected, err := detachTagReferences(ctx, tx, sc.UserID, tagID, oldName)

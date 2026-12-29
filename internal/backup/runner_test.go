@@ -181,9 +181,10 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 	}
 
 	// tar.gz 内容：db 快照、attachments、.jwt_secret、meta.json。
-	tgzData := env.fake.objects["plain:bkt/"+wantTgz]
+	bucketRemote := &Remote{ID: rPlain.ID, Name: rPlain.Name, ConfigSummary: `{"bucket":"bkt"}`}
+	tgzData := env.fake.objects[RemotePath(bucketRemote, wantTgz)]
 	if len(tgzData) == 0 {
-		t.Fatalf("missing uploaded tar.gz plain:bkt/%s; objects=%v", wantTgz, mapKeys(env.fake.objects))
+		t.Fatalf("missing uploaded tar.gz %s; objects=%v", RemotePath(bucketRemote, wantTgz), mapKeys(env.fake.objects))
 	}
 	tgzPath := filepath.Join(env.root, "first.tar.gz")
 	if err := os.WriteFile(tgzPath, tgzData, 0o644); err != nil {
@@ -249,9 +250,9 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 	}
 
 	// 加密 zip：可用 passphrase 解密出同一组文件。
-	zipData := env.fake.objects["enc:"+wantZip]
+	zipData := env.fake.objects[RemotePath(&Remote{ID: rEnc.ID}, wantZip)]
 	if len(zipData) == 0 {
-		t.Fatalf("missing uploaded zip enc:%s", wantZip)
+		t.Fatalf("missing uploaded zip %s", RemotePath(&Remote{ID: rEnc.ID}, wantZip))
 	}
 	if bytes.Equal(zipData, tgzData) {
 		t.Fatal("encrypted upload unexpectedly equals plain tar.gz")
@@ -306,7 +307,7 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 	env.now = env.now.Add(24 * time.Hour)
 	env.fake.mu.Lock()
 	env.fake.lsItems = map[string][]map[string]any{
-		RemoteRoot(&Remote{Name: "plain", ConfigSummary: `{"bucket":"bkt"}`}): {
+		RemoteRoot(bucketRemote): {
 			{"Name": "20200101-000000.tar.gz", "IsDir": false},
 			{"Name": "20260304-050907.tar.gz", "IsDir": false},
 		},
@@ -319,7 +320,7 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 	env.fake.mu.Lock()
 	deleted := append([]string(nil), env.fake.deleted...)
 	env.fake.mu.Unlock()
-	if len(deleted) != 1 || deleted[0] != "plain:bkt/20200101-000000.tar.gz" {
+	if len(deleted) != 1 || deleted[0] != RemotePath(bucketRemote, "20200101-000000.tar.gz") {
 		t.Fatalf("retention deleted = %v", deleted)
 	}
 	// 新 run 排前。
@@ -392,7 +393,7 @@ func TestServicePartialAndFailedRuns(t *testing.T) {
 	}
 	// 一个目标失败（错误日志保留尾部 500 字符）→ partial。
 	env.fake.copyFn = func(src, dst string, onProgress func(Progress)) (int, string) {
-		if strings.HasPrefix(dst, "bad:") {
+		if strings.HasPrefix(dst, rcloneRemoteName(&Remote{ID: badRemote.ID})+":") {
 			return 1, "some long rclone log " + strings.Repeat("x", 700) + " TAIL-ERROR"
 		}
 		return newFakeRclone().CopyTo(ctx, src, dst, onProgress, 0)

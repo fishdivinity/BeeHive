@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/store"
 	"github.com/google/uuid"
@@ -178,6 +179,11 @@ func WithReceiptStore(rs ReceiptStore) EngineOption {
 	return func(e *Engine) { e.receipts = rs }
 }
 
+// WithAttachmentStorageRoot 注入事务级附件 GC 的存储根；GC 物理删除只允许落在根内。
+func WithAttachmentStorageRoot(root string) EngineOption {
+	return func(e *Engine) { e.attachmentStorageRoot = root }
+}
+
 func WithAccess(a Access) EngineOption {
 	return func(e *Engine) {
 		if a != nil {
@@ -211,15 +217,16 @@ func WithTransactionMovedChecker(fn func(ctx context.Context, tx *sql.Tx, ledger
 
 // Engine 持有存储句柄与事务内的应用逻辑；可被多个请求共享。
 type Engine struct {
-	store             *store.Store
-	clock             func() time.Time
-	receipts          ReceiptStore
-	access            Access
-	writeMu           sync.Mutex
-	movedTransactions func(ctx context.Context, tx *sql.Tx, ledgerID, syncID string) (bool, error)
-	snapshotCache     *snapshotCache
-	codec             payload.Codec
-	observer          *payload.Observer
+	store                 *store.Store
+	clock                 func() time.Time
+	receipts              ReceiptStore
+	access                Access
+	writeMu               sync.Mutex
+	movedTransactions     func(ctx context.Context, tx *sql.Tx, ledgerID, syncID string) (bool, error)
+	snapshotCache         *snapshotCache
+	codec                 payload.Codec
+	observer              *payload.Observer
+	attachmentStorageRoot string
 }
 
 func New(st *store.Store, opts ...EngineOption) (*Engine, error) {
@@ -239,6 +246,11 @@ func New(st *store.Store, opts ...EngineOption) (*Engine, error) {
 	}
 	for _, opt := range opts {
 		opt(e)
+	}
+	if e.attachmentStorageRoot == "" {
+		// Empty configured root resolves to the attachment default; only the
+		// low-level collector API without a root keeps test-only legacy behavior.
+		e.attachmentStorageRoot = attach.ResolveStorageRoot("")
 	}
 	return e, nil
 }

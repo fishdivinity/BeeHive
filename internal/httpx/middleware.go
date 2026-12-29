@@ -18,6 +18,10 @@ type Deps struct {
 	ErrorLogger  *slog.Logger
 	Metrics      *Metrics
 	CORS         CORSConfig
+	// RouteLimits 为空时使用默认路由限额（1MiB 默认 + 已知上传/流式路由）。
+	RouteLimits *RouteLimitPolicy
+	// MaxHeaderCount 为空/非正时使用 DefaultMaxHeaderCount。
+	MaxHeaderCount int
 }
 
 // Middleware 是链上的一环。名字只用于断言顺序：中间件错序不会报错，只会静默失效。
@@ -40,6 +44,7 @@ func Chain(deps Deps) []Middleware {
 		{Name: "recover", Handler: Recover(errorLogger)},
 		{Name: "request-id", Handler: RequestIDMiddleware()},
 		{Name: "access-log", Handler: AccessLog(deps)},
+		{Name: "header-limits", Handler: HeaderLimits(deps.MaxHeaderCount)},
 		{Name: "cors", Handler: CORS(deps.CORS)},
 	}
 }
@@ -49,6 +54,7 @@ func Install(app *fiber.App, deps Deps) {
 	for _, mw := range Chain(deps) {
 		app.Use(mw.Handler)
 	}
+	InstallTransportLimits(app, deps.RouteLimits)
 }
 
 // RequestIDMiddleware 复用调用方传来的请求 ID，没有就生成一个 uuid4 十六进制串。
@@ -110,30 +116,46 @@ func Recover(logger *slog.Logger) fiber.Handler {
 //
 // 耗时头在这一层写：handler 返回后、响应真正发出前，headers 仍可追加。
 func AccessLog(deps Deps) fiber.Handler {
-	return func(c fiber.Ctx) error {
+	return func(c fiber.Ctx) (handlerErr error) {
 		start := time.Now()
-		handlerErr := c.Next()
-		elapsed := time.Since(start)
-
-		if deps.Metrics != nil {
-			deps.Metrics.Inc("beecount_http_requests_total", 1)
-			if handlerErr != nil {
-				deps.Metrics.Inc("beecount_http_errors_total", 1)
+		completed := false
+		defer func() {
+			elapsed := time.Since(start)
+			status := finalResponseStatus(c, handlerErr, completed)
+			if deps.Metrics != nil {
+				deps.Metrics.Inc("beecount_http_requests_total", 1)
+				if handlerErr != nil || !completed {
+					deps.Metrics.Inc("beecount_http_errors_total", 1)
+				}
 			}
-		}
-		c.Set(HeaderResponseTimeMs, fmt.Sprintf("%d", elapsed.Milliseconds()))
-		accessLogger := deps.AccessLogger
-		if accessLogger == nil {
-			accessLogger = deps.Logger
-		}
-		if accessLogger != nil {
-			accessLogger.Info("http",
-				"request_id", RequestID(c),
-				"method", c.Method(),
-				"path", c.Path(),
-				"status", c.Response().StatusCode(),
-				"duration_ms", elapsed.Milliseconds())
-		}
+			c.Set(HeaderResponseTimeMs, fmt.Sprintf("%d", elapsed.Milliseconds()))
+			accessLogger := deps.AccessLogger
+			if accessLogger == nil {
+				accessLogger = deps.Logger
+			}
+			if accessLogger != nil {
+				accessLogger.Info("http",
+					"request_id", RequestID(c),
+					"method", c.Method(),
+					"path", c.Path(),
+					"status", status,
+					"duration_ms", elapsed.Milliseconds())
+			}
+		}()
+		handlerErr = c.Next()
+		completed = true
 		return handlerErr
 	}
+}
+
+// finalResponseStatus 记录最终写出的状态：错误在链返回后才由 ErrorHandler 写入响应，
+// 所以从错误本身取状态，而不是读此时仍是默认值的响应状态。
+func finalResponseStatus(c fiber.Ctx, handlerErr error, completed bool) int {
+	if !completed {
+		return http.StatusInternalServerError
+	}
+	if handlerErr != nil {
+		return ErrorStatus(handlerErr)
+	}
+	return c.Response().StatusCode()
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -229,7 +230,7 @@ func (r *RcloneRunner) LsJSON(ctx context.Context, remote string, maxDepth int) 
 	var cancel context.CancelFunc
 	runCtx, cancel = context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, r.Binary, "--config", r.ConfigPath, "lsjson", remote, "--max-depth", itoa(maxDepth))
+	cmd := exec.CommandContext(runCtx, r.Binary, "--config", r.ConfigPath, "lsjson", remote, "--max-depth", strconv.Itoa(maxDepth))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -269,26 +270,4 @@ func (r *RcloneRunner) DeleteFile(ctx context.Context, remotePath string) error 
 		return &RcloneError{Msg: msg}
 	}
 	return nil
-}
-
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }

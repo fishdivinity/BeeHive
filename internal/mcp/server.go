@@ -19,6 +19,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/ai"
 	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/config"
+	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/read"
 	"github.com/fishdivinity/beehive/internal/store"
 	"github.com/fishdivinity/beehive/internal/write"
@@ -250,6 +251,7 @@ func New(opts Options) (*Service, error) {
 		JSONResponse:               true,
 		DisableLocalhostProtection: true,
 		Logger:                     logger,
+		MaxRequestBodyBytes:        opts.MaxRequestBytes,
 	}))
 	withLimit := limitRequestBody(svc.mcpHTTP, opts.MaxRequestBytes)
 	svc.handler = PATAuth(withLimit, authenticator, touch)
@@ -385,7 +387,7 @@ func formatToolResult(spec *ToolSpec, value any) (*sdk.CallToolResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := decodeJSONUseNumber(raw, &normalized); err != nil {
+		if err := pyjson.DecodeUseNumber(raw, &normalized); err != nil {
 			return nil, err
 		}
 	}
@@ -454,8 +456,13 @@ func limitRequestBody(next http.Handler, max int64) http.Handler {
 				return
 			}
 			_ = r.Body.Close()
+			// 只缓冲一次：兼容层直接共享这份字节，SDK 从同一份字节重新读取。
+			r = r.WithContext(withBufferedBody(r.Context(), body))
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			r.ContentLength = int64(len(body))
+			r.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(body)), nil
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

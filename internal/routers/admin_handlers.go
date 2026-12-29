@@ -3,11 +3,15 @@ package routers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 
 	"github.com/fishdivinity/beehive/internal/admin"
 	"github.com/fishdivinity/beehive/internal/httpx"
@@ -126,6 +130,9 @@ func (s *Admin) patchUser(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if input.IsEnabled != nil && !*input.IsEnabled && s.hub != nil {
+		s.hub.CloseUser(c.Params("user_id"))
+	}
 	return httpx.JSON(c, http.StatusOK, out)
 }
 
@@ -168,6 +175,9 @@ func (s *Admin) deleteUser(c fiber.Ctx) error {
 	out, err := s.svc.DeleteUser(c.Context(), actor, c.Params("user_id"))
 	if err != nil {
 		return err
+	}
+	if s.hub != nil {
+		s.hub.CloseUser(c.Params("user_id"))
 	}
 	return httpx.JSON(c, http.StatusOK, out)
 }
@@ -330,25 +340,7 @@ func parseCleanupRecords(c fiber.Ctx) ([]admin.OrphanRecord, error) {
 }
 
 func itoaTest(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
+	return strconv.Itoa(v)
 }
 
 func (s *Admin) dataCleanupClean(c fiber.Ctx) error {
@@ -463,13 +455,67 @@ func (s *Admin) syncErrors(c fiber.Ctx) error {
 
 // ---- backups ----
 
+// backupSnapshotBodySlack 与路由层/服务层共用同一包装余量口径。
+const backupSnapshotBodySlack int64 = admin.BackupUploadBodySlackBytes
+
+// backupSnapshotUploadSem bounds snapshot upload parsing to one at a time per
+// process so two large decoded object trees cannot coexist.
+var backupSnapshotUploadSem = make(chan struct{}, 1)
+
+// readBackupSnapshotBodyBounded 在 semaphore 内读取 snapshot 请求体：已缓冲的请求
+// 直接检查长度；流式请求只读取 budget+1 字节，超限不会先把整包读入内存。
+func readBackupSnapshotBodyBounded(c fiber.Ctx, budget int64) ([]byte, *httpx.APIError) {
+	if stream := c.Request().BodyStream(); stream != nil {
+		limit := budget + 1
+		if limit <= 0 {
+			limit = budget
+		}
+		data, err := io.ReadAll(io.LimitReader(stream, limit))
+		if err != nil {
+			return nil, validationError("body", "Invalid JSON body")
+		}
+		if int64(len(data)) > budget {
+			return nil, httpx.NewError(http.StatusRequestEntityTooLarge, "Backup upload too large")
+		}
+		return data, nil
+	}
+	body := c.Request().Body()
+	if int64(len(body)) > budget {
+		return nil, httpx.NewError(http.StatusRequestEntityTooLarge, "Backup upload too large")
+	}
+	return body, nil
+}
+
+// decodeJSONObjectBytes 与 decodeJSONBody 保持相同的空体/非对象/坏 JSON 校验文案，
+// 但消费已按预算读取的字节，避免再次从请求体读取。
+func decodeJSONObjectBytes(raw []byte, dst any) *httpx.APIError {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return validationError("body", "Field required")
+	}
+	if bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{' {
+		return validationError("body", "Input should be a valid JSON object")
+	}
+	if err := json.Unmarshal(trimmed, dst); err != nil {
+		return validationError("body", "Invalid JSON body")
+	}
+	return nil
+}
+
 func (s *Admin) uploadBackupDB(c fiber.Ctx) error {
 	actor, err := adminCurrentUser(c)
 	if err != nil {
 		return err
 	}
-	form, formErr := c.MultipartForm()
+	bodyBudget := s.svc.BackupUploadBodyBudget()
+	if int64(c.Request().Header.ContentLength()) > bodyBudget {
+		return httpx.NewError(http.StatusRequestEntityTooLarge, "Backup upload too large")
+	}
+	form, formErr := c.RequestCtx().Request.MultipartFormWithLimit(intLimitFromConfig(bodyBudget))
 	if formErr != nil {
+		if errors.Is(formErr, fasthttp.ErrBodyTooLarge) {
+			return httpx.NewError(http.StatusRequestEntityTooLarge, "Backup upload too large")
+		}
 		return validationError("body", "Input should be a valid multipart form")
 	}
 	ledgerID, ok := formString(form, "ledger_id")
@@ -480,9 +526,12 @@ func (s *Admin) uploadBackupDB(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	raw, apiErr := readFileHeader(fileHeader)
+	raw, tooLarge, apiErr := readUploadFileLimited(fileHeader, s.svc.BackupMaxUploadBytes())
 	if apiErr != nil {
 		return apiErr
+	}
+	if tooLarge {
+		return httpx.NewError(http.StatusRequestEntityTooLarge, "Backup upload too large")
 	}
 	note, _ := formString(form, "note")
 	metadata, _ := formString(form, "metadata")
@@ -499,8 +548,25 @@ func (s *Admin) uploadBackupSnapshot(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Reject oversized bodies before decoding JSON or constructing the payload
+	// object tree. Content-Length covers normal clients without reading the
+	// body; chunked requests are checked after the slot is acquired below.
+	bodyBudget := s.svc.BackupUploadBodyBudget()
+	if int64(c.Request().Header.ContentLength()) > bodyBudget {
+		return httpx.NewError(http.StatusRequestEntityTooLarge, "Backup upload too large")
+	}
+	select {
+	case backupSnapshotUploadSem <- struct{}{}:
+		defer func() { <-backupSnapshotUploadSem }()
+	default:
+		return httpx.NewError(http.StatusTooManyRequests, "Backup upload already in progress")
+	}
+	rawBody, apiErr := readBackupSnapshotBodyBounded(c, bodyBudget)
+	if apiErr != nil {
+		return apiErr
+	}
 	var body map[string]json.RawMessage
-	if apiErr := decodeJSONBody(c, &body, false); apiErr != nil {
+	if apiErr := decodeJSONObjectBytes(rawBody, &body); apiErr != nil {
 		return apiErr
 	}
 	rawLedger, ok := body["ledger_id"]
@@ -518,13 +584,20 @@ func (s *Admin) uploadBackupSnapshot(c fiber.Ctx) error {
 	if isJSONNull(rawPayload) {
 		return validationError("payload", "Input should be a valid dictionary")
 	}
+	rawNote, hasNote := body["note"]
+	rawMeta, hasMeta := body["metadata"]
+	// Drop the raw request map before decoding so the copied payload bytes are
+	// not retained alongside the decoded object tree. rawPayload still keeps
+	// the bytes alive until the ordered decode finishes.
+	body = nil
 	decodedPayload, payloadErr := pyjson.DecodeOrdered(rawPayload)
+	rawPayload = nil
 	payload, payloadOK := decodedPayload.(pyjson.Object)
 	if payloadErr != nil || !payloadOK {
 		return validationError("payload", "Input should be a valid dictionary")
 	}
 	var note *string
-	if rawNote, present := body["note"]; present && !isJSONNull(rawNote) {
+	if hasNote && !isJSONNull(rawNote) {
 		var v string
 		if err := json.Unmarshal(rawNote, &v); err != nil {
 			return validationError("note", "Input should be a valid string")
@@ -532,7 +605,7 @@ func (s *Admin) uploadBackupSnapshot(c fiber.Ctx) error {
 		note = &v
 	}
 	metadata := pyjson.Object{}
-	if rawMeta, present := body["metadata"]; present {
+	if hasMeta {
 		if isJSONNull(rawMeta) {
 			return validationError("metadata", "Input should be a valid dictionary")
 		}

@@ -90,7 +90,7 @@ func ToolDefinitions() ([]*ToolSpec, error) {
 		}
 		// 用 sdk.Tool 可接受的结构校验 inputSchema，同时保留原始 JSON 字节。
 		var schemaNode map[string]any
-		if err := decodeJSONUseNumber(meta.InputSchema, &schemaNode); err != nil {
+		if err := pyjson.DecodeUseNumber(meta.InputSchema, &schemaNode); err != nil {
 			return nil, fmt.Errorf("解析 %s inputSchema：%w", meta.Name, err)
 		}
 		var parsed jsonschema.Schema
@@ -151,23 +151,16 @@ func (sp *ToolSpec) sdkTool() *sdk.Tool {
 // JSON Schema 的 additionalProperties:false 拦截。
 func (sp *ToolSpec) validateArguments(raw json.RawMessage) (map[string]any, error) {
 	trimmed := bytes.TrimSpace(raw)
-	validated := map[string]any{}
 	args := map[string]any{}
 	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		if err := json.Unmarshal(trimmed, &validated); err != nil {
+		if err := pyjson.DecodeUseNumber(trimmed, &args); err != nil {
 			return nil, fmt.Errorf("invalid arguments: %v", err)
-		}
-		if err := decodeJSONUseNumber(trimmed, &args); err != nil {
-			return nil, fmt.Errorf("invalid arguments: %v", err)
-		}
-		if validated == nil {
-			validated = map[string]any{}
 		}
 		if args == nil {
 			args = map[string]any{}
 		}
 	}
-	if err := sp.resolved.Validate(validated); err != nil {
+	if err := sp.resolved.Validate(args); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %v", err)
 	}
 	applySchemaDefaults(sp.schemaNode, sp.schemaNode, args)

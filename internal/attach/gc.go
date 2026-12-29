@@ -27,22 +27,43 @@ type gcKey struct{}
 // GCCollector 收集同一事务里调度删除的附件 id，事务提交前统一检查引用并删行，
 // 提交成功后再 unlink 物理文件。后续变更恢复引用时，检查会发现仍被引用而保留。
 type GCCollector struct {
-	user    map[string]map[string]bool
-	ledger  map[string]map[string]bool
-	unlinks []string
-	created []string
+	user        map[string]map[string]bool
+	ledger      map[string]map[string]bool
+	unlinks     []string
+	created     []string
+	storageRoot string
 }
 
-func newGCCollector() *GCCollector {
+func newGCCollector(storageRoot ...string) *GCCollector {
+	root := ""
+	if len(storageRoot) > 0 {
+		// Passing a root slot (even an empty configured value) opts into
+		// containment checks. Empty resolves to the same default root used by
+		// attachment storage, while omitting the slot keeps the legacy unrooted
+		// behavior used only by low-level unit tests.
+		candidate := ""
+		for _, value := range storageRoot {
+			if strings.TrimSpace(value) != "" {
+				candidate = value
+				break
+			}
+		}
+		root = ResolveStorageRoot(candidate)
+	}
 	return &GCCollector{
-		user:   map[string]map[string]bool{},
-		ledger: map[string]map[string]bool{},
+		user:        map[string]map[string]bool{},
+		ledger:      map[string]map[string]bool{},
+		storageRoot: root,
 	}
 }
 
 // WithGCCollector 把收集器挂到 context；write/sync 事务入口各挂一个。
-func WithGCCollector(ctx context.Context) (context.Context, *GCCollector) {
-	c := newGCCollector()
+// 传入附件存储根（空值按默认附件根解析）后，Unlink/Rollback 只删除解析后
+// 仍位于根内的普通文件；根外路径、末级符号链接（含指向根内目标的链接）与
+// 非普通文件跳过并记 warning。只有完全不传参数时才保留旧的直接 unlink 行为，
+// 供内部单元测试使用；生产装配必须至少传一个根参数（可为空配置值）。
+func WithGCCollector(ctx context.Context, storageRoot ...string) (context.Context, *GCCollector) {
+	c := newGCCollector(storageRoot...)
 	return context.WithValue(ctx, gcKey{}, c), c
 }
 
@@ -116,7 +137,7 @@ func (c *GCCollector) Unlink(logger *slog.Logger) {
 	if c == nil {
 		return
 	}
-	UnlinkFiles(logger, c.unlinks)
+	c.unlinkFiles(logger, c.unlinks)
 }
 
 // TrackCreatedFile 登记本事务新写入的物理文件；事务失败时 Rollback 删除，
@@ -132,10 +153,56 @@ func (c *GCCollector) Rollback(logger *slog.Logger) {
 	if c == nil || len(c.created) == 0 {
 		return
 	}
-	UnlinkFiles(logger, c.created)
+	c.unlinkFiles(logger, c.created)
+}
+
+// unlinkFiles 按收集器的存储根校验每个路径：根非空时只删除解析后仍位于根内
+// 的普通文件，末级符号链接与非普通文件一律跳过；解析失败或越界只记 warning，
+// 不执行 os.Remove。
+func (c *GCCollector) unlinkFiles(logger *slog.Logger, paths []string) {
+	if logger == nil {
+		logger = loggingring.Named(slog.Default(), loggingring.NameAttachments)
+	}
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		target := p
+		if c.storageRoot != "" {
+			resolved, _, err := StatStorageFile(c.storageRoot, p)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				logger.Warn("attachment gc unlink skipped: path outside storage root",
+					"path", p, "root", c.storageRoot, "error", err)
+				continue
+			}
+			target = resolved
+		} else {
+			// Unrooted mode is a low-level test compatibility path; it still must
+			// not follow a final symlink or remove a non-regular file.
+			info, err := os.Lstat(p)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					logger.Warn("attachment gc unlink failed", "path", p, "error", err)
+				}
+				continue
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+				logger.Warn("attachment gc unlink skipped: path outside storage root",
+					"path", p, "error", "not a regular file")
+				continue
+			}
+		}
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logger.Warn("attachment gc unlink failed", "path", p, "error", err)
+		}
+	}
 }
 
 // UnlinkFiles 逐个删除物理文件；失败只记 warning 不回滚 DB。
+// 调用方若持有事务级 GCCollector 应使用其 Unlink/Rollback 以获得存储根约束。
 func UnlinkFiles(logger *slog.Logger, paths []string) {
 	if logger == nil {
 		logger = loggingring.Named(slog.Default(), loggingring.NameAttachments)
@@ -151,25 +218,18 @@ func UnlinkFiles(logger *slog.Logger, paths []string) {
 }
 
 // RemoveEmptyParents 从文件所在目录向上逐级 rmdir，直到 storageRoot；不删根、
-// 不越过根、遇到非空目录即停。路径解析失败或越界时静默返回。
+// 不越过根、遇到非空目录即停。路径解析使用与写入相同的根与包含规则，
+// 解析失败或越界时静默返回。
 func RemoveEmptyParents(filePath, storageRoot string) {
 	if strings.TrimSpace(storageRoot) == "" || strings.TrimSpace(filePath) == "" {
 		return
 	}
-	root, err := filepath.Abs(storageRoot)
+	root := ResolveStorageRoot(storageRoot)
+	resolved, err := ResolveStoragePath(root, filePath)
 	if err != nil {
 		return
 	}
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
-	}
-	parent, err := filepath.Abs(filepath.Dir(filePath))
-	if err != nil {
-		return
-	}
-	if resolved, err := filepath.EvalSymlinks(parent); err == nil {
-		parent = resolved
-	}
+	parent := filepath.Dir(resolved)
 	for {
 		rel, err := filepath.Rel(root, parent)
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -202,7 +262,7 @@ func gcOrphanAttachmentsUser(ctx context.Context, tx *sql.Tx, userID string, fil
 			continue
 		}
 		seen[id] = true
-		referenced, err := fileIDStillReferenced(ctx, tx, userID, id)
+		referenced, err := AttachmentReferencedByUser(ctx, tx, userID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -239,7 +299,7 @@ func gcOrphanAttachmentsForLedger(ctx context.Context, tx *sql.Tx, ledgerID stri
 			continue
 		}
 		seen[id] = true
-		referenced, err := fileIDStillReferencedInLedger(ctx, tx, ledgerID, id)
+		referenced, err := AttachmentReferencedInLedger(ctx, tx, ledgerID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -263,48 +323,6 @@ func gcOrphanAttachmentsForLedger(ctx context.Context, tx *sql.Tx, ledgerID stri
 		}
 	}
 	return paths, nil
-}
-
-func likePatterns(fileID string) []string {
-	return []string{
-		`%"cloudFileId":"` + fileID + `"%`,
-		`%"cloudFileId": "` + fileID + `"%`,
-		`%"` + fileID + `":%`,
-	}
-}
-
-func fileIDStillReferenced(ctx context.Context, tx *sql.Tx, userID, fileID string) (bool, error) {
-	pats := likePatterns(fileID)
-	var count int
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM read_tx_projection
-		WHERE user_id = ? AND (
-			attachments_json LIKE ? OR attachments_json LIKE ? OR pending_attachment_gc_json LIKE ?
-		)`, userID, pats[0], pats[1], pats[2]).Scan(&count); err != nil {
-		return false, fmt.Errorf("扫描附件引用：%w", err)
-	}
-	if count > 0 {
-		return true, nil
-	}
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM user_category_projection
-		WHERE user_id = ? AND icon_cloud_file_id = ?`, userID, fileID).Scan(&count); err != nil {
-		return false, fmt.Errorf("扫描分类图标引用：%w", err)
-	}
-	return count > 0, nil
-}
-
-func fileIDStillReferencedInLedger(ctx context.Context, tx *sql.Tx, ledgerID, fileID string) (bool, error) {
-	pats := likePatterns(fileID)
-	var count int
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM read_tx_projection
-		WHERE ledger_id = ? AND (
-			attachments_json LIKE ? OR attachments_json LIKE ? OR pending_attachment_gc_json LIKE ?
-		)`, ledgerID, pats[0], pats[1], pats[2]).Scan(&count); err != nil {
-		return false, fmt.Errorf("扫描账本附件引用：%w", err)
-	}
-	return count > 0, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -625,7 +643,7 @@ func CollectCategoryIconFileIDs(ctx context.Context, tx *sql.Tx, userID, syncID 
 // ExpirePendingAttachmentGC 释放到期候选（最多 limit 条/批）。若 pending 的 sha256
 // 或文件名仍匹配现存 attachment_files 则保留；其余事务内删行，提交后 unlink。
 // 返回处理的行数。
-func ExpirePendingAttachmentGC(ctx context.Context, st *store.Store, now time.Time, limit int, logger *slog.Logger) (int, error) {
+func ExpirePendingAttachmentGC(ctx context.Context, st *store.Store, now time.Time, limit int, logger *slog.Logger, storageRoot ...string) (int, error) {
 	if limit <= 0 {
 		limit = 128
 	}
@@ -635,7 +653,7 @@ func ExpirePendingAttachmentGC(ctx context.Context, st *store.Store, now time.Ti
 	processed := 0
 	var collector *GCCollector
 	err := st.WithTx(ctx, func(tx *sql.Tx) error {
-		collector = newGCCollector()
+		collector = newGCCollector(storageRoot...)
 		nowText := store.FormatTime(now.UTC())
 		rows, err := tx.QueryContext(ctx, `
 			SELECT ledger_id, sync_id, user_id, attachments_json, pending_attachment_gc_json

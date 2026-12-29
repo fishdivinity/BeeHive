@@ -24,9 +24,6 @@ type testEnv struct {
 	now    time.Time
 }
 
-//go:fix inline
-func ptrS(v string) *string { return new(v) }
-
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -749,15 +746,6 @@ func TestReadCoreEndToEnd(t *testing.T) {
 		t.Fatalf("shared editor csv = %q", u2CSV.String())
 	}
 }
-
-//go:fix inline
-func ptrFloat(v float64) *float64 { return new(v) }
-
-//go:fix inline
-func ptrTime(v time.Time) *time.Time { return new(v) }
-
-//go:fix inline
-func ptrLimit(v int) *int { return new(v) }
 
 func TestServiceAnalyticsAnomalyAndBoundary(t *testing.T) {
 	env := newTestEnv(t)

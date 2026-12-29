@@ -4,15 +4,17 @@ import "github.com/fishdivinity/beehive/internal/httpx"
 
 // 导入域业务错误码（顶层 error_code；信封与状态码由路由层用 APIError 输出）。
 const (
-	CodeEmptyFile       = "IMPORT_EMPTY_FILE"
-	CodeFileTooLarge    = "IMPORT_FILE_TOO_LARGE"
-	CodeXLSXParseFailed = "IMPORT_XLSX_PARSE_FAILED"
-	CodeDecodeFailed    = "IMPORT_DECODE_FAILED"
-	CodeNoRows          = "IMPORT_NO_ROWS"
-	CodeTooManyRows     = "IMPORT_TOO_MANY_ROWS"
-	CodeLedgerNotFound  = "IMPORT_LEDGER_NOT_FOUND"
-	CodeTokenExpired    = "IMPORT_TOKEN_EXPIRED"
-	CodeNoTargetLedger  = "IMPORT_NO_TARGET_LEDGER"
+	CodeEmptyFile          = "IMPORT_EMPTY_FILE"
+	CodeFileTooLarge       = "IMPORT_FILE_TOO_LARGE"
+	CodePayloadTooLarge    = "IMPORT_PAYLOAD_TOO_LARGE"
+	CodeParseLimitExceeded = "IMPORT_PARSE_LIMIT_EXCEEDED"
+	CodeXLSXParseFailed    = "IMPORT_XLSX_PARSE_FAILED"
+	CodeDecodeFailed       = "IMPORT_DECODE_FAILED"
+	CodeNoRows             = "IMPORT_NO_ROWS"
+	CodeTooManyRows        = "IMPORT_TOO_MANY_ROWS"
+	CodeLedgerNotFound     = "IMPORT_LEDGER_NOT_FOUND"
+	CodeTokenExpired       = "IMPORT_TOKEN_EXPIRED"
+	CodeNoTargetLedger     = "IMPORT_NO_TARGET_LEDGER"
 
 	CodeParseMappingIncomplete = "PARSE_MAPPING_INCOMPLETE"
 	CodeParseMissingRequired   = "PARSE_MISSING_REQUIRED"
@@ -44,6 +46,16 @@ func ErrUploadEmptyFile() *httpx.APIError {
 
 func ErrUploadFileTooLarge() *httpx.APIError {
 	return APIError(413, CodeFileTooLarge, "limit_bytes", MaxFileBytes)
+}
+
+// ErrUploadPayloadTooLarge 表示解析后的导入数据超出 token 缓存预算，limit 为对应字节上限。
+func ErrUploadPayloadTooLarge(limit int64) *httpx.APIError {
+	return APIError(413, CodePayloadTooLarge, "limit_bytes", limit)
+}
+
+// ErrUploadParseLimitExceeded 表示 CSV 解析的列/单元格/字段/单行资源上限被超过。
+func ErrUploadParseLimitExceeded(kind string, limit int) *httpx.APIError {
+	return APIError(413, CodeParseLimitExceeded, "limit_kind", kind, "limit", limit)
 }
 
 func ErrUploadDecodeFailed() *httpx.APIError {

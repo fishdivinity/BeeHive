@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-//go:fix inline
-func ptrF(v float64) *float64 { return new(v) }
-
 func TestAnalyticsRangeAndBucketKey(t *testing.T) {
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	rr, err := ResolveAnalyticsRange(ScopeMonth, "2026-06", now, 480, 10)

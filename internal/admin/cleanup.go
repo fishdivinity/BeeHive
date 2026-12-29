@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/payload"
-	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -95,44 +94,12 @@ type CleanResult struct {
 	Failures     []CleanFailure `json:"failures"`
 }
 
-//go:fix inline
-func ptr(v string) *string { return new(v) }
-
-//go:fix inline
-func i64ptr(v int64) *int64 { return new(v) }
-
 func shortID(s string, n int) string {
 	runes := []rune(s)
 	if len(runes) <= n {
 		return s
 	}
 	return string(runes[:n])
-}
-
-type rowQueryer interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-// fileIDStillReferenced 与 attach.gc 的判定一致：扫该用户 tx 附件引用与分类图标引用。
-func fileIDStillReferenced(ctx context.Context, q rowQueryer, userID, fileID string) (bool, error) {
-	patNoSpace := `%"cloudFileId":"` + fileID + `"%`
-	patWithSpace := `%"cloudFileId": "` + fileID + `"%`
-	patPending := `%` + `"` + fileID + `":%`
-	var count int
-	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM read_tx_projection
-		WHERE user_id = ? AND (
-			attachments_json LIKE ? OR attachments_json LIKE ? OR pending_attachment_gc_json LIKE ?
-		)`, userID, patNoSpace, patWithSpace, patPending).Scan(&count); err != nil {
-		return false, err
-	}
-	if count > 0 {
-		return true, nil
-	}
-	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_category_projection
-		WHERE user_id = ? AND icon_cloud_file_id = ?`, userID, fileID).Scan(&count); err != nil {
-		return false, err
-	}
-	return count > 0, nil
 }
 
 func (s *Service) scanTxMissing(ctx context.Context, orphanType, syncColumn, nameColumn, titleVerb, subtitleLabel, accountTable string) ([]OrphanRecord, error) {
@@ -360,7 +327,7 @@ func (s *Service) scanAttachmentNoRef(ctx context.Context) ([]OrphanRecord, erro
 	rows.Close()
 	out := make([]OrphanRecord, 0)
 	for _, r := range list {
-		referenced, err := fileIDStillReferenced(ctx, s.st.DB(), r.userID, r.id)
+		referenced, err := attach.AttachmentReferencedByUser(ctx, s.st.DB(), r.userID, r.id)
 		if err != nil {
 			return nil, err
 		}
@@ -410,7 +377,7 @@ func (s *Service) scanAttachmentFileMissing(ctx context.Context) ([]OrphanRecord
 		if storagePath == "" {
 			continue
 		}
-		if _, err := os.Stat(storagePath); err == nil {
+		if _, _, err := attach.StatStorageFile(s.storageRoot(), storagePath); err == nil {
 			continue
 		}
 		title := fileName.String
@@ -514,11 +481,12 @@ func (s *Service) scanDiskFileNoRow(ctx context.Context, root string) ([]OrphanR
 	if root == "" {
 		return nil, nil
 	}
+	root = attach.ResolveStorageRoot(root)
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return nil, nil
 	}
 	db := s.st.DB()
-	rows, err := db.QueryContext(ctx, `SELECT storage_path FROM attachment_files WHERE storage_path IS NOT NULL`)
+	rows, err := db.QueryContext(ctx, `SELECT storage_path FROM attachment_files WHERE storage_path IS NOT NULL AND storage_path != ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -529,8 +497,10 @@ func (s *Service) scanDiskFileNoRow(ctx context.Context, root string) ([]OrphanR
 			rows.Close()
 			return nil, err
 		}
-		if p != "" {
-			dbPaths[p] = true
+		// DB 与磁盘路径按同一根与符号链接规则解析后再比较；越界或无法
+		// 解析的 DB 路径不会与根内的磁盘文件相等。
+		if resolved, err := attach.ResolveStoragePath(root, p); err == nil {
+			dbPaths[resolved] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -546,16 +516,23 @@ func (s *Service) scanDiskFileNoRow(ctx context.Context, root string) ([]OrphanR
 		}
 		if entry.IsDir() {
 			rel, err := filepath.Rel(root, path)
-			if err == nil && (rel == "profile-avatars" || rel == ".thumbnails") {
+			if err == nil && filepath.Dir(rel) == "." && attach.IsNonAttachmentDir(entry.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if dbPaths[path] {
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		resolved, err := attach.ResolveStoragePath(root, path)
+		if err != nil {
+			return nil
+		}
+		if dbPaths[resolved] {
 			return nil
 		}
 		var size *int64
-		if info, err := os.Stat(path); err == nil {
+		if info, err := os.Lstat(resolved); err == nil && info.Mode().IsRegular() {
 			v := info.Size()
 			size = &v
 		}
@@ -564,7 +541,7 @@ func (s *Service) scanDiskFileNoRow(ctx context.Context, root string) ([]OrphanR
 			Type:      OrphanDiskFileNoRow,
 			Title:     entry.Name(),
 			Subtitle:  "磁盘文件无 DB 行 · " + rel,
-			FilePath:  new(path),
+			FilePath:  new(resolved),
 			SizeBytes: size,
 			CanClean:  true,
 		})
@@ -627,7 +604,7 @@ func (s *Service) Scan(ctx context.Context) (*ScanReport, error) {
 	fileOrphans = append(fileOrphans, attNoRef...)
 	fileOrphans = append(fileOrphans, attFileMissing...)
 	fileOrphans = append(fileOrphans, txBroken...)
-	root := expandHome(s.cfg.AttachmentStorageDir)
+	root := attach.ResolveStorageRoot(s.cfg.AttachmentStorageDir)
 	diskOrphans, err := s.scanDiskFileNoRow(ctx, root)
 	if err != nil {
 		return nil, wrap("disk_file_no_row", err)
@@ -702,57 +679,6 @@ func extraString(extra map[string]any, key string) string {
 	}
 }
 
-func extraInt64(extra map[string]any, key string) (int64, bool) {
-	if extra == nil {
-		return 0, false
-	}
-	v, ok := extra[key]
-	if !ok || v == nil {
-		return 0, false
-	}
-	switch t := v.(type) {
-	case int64:
-		return t, true
-	case int:
-		return int64(t), true
-	case float64:
-		return int64(t), true
-	case json.Number:
-		n, err := t.Int64()
-		return n, err == nil
-	case string:
-		var n int64
-		if _, err := fmt.Sscan(t, &n); err == nil {
-			return n, true
-		}
-	}
-	return 0, false
-}
-
-func extraStrings(extra map[string]any, key string) []string {
-	if extra == nil {
-		return nil
-	}
-	v, ok := extra[key]
-	if !ok || v == nil {
-		return nil
-	}
-	switch t := v.(type) {
-	case []string:
-		return t
-	case []any:
-		out := make([]string, 0, len(t))
-		for _, item := range t {
-			if s, ok := item.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 func ledgerSyncFromRecord(r OrphanRecord) (string, string, error) {
 	ledgerID := extraString(r.Extra, "ledger_id")
 	syncID := extraString(r.Extra, "sync_id")
@@ -765,197 +691,6 @@ func ledgerSyncFromRecord(r OrphanRecord) (string, string, error) {
 	return ledgerID, syncID, nil
 }
 
-// Clean 批量清理；每条记录单独事务提交，失败继续，文件 IO 在 commit 后 best-effort。
-func (s *Service) Clean(ctx context.Context, records []OrphanRecord, actorUserID ...string) (*CleanResult, error) {
-	actor := ""
-	if len(actorUserID) > 0 {
-		actor = actorUserID[0]
-	}
-	for _, r := range records {
-		if !knownOrphanTypes[r.Type] {
-			return nil, httpError(400, "unknown orphan type: "+r.Type)
-		}
-	}
-	result := &CleanResult{SuccessCount: 0, Failures: make([]CleanFailure, 0)}
-	for _, record := range records {
-		var ops []func() error
-		err := s.st.WithTx(ctx, func(tx *sql.Tx) error {
-			return s.dispatchClean(ctx, tx, record, actor, &ops)
-		})
-		if err != nil {
-			if s.cleanupLogger != nil {
-				s.cleanupLogger.Warn("clean record db failed", "record", record.UniqueKey(), "error", err)
-			}
-			result.Failures = append(result.Failures, CleanFailure{RecordKey: record.UniqueKey(), Error: err.Error()})
-			continue
-		}
-		result.SuccessCount++
-		for _, op := range ops {
-			if err := op(); err != nil {
-				if s.cleanupLogger != nil {
-					s.cleanupLogger.Warn("clean record file op failed", "record", record.UniqueKey(), "error", err)
-				}
-			}
-		}
-	}
-	return result, nil
-}
-
-func (s *Service) dispatchClean(ctx context.Context, tx *sql.Tx, r OrphanRecord, actorUserID string, ops *[]func() error) error {
-	now := s.now()
-	switch r.Type {
-	case OrphanTxMissingCategory:
-		return clearTxField(ctx, tx, r, "category_sync_id", "category_name")
-	case OrphanTxMissingAccount:
-		return clearTxField(ctx, tx, r, "account_sync_id", "account_name")
-	case OrphanTxMissingFromAccount:
-		return clearTxField(ctx, tx, r, "from_account_sync_id", "from_account_name")
-	case OrphanTxMissingToAccount:
-		return clearTxField(ctx, tx, r, "to_account_sync_id", "to_account_name")
-	case OrphanBudgetMissingCategory:
-		ledgerID, syncID, err := ledgerSyncFromRecord(r)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE read_budget_projection SET category_sync_id = NULL
-			WHERE ledger_id = ? AND sync_id = ?`, ledgerID, syncID)
-		return err
-	case OrphanCategoryMissingParent:
-		return deleteOrphanCategory(ctx, tx, r, actorUserID, now)
-	case OrphanSyncChangeMissingEntity:
-		if r.RowID == nil || *r.RowID == "" {
-			return fmt.Errorf("sync_change record 缺 row_id (change_id)")
-		}
-		changeID, err := parseInt64(*r.RowID)
-		if err != nil {
-			return fmt.Errorf("sync_change record 的 row_id 非法: %w", err)
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM change_log WHERE seq = ?`, changeID)
-		return err
-	case OrphanAttachmentNoRef:
-		if r.RowID == nil || *r.RowID == "" {
-			return fmt.Errorf("attachment record 缺 row_id")
-		}
-		var storagePath sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT storage_path FROM attachment_files WHERE id = ?`, *r.RowID).Scan(&storagePath)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM attachment_files WHERE id = ?`, *r.RowID); err != nil {
-			return err
-		}
-		if storagePath.String != "" {
-			path := storagePath.String
-			*ops = append(*ops, func() error {
-				if _, err := os.Stat(path); err == nil {
-					if err := os.Remove(path); err != nil {
-						return err
-					}
-				}
-				removeEmptyParents(path, s.storageRoot())
-				return nil
-			})
-		}
-		return nil
-	case OrphanAttachmentFileMissing:
-		if r.RowID == nil || *r.RowID == "" {
-			return fmt.Errorf("attachment record 缺 row_id")
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM attachment_files WHERE id = ?`, *r.RowID)
-		return err
-	case OrphanDiskFileNoRow:
-		var filePath string
-		if r.FilePath != nil {
-			filePath = *r.FilePath
-		}
-		*ops = append(*ops, func() error {
-			if filePath == "" {
-				return fmt.Errorf("disk file record 缺 file_path")
-			}
-			if _, err := os.Stat(filePath); err == nil {
-				if err := os.Remove(filePath); err != nil {
-					return err
-				}
-			}
-			removeEmptyParents(filePath, s.storageRoot())
-			return nil
-		})
-		return nil
-	case OrphanTxRefBrokenAttachment:
-		ledgerID, syncID, err := ledgerSyncFromRecord(r)
-		if err != nil {
-			return err
-		}
-		broken := extraStrings(r.Extra, "broken_file_ids")
-		if len(broken) == 0 {
-			return nil
-		}
-		brokenSet := map[string]bool{}
-		for _, id := range broken {
-			brokenSet[id] = true
-		}
-		var attachmentsRaw sql.NullString
-		err = tx.QueryRowContext(ctx, `SELECT attachments_json FROM read_tx_projection
-			WHERE ledger_id = ? AND sync_id = ?`, ledgerID, syncID).Scan(&attachmentsRaw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(attachmentsRaw.String) == "" {
-			return nil
-		}
-		parsed, err := pyjson.DecodeOrdered([]byte(attachmentsRaw.String))
-		if err != nil {
-			return nil
-		}
-		list, ok := parsed.([]any)
-		if !ok {
-			return nil
-		}
-		kept := make([]any, 0, len(list))
-		for _, item := range list {
-			if m, ok := item.(pyjson.Object); ok {
-				if rawFID, ok := m.Get("cloudFileId"); ok {
-					if fid, ok := rawFID.(string); ok && brokenSet[fid] {
-						continue
-					}
-				}
-			} else if m, ok := item.(map[string]any); ok {
-				if fid, ok := m["cloudFileId"].(string); ok && brokenSet[fid] {
-					continue
-				}
-			}
-			kept = append(kept, item)
-		}
-		var value any
-		if len(kept) > 0 {
-			if raw, err := pyjson.Dumps(kept); err == nil {
-				value = string(raw)
-			}
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE read_tx_projection SET attachments_json = ?
-			WHERE ledger_id = ? AND sync_id = ?`, value, ledgerID, syncID)
-		return err
-	default:
-		return fmt.Errorf("unknown OrphanType: %s", r.Type)
-	}
-}
-
-func clearTxField(ctx context.Context, tx *sql.Tx, r OrphanRecord, syncColumn, nameColumn string) error {
-	ledgerID, syncID, err := ledgerSyncFromRecord(r)
-	if err != nil {
-		return err
-	}
-	query := fmt.Sprintf("UPDATE read_tx_projection SET %s = NULL, %s = NULL WHERE ledger_id = ? AND sync_id = ?", syncColumn, nameColumn)
-	_, err = tx.ExecContext(ctx, query, ledgerID, syncID)
-	return err
-}
-
 func parseInt64(raw string) (int64, error) {
 	var value int64
 	if _, err := fmt.Sscan(strings.TrimSpace(raw), &value); err != nil {
@@ -966,42 +701,30 @@ func parseInt64(raw string) (int64, error) {
 
 func deleteOrphanCategory(ctx context.Context, tx *sql.Tx, r OrphanRecord, actorUserID string, now time.Time) error {
 	if r.UserID == nil || *r.UserID == "" || r.SyncID == nil || *r.SyncID == "" {
-		return fmt.Errorf("分类清理缺少扫描版本，请重新扫描")
-	}
-	sourceChangeID, ok := extraInt64(r.Extra, "source_change_id")
-	if !ok {
-		return fmt.Errorf("分类清理缺少扫描版本，请重新扫描")
+		return cleanupStale("分类清理缺少 user_id/sync_id")
 	}
 	userID, syncID := *r.UserID, *r.SyncID
-	rows, err := scanCategoryOrphanRows(ctx, &txQueryer{tx: tx},
+	rows, err := scanCategoryOrphanRows(ctx, tx,
 		" AND child.user_id = ? AND child.sync_id = ?", userID, syncID)
 	if err != nil {
 		return err
 	}
-	canDelete := false
-	if len(rows) > 0 {
-		row := rows[0]
-		canDelete = row.SourceChangeID == sourceChangeID && row.parentDeleted() && !row.Referenced
-	}
-	if !canDelete {
-		var exists int
-		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_category_projection WHERE user_id = ? AND sync_id = ?`,
-			userID, syncID).Scan(&exists)
-		if err != nil {
-			return err
-		}
-		if exists > 0 {
-			return fmt.Errorf("分类已变化、父分类删除未确认或仍有引用，请重新扫描")
-		}
+	if len(rows) == 0 {
+		// 已清理或已迁移：保持幂等成功。
 		return nil
 	}
+	row := rows[0]
+	if !row.parentDeleted() || row.Referenced {
+		return cleanupStale("父分类删除未确认或仍有引用")
+	}
+	sourceChangeID := row.SourceChangeID
 	res, err := tx.ExecContext(ctx, `DELETE FROM user_category_projection
 		WHERE user_id = ? AND sync_id = ? AND source_change_id = ?`, userID, syncID, sourceChangeID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("分类已变化、父分类删除未确认或仍有引用，请重新扫描")
+		return cleanupStale("分类已变化")
 	}
 	deletePayload, err := payload.EncodeFields(nil)
 	if err != nil {
@@ -1030,61 +753,4 @@ func deleteOrphanCategory(ctx context.Context, tx *sql.Tx, r OrphanRecord, actor
 		WHERE user_id = ? AND entity_type = 'category' AND entity_sync_id = ? AND action != 'delete'`,
 		userID, syncID)
 	return err
-}
-
-type txQueryer struct{ tx *sql.Tx }
-
-func (q *txQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return q.tx.QueryContext(ctx, query, args...)
-}
-
-func (s *Service) storageRoot() string {
-	raw := expandHome(s.cfg.AttachmentStorageDir)
-	if raw == "" {
-		raw = "."
-	}
-	resolved, err := resolvePath(raw)
-	if err != nil {
-		return raw
-	}
-	return resolved
-}
-
-func resolvePath(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved), nil
-	}
-	return filepath.Clean(abs), nil
-}
-
-// removeEmptyParents 从文件父目录向上删空目录；严格限制在 storage root 之下，不删根本身。
-func removeEmptyParents(filePath, stopAt string) {
-	if filePath == "" {
-		return
-	}
-	root, err := resolvePath(stopAt)
-	if err != nil {
-		return
-	}
-	parent, err := resolvePath(filepath.Dir(filePath))
-	if err != nil {
-		return
-	}
-	for {
-		if parent == root || strings.EqualFold(parent, root) {
-			return
-		}
-		rel, err := filepath.Rel(root, parent)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-			return
-		}
-		if err := os.Remove(parent); err != nil {
-			return
-		}
-		parent = filepath.Dir(parent)
-	}
 }

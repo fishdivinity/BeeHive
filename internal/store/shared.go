@@ -330,7 +330,9 @@ func scanSharedLedgerInvite(row rowScanner) (*SharedLedgerInvite, error) {
 	if inv.CreatedAt, err = ParseTime(created); err != nil {
 		return nil, fmt.Errorf("解析邀请创建时间：%w", err)
 	}
-	inv.UsedAt = timePtr(usedAt)
+	if inv.UsedAt, err = timePtr(usedAt); err != nil {
+		return nil, fmt.Errorf("解析邀请使用时间：%w", err)
+	}
 	inv.UsedBy = ptrFromNull(usedBy)
 	return &inv, nil
 }

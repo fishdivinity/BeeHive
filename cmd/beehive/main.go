@@ -18,16 +18,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/fishdivinity/beehive/internal/app"
-	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/bootstrapadmin"
 	"github.com/fishdivinity/beehive/internal/buildinfo"
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
 	"github.com/fishdivinity/beehive/internal/payload"
-	"github.com/fishdivinity/beehive/internal/ragdocs"
-	"github.com/fishdivinity/beehive/internal/rates"
-	"github.com/fishdivinity/beehive/internal/read"
 	"github.com/fishdivinity/beehive/internal/routers"
 	"github.com/fishdivinity/beehive/internal/store"
 )
@@ -88,9 +84,7 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 
 	// 存储先起：路由里的就绪探针要拿它的句柄，迁移没过就不该有对外服务。
 	storage := app.NewStorage(dbPath)
-	gcLoop := attach.NewGCLoopWithProvider(storage,
-		attach.WithGCLoopLogger(loggingring.Named(logger, loggingring.NameAttachments)))
-	group, err := app.Start(context.Background(), storage, gcLoop)
+	group, err := app.Start(context.Background(), storage)
 	if err != nil {
 		return fmt.Errorf("启动存储：%w", err)
 	}
@@ -120,44 +114,11 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 
 	metrics := httpx.NewMetrics()
 	versionPolicy := routers.LoadVersionPolicy()
-	authService, err := routers.NewAuth(cfg, storage.Store(), routers.AuthOptions{
-		Logger:        loggingring.Named(logger, loggingring.NameAuth),
-		VersionPolicy: versionPolicy,
-	})
-	if err != nil {
-		return fmt.Errorf("构造认证服务：%w", err)
-	}
-	hub := routers.NewWSHub(metrics)
-	rateProxy := rates.NewProxy(storage.Store(),
-		rates.WithProxyTTL(time.Duration(cfg.ExchangeRateCacheTTLHours)*time.Hour),
-		rates.WithProxyUpstream(cfg.ExchangeRateUpstream))
-	writeService, err := routers.NewWrite(authService, hub, routers.WithWriteRateLookup(rateProxy))
-	if err != nil {
-		return fmt.Errorf("构造写路径服务：%w", err)
-	}
-	ragService, err := ragdocs.FromConfig(cfg, time.Now, loggingring.Named(logger, loggingring.NameDocsRefresh))
-	if err != nil {
-		return fmt.Errorf("构造 RAG 索引服务：%w", err)
-	}
-	adminService, err := routers.NewAdmin(authService, hub,
-		routers.WithAdminLogger(loggingring.Named(logger, loggingring.NameAdmin)),
-		routers.WithAdminRAG(ragService))
-	if err != nil {
-		return fmt.Errorf("构造管理服务：%w", err)
-	}
-	var mcpService *routers.MCP
+	var runtime routers.Runtime
 	server, registrar, err := routers.Build(routers.Options{
-		OnMCP:  func(m *routers.MCP) { mcpService = m },
-		Config: cfg,
-		Auth:   authService,
-		Read:   read.New(storage.Store()),
-		Write:  writeService,
-		Admin:  adminService,
-		RAG:    ragService,
-		WSHub:  hub,
-		ExchangeRates: func(ctx context.Context, base string) (any, error) {
-			return rateProxy.GetExchangeRates(ctx, base)
-		},
+		Config:    cfg,
+		Store:     storage.Store(),
+		OnRuntime: func(rt routers.Runtime) { runtime = rt },
 		Deps: httpx.Deps{
 			Logger:       logger,
 			AccessLogger: loggingring.Named(logger, loggingring.NameAccess),
@@ -185,13 +146,30 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 	if err != nil {
 		return fmt.Errorf("组装路由：%w", err)
 	}
+	// GC 循环与后台调度由 Build 构造、在此启动；defer 逆序保证先停后台任务，
+	// 再关 GC 与数据库。附件 GC 在存储启动后构建，仍早于开始监听。
+	if runtime.GCLoop != nil {
+		gcGroup, gcErr := app.Start(context.Background(), runtime.GCLoop)
+		if gcErr != nil {
+			return fmt.Errorf("启动附件 GC：%w", gcErr)
+		}
+		defer func() {
+			closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+			defer cancel()
+			err = errors.Join(err, gcGroup.Close(closeCtx))
+		}()
+	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
-	ragService.StartBackground(bgCtx)
-	adminService.StartSchedulers()
-	defer adminService.StopSchedulers()
-	if mcpService != nil {
-		stopMCP := mcpService.StartSchedulers(bgCtx)
+	if runtime.RAG != nil {
+		runtime.RAG.StartBackground(bgCtx)
+	}
+	if runtime.Admin != nil {
+		runtime.Admin.StartSchedulers()
+		defer runtime.Admin.StopSchedulers()
+	}
+	if runtime.MCP != nil {
+		stopMCP := runtime.MCP.StartSchedulers(bgCtx)
 		defer stopMCP()
 	}
 

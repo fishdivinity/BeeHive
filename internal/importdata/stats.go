@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -104,41 +105,14 @@ func snapshotAmountString(v any) (string, bool) {
 	case float32:
 		return pythonFloatString(float64(t)), true
 	case int:
-		return itoa(t), true
+		return strconv.Itoa(t), true
 	case int64:
-		return int64ToStr(t), true
+		return strconv.FormatInt(t, 10), true
 	case int32:
-		return itoa(int(t)), true
+		return strconv.Itoa(int(t)), true
 	default:
 		return "", false
 	}
-}
-
-func itoa(n int) string {
-	return int64ToStr(int64(n))
-}
-
-func int64ToStr(n int64) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	var buf [24]byte
-	i := len(buf)
-	m := n
-	if neg {
-		m = -m
-	}
-	for m > 0 {
-		i--
-		buf[i] = byte('0' + m%10)
-		m /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }
 
 // BuildExistingSets 对齐 stats.build_existing_sets（snapshot 为 dict 形态）。

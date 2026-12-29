@@ -65,7 +65,7 @@ func (s *Service) WorkspaceAnalytics(
 	}
 	now := s.now()
 	var out WorkspaceAnalyticsOut
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledgers, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -79,7 +79,17 @@ func (s *Service) WorkspaceAnalytics(
 		if err != nil {
 			return err
 		}
-		transactions := make([]aggregate.Transaction, 0)
+		acc, err := aggregate.NewAnalyticsAccumulator(aggregate.AnalyticsInput{
+			Scope:           filter.Scope,
+			Metric:          filter.Metric,
+			Period:          filter.Period,
+			Now:             now,
+			TZOffsetMinutes: filter.TZOffsetMinutes,
+			MonthStartDay:   monthStartDay,
+		}, rr)
+		if err != nil {
+			return err
+		}
 		if len(ledgerIDs) > 0 {
 			query := `SELECT tx_type, COALESCE(native_amount, amount), happened_at,
 				category_name, exclude_from_stats
@@ -88,6 +98,15 @@ func (s *Service) WorkspaceAnalytics(
 			for _, id := range ledgerIDs {
 				args = append(args, id)
 			}
+			if rr.Start != nil {
+				query += ` AND happened_at >= ?`
+				args = append(args, formatStoredTime(*rr.Start))
+			}
+			if rr.End != nil {
+				query += ` AND happened_at < ?`
+				args = append(args, formatStoredTime(*rr.End))
+			}
+			query += ` AND exclude_from_stats = 0`
 			rows, err := tx.QueryContext(ctx, query, args...)
 			if err != nil {
 				return fmt.Errorf("查询 analytics 交易：%w", err)
@@ -109,7 +128,7 @@ func (s *Service) WorkspaceAnalytics(
 					_ = rows.Close()
 					return err
 				}
-				transactions = append(transactions, aggregate.Transaction{
+				acc.Add(aggregate.Transaction{
 					TxType: txType, Amount: amount, NativeAmount: &amount,
 					HappenedAt: happenedAt, CategoryName: categoryName.String,
 					ExcludeFromStats: excludeFromStats != 0,
@@ -123,15 +142,8 @@ func (s *Service) WorkspaceAnalytics(
 				return fmt.Errorf("关闭 analytics 交易游标：%w", err)
 			}
 		}
-		out, err = aggregate.BuildAnalyticsInRange(aggregate.AnalyticsInput{
-			Scope:           filter.Scope,
-			Metric:          filter.Metric,
-			Period:          filter.Period,
-			Now:             now,
-			TZOffsetMinutes: filter.TZOffsetMinutes,
-			Transactions:    transactions,
-		}, rr)
-		return err
+		out = acc.Finish()
+		return nil
 	})
 	if err != nil {
 		return WorkspaceAnalyticsOut{}, err
@@ -154,7 +166,7 @@ func (s *Service) WorkspaceAccounts(
 	}
 	offset := filter.Offset
 	out := make([]WorkspaceAccountOut, 0)
-	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledgers, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -189,7 +201,7 @@ func (s *Service) WorkspaceAccounts(
 		if err != nil {
 			return fmt.Errorf("查询账户统计交易：%w", err)
 		}
-		txRowsProjection := make([]aggregate.Transaction, 0)
+		statsAcc := aggregate.NewAccountStatsAccumulator()
 		for txRows.Next() {
 			var (
 				txType                  string
@@ -200,7 +212,7 @@ func (s *Service) WorkspaceAccounts(
 				_ = txRows.Close()
 				return fmt.Errorf("扫描账户统计交易：%w", err)
 			}
-			txRowsProjection = append(txRowsProjection, aggregate.Transaction{
+			statsAcc.Add(aggregate.Transaction{
 				TxType: txType, Amount: amount,
 				AccountSyncID: accountID.String, FromAccountSyncID: fromID.String,
 				ToAccountSyncID: toID.String,
@@ -213,7 +225,7 @@ func (s *Service) WorkspaceAccounts(
 		if err := txRows.Close(); err != nil {
 			return fmt.Errorf("关闭账户统计游标：%w", err)
 		}
-		statsByAccount := aggregate.AggregateAccountStats(txRowsProjection)
+		statsByAccount := statsAcc.Finish()
 
 		accountQuery := `
 			SELECT sync_id, name, account_type, currency, initial_balance, note,
@@ -333,7 +345,7 @@ func (s *Service) WorkspaceCategories(
 	}
 	offset := filter.Offset
 	out := make([]WorkspaceCategoryOut, 0)
-	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		_, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -488,7 +500,7 @@ func (s *Service) WorkspaceTags(
 	}
 	offset := filter.Offset
 	out := make([]WorkspaceTagOut, 0)
-	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		_, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -547,7 +559,7 @@ func (s *Service) WorkspaceTags(
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("关闭 workspace 标签游标：%w", err)
 		}
-		transactions := make([]aggregate.Transaction, 0)
+		statsAcc := aggregate.NewTagStatsAccumulator(refs)
 		if len(ledgerIDs) > 0 {
 			txArgs := make([]any, 0, len(ledgerIDs))
 			for _, id := range ledgerIDs {
@@ -555,7 +567,8 @@ func (s *Service) WorkspaceTags(
 			}
 			txRows, err := tx.QueryContext(ctx, `
 				SELECT tx_type, amount, native_amount, exclude_from_stats, tag_sync_ids_json, tags_csv
-				FROM read_tx_projection WHERE ledger_id IN (`+placeholders(len(ledgerIDs))+`)`, txArgs...)
+				FROM read_tx_projection WHERE ledger_id IN (`+placeholders(len(ledgerIDs))+`)
+				  AND exclude_from_stats = 0`, txArgs...)
 			if err != nil {
 				return fmt.Errorf("查询标签统计交易：%w", err)
 			}
@@ -571,7 +584,7 @@ func (s *Service) WorkspaceTags(
 					_ = txRows.Close()
 					return fmt.Errorf("扫描标签统计交易：%w", err)
 				}
-				transactions = append(transactions, aggregate.Transaction{
+				statsAcc.Add(aggregate.Transaction{
 					TxType: txType, Amount: amount, NativeAmount: nullableFloat(nativeAmount),
 					ExcludeFromStats: excludeFromStats != 0,
 					TagSyncIDsJSON:   tagSyncIDsJSON.String, TagsCSV: tagsCSV.String,
@@ -585,7 +598,7 @@ func (s *Service) WorkspaceTags(
 				return fmt.Errorf("关闭标签统计游标：%w", err)
 			}
 		}
-		stats := aggregate.AggregateTagStats(transactions, refs)
+		stats := statsAcc.Finish()
 		for i := range records {
 			stat := stats[records[i].ID]
 			records[i].TxCount = stat.Count
@@ -615,7 +628,7 @@ func (s *Service) WorkspaceLedgerCounts(
 	}
 	var out WorkspaceLedgerCountsOut
 	now := s.now()
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		_, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -698,7 +711,7 @@ func (s *Service) NetWorthHistory(
 	}
 	now := s.now()
 	out := NetWorthHistoryOut{Series: []NetWorthHistorySeriesItemOut{}}
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledgers, ledgerIDs, err := s.loadVisibleLedgerIDs(ctx, tx, userID, filter.LedgerID)
 		if err != nil {
 			return err
@@ -798,6 +811,14 @@ func (s *Service) NetWorthHistory(
 			return fmt.Errorf("关闭汇率覆盖游标：%w", err)
 		}
 
+		netAcc := aggregate.NewNetWorthAccumulator(aggregate.NetWorthInput{
+			Now:             now,
+			TZOffsetMinutes: filter.TZOffsetMinutes,
+			BaseCurrency:    strings.ToUpper(strings.TrimSpace(primaryCurrency.String)),
+			CachePayload:    cachePayload,
+			Overrides:       overrides,
+			Accounts:        accounts,
+		})
 		txArgs := make([]any, 0, len(ledgerIDs))
 		for _, id := range ledgerIDs {
 			txArgs = append(txArgs, id)
@@ -810,7 +831,6 @@ func (s *Service) NetWorthHistory(
 		if err != nil {
 			return fmt.Errorf("查询净值交易：%w", err)
 		}
-		transactions := make([]aggregate.Transaction, 0)
 		for txRows.Next() {
 			var (
 				txType                  string
@@ -827,7 +847,7 @@ func (s *Service) NetWorthHistory(
 				_ = txRows.Close()
 				return err
 			}
-			transactions = append(transactions, aggregate.Transaction{
+			netAcc.Add(aggregate.Transaction{
 				TxType: txType, Amount: amount, HappenedAt: happenedAt,
 				AccountSyncID: accountID.String, FromAccountSyncID: fromID.String,
 				ToAccountSyncID: toID.String,
@@ -840,15 +860,7 @@ func (s *Service) NetWorthHistory(
 		if err := txRows.Close(); err != nil {
 			return fmt.Errorf("关闭净值交易游标：%w", err)
 		}
-		out = aggregate.BuildNetWorthHistory(aggregate.NetWorthInput{
-			Now:             now,
-			TZOffsetMinutes: filter.TZOffsetMinutes,
-			BaseCurrency:    strings.ToUpper(strings.TrimSpace(primaryCurrency.String)),
-			CachePayload:    cachePayload,
-			Overrides:       overrides,
-			Accounts:        accounts,
-			Transactions:    transactions,
-		})
+		out = netAcc.Finish()
 		return nil
 	})
 	if err != nil {

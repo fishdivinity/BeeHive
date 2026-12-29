@@ -60,9 +60,6 @@ type adminTestEnv struct {
 	rootDir string
 }
 
-//go:fix inline
-func strptr(v string) *string { return new(v) }
-
 func newAdminTestEnv(t *testing.T, mutate func(*config.Config), adminOpts ...AdminOption) *adminTestEnv {
 	t.Helper()
 	root := t.TempDir()

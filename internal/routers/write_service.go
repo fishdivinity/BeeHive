@@ -30,9 +30,10 @@ type Write struct {
 
 // WriteOptions 是写路径的可选依赖。
 type WriteOptions struct {
-	RateLookup write.RateLookup
-	ImageCache *attach.ImageCache
-	Metrics    *httpx.Metrics
+	RateLookup            write.RateLookup
+	ImageCache            *attach.ImageCache
+	Metrics               *httpx.Metrics
+	AttachmentStorageRoot string
 }
 
 // WriteOption 配置写路径构造。
@@ -61,6 +62,11 @@ func WithWriteMetrics(counter *httpx.Metrics) WriteOption {
 	}
 }
 
+// WithWriteAttachmentStorageRoot 显式覆盖事务级附件 GC 的存储根（默认取配置）。
+func WithWriteAttachmentStorageRoot(root string) WriteOption {
+	return func(o *WriteOptions) { o.AttachmentStorageRoot = root }
+}
+
 // NewWrite 构造写路径服务；默认接入 SQL 幂等回执与共享账本成员访问。
 func NewWrite(a *Auth, hub *WSHub, opts ...WriteOption) (*Write, error) {
 	if a == nil || a.st == nil {
@@ -81,6 +87,13 @@ func NewWrite(a *Auth, hub *WSHub, opts ...WriteOption) (*Write, error) {
 		strict = a.cfg.StrictBaseChangeID
 		attachmentDir = a.cfg.AttachmentStorageDir
 	}
+	if options.AttachmentStorageRoot != "" {
+		attachmentDir = options.AttachmentStorageRoot
+	}
+	// Empty configured directory resolves to the same default root as attachment
+	// storage; never leave the GC/ledger cleanup unrooted in production wiring.
+	storageRoot := attach.ResolveStorageRoot(attachmentDir)
+	attachmentDir = storageRoot
 	logger := loggingring.Named(a.logger, loggingring.NameWrite)
 	var counter payload.Counter
 	if options.Metrics != nil {
@@ -90,6 +103,7 @@ func NewWrite(a *Auth, hub *WSHub, opts ...WriteOption) (*Write, error) {
 		write.WithClock(a.now),
 		write.WithStrictBaseChangeID(strict),
 		write.WithAttachmentStorageDir(attachmentDir),
+		write.WithAttachmentStorageRoot(storageRoot),
 		write.WithLogger(logger),
 		write.WithPayloadObserver(payload.NewObserver(logger, counter)),
 	}

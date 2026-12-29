@@ -59,7 +59,7 @@ func (s *Store) ClearDeviceSyncFailure(ctx context.Context, deviceID, direction 
 
 // ListDeviceSyncFailures 返回某台设备的全部失败连续期（按方向排序）。
 func (s *Store) ListDeviceSyncFailures(ctx context.Context, deviceID string) ([]DeviceSyncFailure, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT device_id, direction, incident_id,
+	rows, err := s.ReadDB().QueryContext(ctx, `SELECT device_id, direction, incident_id,
 		failure_count, reason, first_failed_at, last_failed_at
 		FROM device_sync_failures WHERE device_id = ? ORDER BY direction`, deviceID)
 	if err != nil {
@@ -72,7 +72,7 @@ func (s *Store) ListDeviceSyncFailures(ctx context.Context, deviceID string) ([]
 // ListActiveDeviceSyncFailures 返回用户未撤销设备中达到阈值的失败连续期。
 // 顺序对齐上游通知聚合：设备 ID 升序、同设备按 direction 升序。
 func (s *Store) ListActiveDeviceSyncFailures(ctx context.Context, userID string, minCount int) ([]DeviceSyncFailure, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT f.device_id, d.name, f.direction, f.incident_id,
+	rows, err := s.ReadDB().QueryContext(ctx, `SELECT f.device_id, d.name, f.direction, f.incident_id,
 		f.failure_count, f.reason, f.first_failed_at, f.last_failed_at
 		FROM device_sync_failures f JOIN devices d ON d.id = f.device_id
 		WHERE d.user_id = ? AND d.revoked_at IS NULL AND f.failure_count >= ?
@@ -130,7 +130,7 @@ func (s *Store) NotificationReceipts(ctx context.Context, userID string, keys []
 		for _, k := range chunk {
 			args = append(args, k)
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT notification_id FROM user_notification_reads
+		rows, err := s.ReadDB().QueryContext(ctx, `SELECT notification_id FROM user_notification_reads
 			WHERE user_id = ? AND notification_id IN (`+strings.TrimSuffix(placeholders, ",")+`)`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("读取通知回执：%w", err)

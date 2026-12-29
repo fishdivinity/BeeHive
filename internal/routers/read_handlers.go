@@ -197,15 +197,9 @@ func (r *Read) workspaceTransactionsCSV(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	filter, apiErr := readQueryWorkspaceTransactionFilter(c)
+	filter, apiErr := readQueryCSVTransactionFilter(c)
 	if apiErr != nil {
 		return apiErr
-	}
-	if filter.Limit != nil && (*filter.Limit < 1 || *filter.Limit > 2000) {
-		return readQueryValidationError("limit", "Input should be within range")
-	}
-	if filter.Offset < 0 {
-		return readQueryValidationError("offset", "Input should be greater than or equal to 0")
 	}
 	filter.TXIDs = readQueryStringList(c, "tx_ids")
 	tzOffset, apiErr := readQueryTZOffset(c)
@@ -239,6 +233,35 @@ func (r *Read) workspaceTransactionsCSV(c fiber.Ctx) error {
 		return r.readError(err)
 	}
 	return nil
+}
+
+// readQueryCSVTransactionFilter 解析 CSV 导出参数：上游 CSV 接口没有 limit/offset，
+// 因此不解析也不校验这两个参数，传任意值都按未提供处理。
+func readQueryCSVTransactionFilter(c fiber.Ctx) (read.WorkspaceTransactionFilter, *httpx.APIError) {
+	var out read.WorkspaceTransactionFilter
+	out.LedgerID = readQueryString(c, "ledger_id")
+	out.UserID = readQueryString(c, "user_id")
+	out.TxType = readQueryString(c, "tx_type")
+	out.AccountName = readQueryString(c, "account_name")
+	out.Q = readQueryString(c, "q")
+	out.TXSyncID = readQueryString(c, "tx_sync_id")
+	out.TagSyncID = readQueryString(c, "tag_sync_id")
+	out.CategorySyncID = readQueryString(c, "category_sync_id")
+	out.AccountSyncID = readQueryString(c, "account_sync_id")
+	var apiErr *httpx.APIError
+	if out.AmountMin, apiErr = readQueryFloat(c, "amount_min"); apiErr != nil {
+		return out, apiErr
+	}
+	if out.AmountMax, apiErr = readQueryFloat(c, "amount_max"); apiErr != nil {
+		return out, apiErr
+	}
+	if out.DateFrom, apiErr = readQueryDateTime(c, "date_from"); apiErr != nil {
+		return out, apiErr
+	}
+	if out.DateTo, apiErr = readQueryDateTime(c, "date_to"); apiErr != nil {
+		return out, apiErr
+	}
+	return out, nil
 }
 
 func (r *Read) workspaceAccounts(c fiber.Ctx) error {

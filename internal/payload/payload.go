@@ -159,7 +159,7 @@ func (*PlaintextCodec) DecodeValue(raw []byte) (any, error) {
 }
 
 // DecodeStrictObject 通过 codec 的严格对象解码能力解码；codec 未提供该能力时退回 Decode。
-// 读取与名称回退入口需要严格的整段输入语义；同步入口继续使用 Decode 的宽松解码。
+// 同步、读取与名称回退入口都使用严格整段输入语义（空载荷的兼容在调用方处理）。
 func DecodeStrictObject(codec Codec, raw []byte) (View, error) {
 	if strict, ok := codec.(interface {
 		DecodeStrictObject([]byte) (View, error)

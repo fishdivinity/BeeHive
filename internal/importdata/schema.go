@@ -13,7 +13,20 @@ const (
 	DefaultDedupStrategy = "skip_duplicates"
 	MaxFileBytes         = 10 * 1024 * 1024
 	MaxRowCount          = 50_000
-	TokenTTL             = 30 * time.Minute
+	// CSV 解析资源上限：列数对齐 XLSX；单元格上限覆盖 5 万行 ×20 列 + 表头；
+	// 单字段 64KiB、单记录 1MiB 远高于正常账单字段，同时避免在构造行前放大。
+	MaxCSVColumns     = 256
+	MaxCSVCells       = 1 << 20
+	MaxCSVFieldBytes  = 64 << 10
+	MaxCSVRecordBytes = 1 << 20
+	TokenTTL          = 30 * time.Minute
+	// 导入 token 缓存预算：单条记录按展开后的 ImportData 与映射元数据估算。
+	// 全局 128MiB 与单用户 128MiB；每用户只保留一个 active token，
+	// 因此每用户条数上限由结构本身保证，并发用户共享全局预算。
+	MaxTokenCacheBytes   = 128 << 20
+	MaxTokenUserBytes    = 128 << 20
+	MaxTokenCacheEntries = 64
+	TokenCleanupInterval = time.Minute
 )
 
 // ImportFieldMapping 对齐 services/import_data/schema.py:ImportFieldMapping。

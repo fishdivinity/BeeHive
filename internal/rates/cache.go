@@ -23,8 +23,21 @@ type cacheCore struct {
 	ttl time.Duration
 	now func() time.Time
 
-	locksMu sync.Mutex
-	locks   map[string]*sync.Mutex
+	locksMu    sync.Mutex
+	baseLocks  map[string]*rateBaseLock
+	failuresMu sync.Mutex
+	failures   map[string]rateFailure
+	refreshSem chan struct{}
+}
+
+type rateFailure struct {
+	until time.Time
+	err   error
+}
+
+type rateBaseLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 type cacheSnapshot struct {
@@ -42,18 +55,20 @@ func newCacheCore(db DBTX, ttl time.Duration, now func() time.Time) *cacheCore {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &cacheCore{
-		db:    db,
-		ttl:   ttl,
-		now:   now,
-		locks: make(map[string]*sync.Mutex),
+		db:         db,
+		ttl:        ttl,
+		now:        now,
+		baseLocks:  make(map[string]*rateBaseLock),
+		failures:   make(map[string]rateFailure),
+		refreshSem: make(chan struct{}, rateMaxRefreshConc),
 	}
 }
 
 // get 返回缓存快照与 stale 标记；失败时保留旧行回退（stale=true），无旧行才报错。
 func (c *cacheCore) get(ctx context.Context, base string, fetch cacheFetch) (cacheSnapshot, bool, error) {
 	base = strings.ToUpper(strings.TrimSpace(base))
-	if base == "" {
-		return cacheSnapshot{}, false, errors.New("exchange rate base is required")
+	if !validRateBase(base) {
+		return cacheSnapshot{}, false, errors.New("exchange rate base must be 3-8 ASCII letters")
 	}
 	now := c.now().UTC()
 	row, found, err := c.read(ctx, base)
@@ -64,9 +79,8 @@ func (c *cacheCore) get(ctx context.Context, base string, fetch cacheFetch) (cac
 		return row, false, nil
 	}
 
-	lock := c.lockFor(base)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := c.lockBase(base)
+	defer unlock()
 
 	// 双检：等锁期间可能已有别的请求刷新成功。
 	row, found, err = c.read(ctx, base)
@@ -76,6 +90,12 @@ func (c *cacheCore) get(ctx context.Context, base string, fetch cacheFetch) (cac
 	if found && row.fetchedAt.Add(c.ttl).After(now) {
 		return row, false, nil
 	}
+	if failedErr, failed := c.recentFailure(base, now); failed {
+		if found {
+			return row, true, nil
+		}
+		return cacheSnapshot{}, false, failedErr
+	}
 
 	if fetch == nil {
 		if found {
@@ -83,14 +103,23 @@ func (c *cacheCore) get(ctx context.Context, base string, fetch cacheFetch) (cac
 		}
 		return cacheSnapshot{}, false, errors.New("exchange rate provider unavailable")
 	}
+	select {
+	case c.refreshSem <- struct{}{}:
+		defer func() { <-c.refreshSem }()
+	case <-ctx.Done():
+		return cacheSnapshot{}, false, ctx.Err()
+	}
 	fetched, err := fetch(ctx, base)
 	if err != nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			c.recordFailure(base, err, now)
+		}
 		if found {
-			// 无负缓存：失败不写库，下一次请求仍会重打上游。
 			return row, true, nil
 		}
 		return cacheSnapshot{}, false, err
 	}
+	c.clearFailure(base)
 	fetched = normalizeFetched(fetched, now)
 	if err := c.write(ctx, base, fetched, now); err != nil {
 		return cacheSnapshot{}, false, err
@@ -104,22 +133,87 @@ func (c *cacheCore) get(ctx context.Context, base string, fetch cacheFetch) (cac
 	}, false, nil
 }
 
-func (c *cacheCore) lockFor(base string) *sync.Mutex {
+// lockBase 返回按 base 独占的锁释放函数；引用归零即从表里删除，
+// 因此并发刷新按 base 精确单飞，等待者清理后也不会留下长期增长的锁对象。
+func (c *cacheCore) lockBase(base string) func() {
 	c.locksMu.Lock()
-	defer c.locksMu.Unlock()
-	lock, ok := c.locks[base]
-	if !ok {
-		lock = &sync.Mutex{}
-		c.locks[base] = lock
+	lock := c.baseLocks[base]
+	if lock == nil {
+		lock = &rateBaseLock{}
+		c.baseLocks[base] = lock
 	}
-	return lock
+	lock.refs++
+	c.locksMu.Unlock()
+
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		c.locksMu.Lock()
+		lock.refs--
+		if lock.refs == 0 {
+			delete(c.baseLocks, base)
+		}
+		c.locksMu.Unlock()
+	}
+}
+
+func validRateBase(base string) bool {
+	if len(base) < 3 || len(base) > 8 {
+		return false
+	}
+	for i := 0; i < len(base); i++ {
+		ch := base[i]
+		if ch < 'A' || ch > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *cacheCore) recentFailure(base string, now time.Time) (error, bool) {
+	c.failuresMu.Lock()
+	defer c.failuresMu.Unlock()
+	f, ok := c.failures[base]
+	if !ok {
+		return nil, false
+	}
+	if !now.Before(f.until) {
+		delete(c.failures, base)
+		return nil, false
+	}
+	return f.err, true
+}
+
+func (c *cacheCore) recordFailure(base string, err error, now time.Time) {
+	c.failuresMu.Lock()
+	defer c.failuresMu.Unlock()
+	if len(c.failures) >= rateMaxNegativeKeys {
+		for key, failure := range c.failures {
+			if !now.Before(failure.until) {
+				delete(c.failures, key)
+			}
+		}
+		for len(c.failures) >= rateMaxNegativeKeys {
+			for key := range c.failures {
+				delete(c.failures, key)
+				break
+			}
+		}
+	}
+	c.failures[base] = rateFailure{until: now.Add(rateNegativeTTL), err: err}
+}
+
+func (c *cacheCore) clearFailure(base string) {
+	c.failuresMu.Lock()
+	defer c.failuresMu.Unlock()
+	delete(c.failures, base)
 }
 
 func (c *cacheCore) read(ctx context.Context, base string) (cacheSnapshot, bool, error) {
 	var row cacheSnapshot
 	var payload, fetchedRaw string
 	var found bool
-	err := c.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := c.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
 			SELECT rate_date, source, payload_json, fetched_at FROM exchange_rate_cache
 			WHERE base_currency = ? LIMIT 1`, base).Scan(&row.rateDate, &row.source, &payload, &fetchedRaw)

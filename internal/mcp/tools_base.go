@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/read"
 )
 
@@ -174,7 +175,7 @@ func parseTagIDsJSON(raw *string) []any {
 		return out
 	}
 	var values []any
-	if err := decodeJSONUseNumber([]byte(*raw), &values); err != nil {
+	if err := pyjson.DecodeUseNumber([]byte(*raw), &values); err != nil {
 		return out
 	}
 	if values == nil {
@@ -550,7 +551,7 @@ func (s *Service) toolGetTransaction(ctx context.Context, call *ToolCall) (any, 
 	}
 	attachments := []any{}
 	if row.AttachmentsJSON != nil && strings.TrimSpace(*row.AttachmentsJSON) != "" {
-		_ = decodeJSONUseNumber([]byte(*row.AttachmentsJSON), &attachments)
+		_ = pyjson.DecodeUseNumber([]byte(*row.AttachmentsJSON), &attachments)
 		if attachments == nil {
 			attachments = []any{}
 		}

@@ -132,12 +132,6 @@ func TestOccurrenceWallClockNonUTCMonthEndAndDST(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func strPtrTest(v string) *string { return new(v) }
-
-//go:fix inline
-func floatPtrTest(v float64) *float64 { return new(v) }
-
 // TestUpdateTransactionPreservesSettlementRatioAndBranches 对齐上游
 // transaction_service.py:152-182：保留分支条件用原始 currency 参数判断。
 func TestUpdateTransactionPreservesSettlementRatioAndBranches(t *testing.T) {

@@ -14,10 +14,12 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"github.com/fishdivinity/beehive/internal/attach"
 	"github.com/fishdivinity/beehive/internal/auth"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
 	"github.com/fishdivinity/beehive/internal/payload"
+	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 	syncengine "github.com/fishdivinity/beehive/internal/sync"
 )
@@ -33,7 +35,8 @@ type Sync struct {
 
 // SyncOptions 是同步服务的可选依赖。
 type SyncOptions struct {
-	Metrics *httpx.Metrics
+	Metrics               *httpx.Metrics
+	AttachmentStorageRoot string
 }
 
 // SyncOption 配置同步服务构造。
@@ -46,6 +49,11 @@ func WithSyncMetrics(counter *httpx.Metrics) SyncOption {
 			o.Metrics = counter
 		}
 	}
+}
+
+// WithSyncAttachmentStorageRoot 显式覆盖同步事务级附件 GC 的存储根（默认取配置）。
+func WithSyncAttachmentStorageRoot(root string) SyncOption {
+	return func(o *SyncOptions) { o.AttachmentStorageRoot = root }
 }
 
 // NewSync 构造同步服务；默认接入 SQL 回执存储与成员表访问。
@@ -67,8 +75,16 @@ func NewSync(a *Auth, hub *WSHub, opts ...SyncOption) (*Sync, error) {
 	if options.Metrics != nil {
 		counter = options.Metrics
 	}
+	storageRoot := options.AttachmentStorageRoot
+	if storageRoot == "" && a.cfg != nil {
+		storageRoot = a.cfg.AttachmentStorageDir
+	}
+	// Empty configured directory resolves to the same default root as attachment
+	// storage; sync GC must never fall back to unrooted deletion in production.
+	storageRoot = attach.ResolveStorageRoot(storageRoot)
 	engine, err := syncengine.New(a.st,
 		syncengine.WithClock(a.now),
+		syncengine.WithAttachmentStorageRoot(storageRoot),
 		syncengine.WithPayloadObserver(payload.NewObserver(logger, counter)))
 	if err != nil {
 		return nil, err
@@ -219,7 +235,7 @@ func parsePushBody(raw []byte) (*pushHTTPBody, *httpx.APIError) {
 	if bytes.Equal(trimmedChanges, []byte("null")) || len(trimmedChanges) == 0 || trimmedChanges[0] != '[' {
 		return nil, validationError("changes", "Input should be a valid list")
 	}
-	if err := decodeJSONUseNumber(changesRaw, &out.Changes); err != nil {
+	if err := pyjson.DecodeUseNumber(changesRaw, &out.Changes); err != nil {
 		return nil, validationError("changes", "Input should be a valid list of changes")
 	}
 	if out.Changes == nil {

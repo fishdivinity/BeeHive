@@ -3,13 +3,11 @@ package ragdocs
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
 )
-
-//go:fix inline
-func boolPtr(v bool) *bool { return new(v) }
 
 // Refresh 对齐上游 async refresh()：先比远端 hash，相同只更新检查状态；不同则
 // 下载双语→校验→临时文件 rename 持久化→替换活动索引；任意失败保留旧活动状态
@@ -38,11 +36,12 @@ func (s *Service) Refresh(ctx context.Context) (Status, error) {
 		return s.Status(ctx)
 	}
 
-	indexes, candidates, err := s.downloadAndValidate(ctx)
+	tmpDir, indexes, err := s.downloadAndValidate(ctx)
 	if err != nil {
 		return s.finishRefreshError(err, checkedAt, &remote), nil
 	}
-	if err := s.persist(candidates, remote); err != nil {
+	defer os.RemoveAll(tmpDir)
+	if err := s.persist(tmpDir, remote); err != nil {
 		return s.finishRefreshError(err, checkedAt, &remote), nil
 	}
 	for lang, info := range indexes {
@@ -89,47 +88,47 @@ func (s *Service) finishRefreshError(err error, checkedAt string, remote *string
 	return cloneStatus(st)
 }
 
-// downloadAndValidate 在 cache_dir.parent 的临时目录下载 zh→en 并校验；成功返回
-// 校验后的索引元数据与候选字节（供 persist 用），失败不触碰任何 cache 文件。
-func (s *Service) downloadAndValidate(ctx context.Context) (map[string]IndexInfo, map[string][]byte, error) {
+// downloadAndValidate 在 cache_dir.parent 的临时目录逐个下载 zh→en 并校验。
+// 文件直接落盘，不在内存中同时保留两份索引字节；调用方负责清理 tmpDir。
+func (s *Service) downloadAndValidate(ctx context.Context) (string, map[string]IndexInfo, error) {
 	if s.cacheDir == "" {
-		return nil, nil, fmt.Errorf("RAG_INDEX_CACHE_DIR is empty")
+		return "", nil, fmt.Errorf("RAG_INDEX_CACHE_DIR is empty")
 	}
 	parent := filepath.Dir(s.cacheDir)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return nil, nil, err
+		return "", nil, err
 	}
 	tmp, err := os.MkdirTemp(parent, "rag-index-")
 	if err != nil {
-		return nil, nil, err
+		return "", nil, err
 	}
-	defer os.RemoveAll(tmp)
-	candidates := make(map[string][]byte, len(indexFiles))
 	for _, filename := range indexFiles {
 		raw, err := s.fetch(ctx, filename)
 		if err != nil {
-			return nil, nil, err
+			_ = os.RemoveAll(tmp)
+			return "", nil, err
 		}
 		if err := os.WriteFile(filepath.Join(tmp, filename), raw, 0o644); err != nil {
-			return nil, nil, err
+			_ = os.RemoveAll(tmp)
+			return "", nil, err
 		}
-		candidates[filename] = raw
 	}
 	indexes, err := s.loadValidatedIndexes(tmp)
 	if err != nil {
-		return nil, nil, err
+		_ = os.RemoveAll(tmp)
+		return "", nil, err
 	}
-	return indexes, candidates, nil
+	return tmp, indexes, nil
 }
 
-// persist 逐文件写 .tmp 后 rename；hash 内容为 remote + "\n"。
-func (s *Service) persist(candidates map[string][]byte, remoteHash string) error {
+// persist 从已校验的临时目录逐文件复制到 .tmp 后 rename；hash 内容为 remote + "\n"。
+func (s *Service) persist(srcDir, remoteHash string) error {
 	if err := os.MkdirAll(s.cacheDir, 0o755); err != nil {
 		return err
 	}
 	for _, filename := range indexFiles {
 		tmp := filepath.Join(s.cacheDir, "."+filename+".tmp")
-		if err := os.WriteFile(tmp, candidates[filename], 0o644); err != nil {
+		if err := copyIndexFile(filepath.Join(srcDir, filename), tmp); err != nil {
 			return err
 		}
 		if err := os.Rename(tmp, filepath.Join(s.cacheDir, filename)); err != nil {
@@ -141,6 +140,23 @@ func (s *Service) persist(candidates map[string][]byte, remoteHash string) error
 		return err
 	}
 	return os.Rename(hashTmp, filepath.Join(s.cacheDir, hashFilename))
+}
+
+func copyIndexFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // ActiveIndexes 返回当前活动索引元数据深拷贝（后续 AI 检索域共享）。

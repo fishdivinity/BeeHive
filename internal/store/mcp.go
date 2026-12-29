@@ -141,20 +141,20 @@ func InsertMCPWriteOperationIfAbsentTx(ctx context.Context, tx *sql.Tx, op *MCPW
 
 // GetMCPWriteOperation 按 id 读取 operation；不存在返回 (nil, nil)。
 func (s *Store) GetMCPWriteOperation(ctx context.Context, id string) (*MCPWriteOperation, error) {
-	return scanMCPWriteOperation(s.db.QueryRowContext(ctx,
+	return scanMCPWriteOperation(s.ReadDB().QueryRowContext(ctx,
 		`SELECT `+mcpWriteOperationColumns+` FROM mcp_write_operations WHERE id = ?`, id))
 }
 
 // GetMCPWriteOperationByKey 按 (user_id, request_key) 读取 operation；不存在返回 (nil, nil)。
 func (s *Store) GetMCPWriteOperationByKey(ctx context.Context, userID, requestKey string) (*MCPWriteOperation, error) {
-	return scanMCPWriteOperation(s.db.QueryRowContext(ctx,
+	return scanMCPWriteOperation(s.ReadDB().QueryRowContext(ctx,
 		`SELECT `+mcpWriteOperationColumns+` FROM mcp_write_operations
 		WHERE user_id = ? AND request_key = ?`, userID, requestKey))
 }
 
 // ListMCPWriteOperations 按创建时间倒序列出用户在某账本的 operation。
 func (s *Store) ListMCPWriteOperations(ctx context.Context, userID, ledgerID string, limit int) ([]MCPWriteOperation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+mcpWriteOperationColumns+`
+	rows, err := s.ReadDB().QueryContext(ctx, `SELECT `+mcpWriteOperationColumns+`
 		FROM mcp_write_operations WHERE user_id = ? AND ledger_id = ?
 		ORDER BY created_at DESC, id DESC LIMIT ?`, userID, ledgerID, limit)
 	if err != nil {
@@ -269,7 +269,7 @@ func InsertMCPStateRecordTx(ctx context.Context, tx *sql.Tx, rec *MCPStateRecord
 
 // GetMCPStateRecord 按 id 读取；不存在返回 (nil, nil)。
 func (s *Store) GetMCPStateRecord(ctx context.Context, id string) (*MCPStateRecord, error) {
-	return scanMCPStateRecord(s.db.QueryRowContext(ctx,
+	return scanMCPStateRecord(s.ReadDB().QueryRowContext(ctx,
 		`SELECT `+mcpStateRecordColumns+` FROM mcp_state_records WHERE id = ?`, id))
 }
 
@@ -322,13 +322,13 @@ func (s *Store) ListMCPStateRecords(ctx context.Context, f MCPStateRecordFilter)
 		args = append(args, *f.Status)
 	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_state_records`+where, args...).Scan(&total); err != nil {
+	if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_state_records`+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("统计 MCP 状态记录：%w", err)
 	}
 	query := `SELECT ` + mcpStateRecordColumns + ` FROM mcp_state_records` + where +
 		` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	listArgs := append(append([]any{}, args...), f.Limit, f.Offset)
-	rows, err := s.db.QueryContext(ctx, query, listArgs...)
+	rows, err := s.ReadDB().QueryContext(ctx, query, listArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("列 MCP 状态记录：%w", err)
 	}
@@ -366,7 +366,7 @@ func (s *Store) ListDueMCPStateRecords(ctx context.Context, kind string, statuse
 	}
 	query.WriteString(`) ORDER BY next_due_at ASC, id ASC LIMIT ?`)
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, query.String(), args...)
+	rows, err := s.ReadDB().QueryContext(ctx, query.String(), args...)
 	if err != nil {
 		return nil, fmt.Errorf("列到期 MCP 状态记录：%w", err)
 	}
@@ -422,20 +422,20 @@ func InsertMCPSourceReferenceTx(ctx context.Context, tx *sql.Tx, ref *MCPSourceR
 
 // GetMCPSourceReference 按 id 读取；不存在返回 (nil, nil)。
 func (s *Store) GetMCPSourceReference(ctx context.Context, id string) (*MCPSourceReference, error) {
-	return scanMCPSourceReference(s.db.QueryRowContext(ctx,
+	return scanMCPSourceReference(s.ReadDB().QueryRowContext(ctx,
 		`SELECT `+mcpSourceReferenceColumns+` FROM mcp_source_references WHERE id = ?`, id))
 }
 
 // FindMCPSourceReferenceBySource 按唯一来源标识读取；不存在返回 (nil, nil)。
 func (s *Store) FindMCPSourceReferenceBySource(ctx context.Context, ledgerID, sourceSystem, sourceID string) (*MCPSourceReference, error) {
-	return scanMCPSourceReference(s.db.QueryRowContext(ctx,
+	return scanMCPSourceReference(s.ReadDB().QueryRowContext(ctx,
 		`SELECT `+mcpSourceReferenceColumns+` FROM mcp_source_references
 		WHERE ledger_id = ? AND source_system = ? AND source_id = ?`, ledgerID, sourceSystem, sourceID))
 }
 
 // ListMCPSourceReferencesByTx 返回某交易的全部来源引用，按创建时间升序。
 func (s *Store) ListMCPSourceReferencesByTx(ctx context.Context, ledgerID, txSyncID string) ([]MCPSourceReference, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+mcpSourceReferenceColumns+`
+	rows, err := s.ReadDB().QueryContext(ctx, `SELECT `+mcpSourceReferenceColumns+`
 		FROM mcp_source_references WHERE ledger_id = ? AND tx_sync_id = ?
 		ORDER BY created_at ASC, id ASC`, ledgerID, txSyncID)
 	if err != nil {

@@ -19,6 +19,16 @@ type Decimal struct {
 // ErrInvalidDecimal 对应 Python decimal.InvalidOperation 的 ConversionSyntax。
 var ErrInvalidDecimal = errors.New("[<class 'decimal.ConversionSyntax'>]")
 
+// Decimal 输入上限：个人财务金额的实际量级远低于这些边界，超限按解析失败处理。
+// 同时保证 align/pow10 的最大位移有界：对齐后的系数最多 MaxDecimalDigits+2*MaxDecimalExponent 位。
+const (
+	MaxDecimalExponent      = 1000
+	MaxDecimalDigits        = 1000
+	MaxDecimalAlignedDigits = MaxDecimalDigits + 2*MaxDecimalExponent
+)
+
+// pow10 仅由 align 在已解析的十进制数之间调用；ParseDecimal 的指数与精度上限
+// 保证 n 不超过 2*MaxDecimalExponent，因此不会进行无界大整数分配。
 func pow10(n int) *big.Int {
 	if n <= 0 {
 		return big.NewInt(1)
@@ -70,6 +80,9 @@ func ParseDecimal(raw string) (Decimal, error) {
 				return Decimal{}, ErrInvalidDecimal
 			}
 			expPart = sign * n
+			if expPart < -MaxDecimalExponent || expPart > MaxDecimalExponent {
+				return Decimal{}, ErrInvalidDecimal
+			}
 		}
 	}
 	intPart := s
@@ -97,11 +110,18 @@ func ParseDecimal(raw string) (Decimal, error) {
 	if trimmed == "" {
 		trimmed = "0"
 	}
+	if len(trimmed) > MaxDecimalDigits {
+		return Decimal{}, ErrInvalidDecimal
+	}
+	exp := expPart - len(fracPart)
+	if exp < -MaxDecimalExponent || exp > MaxDecimalExponent {
+		return Decimal{}, ErrInvalidDecimal
+	}
 	coeff, ok := new(big.Int).SetString(trimmed, 10)
 	if !ok {
 		return Decimal{}, ErrInvalidDecimal
 	}
-	return Decimal{neg: neg, coeff: coeff, exp: expPart - len(fracPart)}, nil
+	return Decimal{neg: neg, coeff: coeff, exp: exp}, nil
 }
 
 // Zero 返回 Decimal("0")。

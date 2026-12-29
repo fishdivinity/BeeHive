@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,6 +20,21 @@ import (
 	"github.com/fishdivinity/beehive/internal/importdata"
 	"github.com/fishdivinity/beehive/internal/write"
 )
+
+const (
+	maxImportMultipartOverhead = 1 << 20
+	maxImportMultipartBytes    = importdata.MaxFileBytes + maxImportMultipartOverhead
+	maxImportFieldBytes        = 64 << 10
+	maxImportFields            = 64
+)
+
+var errImportPartTooLarge = errors.New("import multipart part too large")
+
+type importUpload struct {
+	fileName string
+	data     []byte
+	fields   map[string]string
+}
 
 func (s *Import) internalError(op string, err error) *httpx.APIError {
 	if s.logger != nil {
@@ -65,38 +83,28 @@ func (s *Import) upload(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	form, apiErr := parseMultipart(c)
-	if apiErr != nil {
-		return apiErr
-	}
-	fh, apiErr := formFile(form, "file")
+	up, apiErr := s.parseUpload(c)
 	if apiErr != nil {
 		return apiErr
 	}
 	var targetExtID *string
-	if raw, ok := formString(form, "target_ledger_id"); ok {
+	if raw, ok := up.fields["target_ledger_id"]; ok {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed != "" {
 			targetExtID = &trimmed
 		}
 	}
-	rawTZ, hasTZ := formString(form, "tz_offset_minutes")
+	rawTZ, hasTZ := up.fields["tz_offset_minutes"]
 	tzOffset, apiErr := s.parseUploadTimezone(hasTZ, rawTZ)
 	if apiErr != nil {
 		return apiErr
 	}
-	payload, apiErr := readFileHeader(fh)
-	if apiErr != nil {
-		return apiErr
-	}
+	payload := up.data
 	if len(payload) == 0 {
 		return importdata.ErrUploadEmptyFile()
 	}
-	if len(payload) > importdata.MaxFileBytes {
-		return importdata.ErrUploadFileTooLarge()
-	}
 
-	filenameLower := strings.ToLower(fh.Filename)
+	filenameLower := strings.ToLower(up.fileName)
 	isXLSX := strings.HasSuffix(filenameLower, ".xlsx") || bytes.HasPrefix(payload, []byte{0x50, 0x4B, 0x03, 0x04})
 	var data *importdata.ImportData
 	if isXLSX {
@@ -110,7 +118,17 @@ func (s *Import) upload(c fiber.Ctx) error {
 		if err != nil {
 			return importdata.ErrUploadDecodeFailed()
 		}
-		data = importdata.ParseCSVText(text)
+		parsed, err := importdata.ParseCSVTextChecked(text)
+		if err != nil {
+			if errors.Is(err, importdata.ErrCSVTooManyRows) {
+				return importdata.ErrUploadTooManyRows()
+			}
+			if limitErr, ok := errors.AsType[*importdata.CSVLimitError](err); ok {
+				return importdata.ErrUploadParseLimitExceeded(limitErr.Kind, limitErr.Limit)
+			}
+			return s.internalError("parse csv", err)
+		}
+		data = parsed
 	}
 	if len(data.Rows) == 0 {
 		return importdata.ErrUploadNoRows()
@@ -128,7 +146,13 @@ func (s *Import) upload(c fiber.Ctx) error {
 
 	dedupStrategy := importdata.DefaultDedupStrategy
 	autoTagNames := []string{}
-	token, expiresAt := s.cache.SaveTokenData(userID, data, data.SuggestedMapping, targetExtID, dedupStrategy, autoTagNames)
+	token, expiresAt, err := s.cache.SaveTokenData(userID, data, data.SuggestedMapping, targetExtID, dedupStrategy, autoTagNames)
+	if err != nil {
+		if errors.Is(err, importdata.ErrTokenCacheBudget) {
+			return importdata.ErrUploadPayloadTooLarge(s.cache.UserByteLimit())
+		}
+		return s.internalError("save import token", err)
+	}
 
 	var existing *importdata.ExistingSets
 	if targetExtID != nil && *targetExtID != "" {
@@ -147,6 +171,146 @@ func (s *Import) upload(c fiber.Ctx) error {
 	}
 	summary := importdata.BuildSummary(token, expiresAt, data, data.SuggestedMapping, targetExtID, dedupStrategy, autoTagNames, existing)
 	return httpx.JSON(c, http.StatusOK, summary)
+}
+
+// parseUpload 在解析 multipart 前先按端点上界检查声明的 Content-Length；
+// 流式请求直接按 multipart 顺序读取并限制文件/non-file 分片，不先 ReadAll 整个请求。
+func (s *Import) parseUpload(c fiber.Ctx) (*importUpload, *httpx.APIError) {
+	contentLength := int64(c.ContentLength())
+	if contentLength > maxImportMultipartBytes {
+		return nil, importdata.ErrUploadFileTooLarge()
+	}
+	if stream := c.BodyStream(); stream != nil {
+		return parseImportMultipartStream(stream, string(c.Request().Header.ContentType()), contentLength)
+	}
+	form, apiErr := parseMultipart(c)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	fh, apiErr := formFile(form, "file")
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	data, apiErr := readFileHeaderBounded(fh)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	fields := map[string]string{}
+	for _, key := range []string{"target_ledger_id", "tz_offset_minutes"} {
+		if value, ok := formString(form, key); ok {
+			fields[key] = value
+		}
+	}
+	return &importUpload{fileName: fh.Filename, data: data, fields: fields}, nil
+}
+
+// parseImportMultipartStream 从流中解析导入表单：文件分片最多读 MaxFileBytes+1 字节，
+// 其他分片与整体请求都有独立上限；超限在读完整个文件前返回 413。
+func parseImportMultipartStream(r io.Reader, contentType string, contentLength int64) (*importUpload, *httpx.APIError) {
+	if contentLength > maxImportMultipartBytes {
+		return nil, importdata.ErrUploadFileTooLarge()
+	}
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || !strings.EqualFold(mediaType, "multipart/form-data") {
+		return nil, validationError("body", "Input should be a valid multipart form")
+	}
+	boundary := params["boundary"]
+	if boundary == "" {
+		return nil, validationError("body", "Input should be a valid multipart form")
+	}
+	limited := &io.LimitedReader{R: r, N: int64(maxImportMultipartBytes) + 1}
+	reader := multipart.NewReader(limited, boundary)
+	upload := &importUpload{fields: map[string]string{}}
+	bodyError := func(readErr error) *httpx.APIError {
+		if limited.N <= 0 || errors.Is(readErr, errImportPartTooLarge) {
+			return importdata.ErrUploadFileTooLarge()
+		}
+		return validationError("body", "Input should be a valid multipart form")
+	}
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, bodyError(err)
+		}
+		name := part.FormName()
+		fileName := part.FileName()
+		switch {
+		case name == "file" && fileName != "":
+			if upload.fileName == "" {
+				data, readErr := readBoundedPart(part, importdata.MaxFileBytes)
+				if readErr != nil {
+					return nil, bodyError(readErr)
+				}
+				upload.fileName = fileName
+				upload.data = data
+			} else if _, readErr := io.Copy(io.Discard, part); readErr != nil {
+				return nil, bodyError(readErr)
+			}
+		case name != "":
+			if len(upload.fields) < maxImportFields {
+				value, readErr := readBoundedPart(part, maxImportFieldBytes)
+				if readErr != nil {
+					return nil, bodyError(readErr)
+				}
+				if _, exists := upload.fields[name]; !exists {
+					upload.fields[name] = string(value)
+				}
+			} else if _, readErr := io.Copy(io.Discard, part); readErr != nil {
+				return nil, bodyError(readErr)
+			}
+		default:
+			if _, readErr := io.Copy(io.Discard, part); readErr != nil {
+				return nil, bodyError(readErr)
+			}
+		}
+		_ = part.Close()
+	}
+	if limited.N <= 0 {
+		return nil, importdata.ErrUploadFileTooLarge()
+	}
+	if upload.fileName == "" {
+		return nil, validationError("file", "Field required")
+	}
+	return upload, nil
+}
+
+// readFileHeaderBounded 先按 multipart 头声明的大小判断，再用有界读取兜底，
+// 超限时不会把完整文件读入内存。
+func readFileHeaderBounded(fh *multipart.FileHeader) ([]byte, *httpx.APIError) {
+	if fh == nil {
+		return nil, validationError("file", "Input should be a valid file")
+	}
+	if fh.Size > importdata.MaxFileBytes {
+		return nil, importdata.ErrUploadFileTooLarge()
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return nil, validationError("file", "Input should be a valid file")
+	}
+	defer f.Close()
+	data, err := readBoundedPart(f, importdata.MaxFileBytes)
+	if err != nil {
+		if errors.Is(err, errImportPartTooLarge) {
+			return nil, importdata.ErrUploadFileTooLarge()
+		}
+		return nil, validationError("file", "Input should be a valid file")
+	}
+	return data, nil
+}
+
+// readBoundedPart 最多读取 limit+1 字节，多出的 1 字节用于区分恰好等于上限与超限。
+func readBoundedPart(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errImportPartTooLarge
+	}
+	return data, nil
 }
 
 func parseFieldMappingPayload(raw json.RawMessage) (*importdata.FieldMappingPayload, *httpx.APIError) {

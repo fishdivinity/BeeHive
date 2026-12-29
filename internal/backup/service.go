@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +18,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
+	"github.com/fishdivinity/beehive/internal/pathutil"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
@@ -43,8 +42,8 @@ type Progress struct {
 type RcloneClient interface {
 	RewriteFromDB(ctx context.Context, st *store.Store, userID string) error
 	ReadText() (string, error)
-	RevealPassword(obscured string) string
-	TestPath(path string) (ok bool, errMsg *string, listing []string)
+	RevealPassword(ctx context.Context, obscured string) string
+	TestPath(ctx context.Context, path string) (ok bool, errMsg *string, listing []string)
 	CopyTo(ctx context.Context, srcPath, dstPath string, onProgress func(Progress), timeout time.Duration) (rc int, logText string)
 	LsJSON(ctx context.Context, remote string, maxDepth int) ([]map[string]any, error)
 	DeleteFile(ctx context.Context, remotePath string) error
@@ -68,12 +67,12 @@ func (r *realRclone) RewriteFromDB(ctx context.Context, st *store.Store, userID 
 
 func (r *realRclone) ReadText() (string, error) { return r.manager.ReadText() }
 
-func (r *realRclone) RevealPassword(obscured string) string {
-	return r.manager.RevealPassword(obscured)
+func (r *realRclone) RevealPassword(ctx context.Context, obscured string) string {
+	return r.manager.RevealPasswordContext(ctx, obscured)
 }
 
-func (r *realRclone) TestPath(path string) (bool, *string, []string) {
-	return r.manager.TestPath(path)
+func (r *realRclone) TestPath(ctx context.Context, path string) (bool, *string, []string) {
+	return r.manager.TestPathContext(ctx, path)
 }
 
 func (r *realRclone) runner() *RcloneRunner {
@@ -159,7 +158,7 @@ func New(st *store.Store, cfg *config.Config, opts ...func(*Options)) (*Service,
 		o.Logger = loggingring.Named(slog.Default(), loggingring.NameBackupRunner)
 	}
 	if o.Rclone == nil {
-		o.Rclone = NewRealRclone(expandUser(cfg.RcloneConfigPath), cfg.RcloneBinary)
+		o.Rclone = NewRealRclone(pathutil.ExpandHome(strings.TrimSpace(cfg.RcloneConfigPath)), cfg.RcloneBinary)
 	}
 	s := &Service{
 		st: st, cfg: cfg, now: o.Now, hub: o.Hub, logger: o.Logger, rclone: o.Rclone,
@@ -245,21 +244,8 @@ func (s *Service) internalErr(op string, err error) error {
 	return apiErr(http.StatusInternalServerError, "Internal server error")
 }
 
-func expandUser(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil {
-			if trimmed == "~" {
-				return home
-			}
-			return filepath.Join(home, trimmed[2:])
-		}
-	}
-	return trimmed
-}
-
 func (s *Service) backupRoot() string {
-	root := expandUser(s.cfg.BackupStorageDir)
+	root := pathutil.ExpandHome(strings.TrimSpace(s.cfg.BackupStorageDir))
 	if root == "" {
 		root = "./data/backups"
 	}
@@ -267,7 +253,7 @@ func (s *Service) backupRoot() string {
 }
 
 func (s *Service) stagingRoot() string {
-	root := expandUser(s.cfg.BackupStagingDir)
+	root := pathutil.ExpandHome(strings.TrimSpace(s.cfg.BackupStagingDir))
 	if root == "" {
 		root = "./data/backup-staging"
 	}
@@ -275,7 +261,7 @@ func (s *Service) stagingRoot() string {
 }
 
 func (s *Service) restoreRoot() string {
-	root := expandUser(s.cfg.RestoreDir)
+	root := pathutil.ExpandHome(strings.TrimSpace(s.cfg.RestoreDir))
 	if root == "" {
 		root = "./data/restore"
 	}
@@ -283,7 +269,7 @@ func (s *Service) restoreRoot() string {
 }
 
 func (s *Service) attachmentRoot() string {
-	root := expandUser(s.cfg.AttachmentStorageDir)
+	root := pathutil.ExpandHome(strings.TrimSpace(s.cfg.AttachmentStorageDir))
 	if root == "" {
 		root = "./data/attachments"
 	}
@@ -355,7 +341,7 @@ func (s *Service) buildRemoteOut(r *Remote) RemoteOut {
 	summary := map[string]any{}
 	if strings.TrimSpace(r.ConfigSummary) != "" {
 		var parsed map[string]any
-		if err := decodeJSONUseNumber([]byte(r.ConfigSummary), &parsed); err == nil && parsed != nil {
+		if err := pyjson.DecodeUseNumber([]byte(r.ConfigSummary), &parsed); err == nil && parsed != nil {
 			delete(parsed, "_secrets")
 			summary = parsed
 		}
@@ -635,7 +621,7 @@ func (s *Service) RevealRemote(ctx context.Context, userID string, id int64) (*R
 			age = stored
 			continue
 		}
-		revealed := s.rclone.RevealPassword(stored)
+		revealed := s.rclone.RevealPassword(ctx, stored)
 		if revealed != "" && revealed != stored {
 			outConfig[k] = revealed
 		} else {
@@ -703,7 +689,7 @@ func (s *Service) TestRemote(ctx context.Context, userID string, id int64) (*Rem
 		row = refreshed
 	}
 	path := strings.TrimRight(RemoteRoot(row), "/")
-	ok, testErr, listing := s.rclone.TestPath(path)
+	ok, testErr, listing := s.rclone.TestPath(ctx, path)
 	if !ok && testErr != nil && strings.Contains(*testErr, "SignatureDoesNotMatch") {
 		hints := []string{
 			"签名不匹配,常见原因:",

@@ -35,18 +35,22 @@ func (s *Service) ListLedgers(ctx context.Context, userID string) ([]ReadLedgerO
 		return nil, err
 	}
 	out := make([]ReadLedgerOut, 0)
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledgers, err := s.loadLedgerViewsTx(ctx, tx, userID, "")
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(ledgers))
+		for _, ledger := range ledgers {
+			ids = append(ids, ledger.ID)
+		}
+		totalsByID, err := ledgerTotalsByIDsTx(ctx, tx, ids)
 		if err != nil {
 			return err
 		}
 		nowText := formatTime(s.now())
 		for _, ledger := range ledgers {
-			totals, err := ledgerTotalsTx(ctx, tx, ledger.ID)
-			if err != nil {
-				return err
-			}
-			out = append(out, buildReadLedgerOut(ledger, totals, nowText))
+			out = append(out, buildReadLedgerOut(ledger, totalsByID[ledger.ID], nowText))
 		}
 		return nil
 	})
@@ -61,7 +65,7 @@ func (s *Service) GetLedger(ctx context.Context, userID, ledgerExternalID string
 		return nil, err
 	}
 	var out *ReadLedgerDetailOut
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -87,7 +91,7 @@ func (s *Service) GetLedgerStats(ctx context.Context, userID, ledgerExternalID s
 		return LedgerStatsOut{}, err
 	}
 	var out LedgerStatsOut
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -162,7 +166,7 @@ func (s *Service) GetSummary(ctx context.Context, userID, ledgerExternalID strin
 		return ReadSummaryOut{}, err
 	}
 	var out ReadSummaryOut
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -187,50 +191,94 @@ func (s *Service) GetSummary(ctx context.Context, userID, ledgerExternalID strin
 	return out, nil
 }
 
-// ledgerTotalsTx 只读取原始交易投影行，所有统计公式统一落在 aggregate.SummarizeTransactions。
-func ledgerTotalsTx(ctx context.Context, tx *sql.Tx, ledgerID string) (aggregate.LedgerTotals, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT tx_type, amount, native_amount, happened_at, exclude_from_stats
-		FROM read_tx_projection WHERE ledger_id = ?`, ledgerID)
-	if err != nil {
-		return aggregate.LedgerTotals{}, fmt.Errorf("查询账本交易投影：%w", err)
-	}
-	defer rows.Close()
-	transactions := make([]aggregate.Transaction, 0)
-	for rows.Next() {
-		var (
-			txType           string
-			amount           float64
-			nativeAmount     sql.NullFloat64
-			happenedAtRaw    string
-			excludeFromStats int64
-		)
-		if err := rows.Scan(&txType, &amount, &nativeAmount, &happenedAtRaw, &excludeFromStats); err != nil {
-			return aggregate.LedgerTotals{}, fmt.Errorf("扫描账本交易投影：%w", err)
-		}
-		happenedAt, err := parseStoredTime(happenedAtRaw)
+// ledgerTotalsSelect 在 SQL 内完成账本收支/余额汇总；CASE 与 aggregate.SummarizeTransactions
+// 的规则一致：收入/支出按 exclude_from_stats 过滤，余额始终包含排除标记的交易。
+const ledgerTotalsSelect = `COUNT(*),
+	COALESCE(SUM(CASE WHEN tx_type = 'income' AND exclude_from_stats = 0 THEN COALESCE(native_amount, amount) ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN tx_type = 'expense' AND exclude_from_stats = 0 THEN COALESCE(native_amount, amount) ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN tx_type = 'income' THEN COALESCE(native_amount, amount)
+		WHEN tx_type = 'expense' THEN -COALESCE(native_amount, amount) ELSE 0 END), 0),
+	MAX(happened_at)`
+
+func finalizeLedgerTotals(
+	totals aggregate.LedgerTotals, income, expense, balance sql.NullFloat64, latest sql.NullString,
+) (aggregate.LedgerTotals, error) {
+	totals.IncomeTotal = income.Float64
+	totals.ExpenseTotal = expense.Float64
+	totals.Balance = balance.Float64
+	if latest.Valid && latest.String != "" {
+		happenedAt, err := parseStoredTime(latest.String)
 		if err != nil {
 			return aggregate.LedgerTotals{}, err
 		}
-		transactions = append(transactions, aggregate.Transaction{
-			TxType:           txType,
-			Amount:           amount,
-			NativeAmount:     nullableFloat(nativeAmount),
-			HappenedAt:       happenedAt,
-			ExcludeFromStats: excludeFromStats != 0,
-		})
+		utc := happenedAt.UTC()
+		totals.LatestHappenedAt = &utc
 	}
-	if err := rows.Err(); err != nil {
-		return aggregate.LedgerTotals{}, fmt.Errorf("读账本交易投影：%w", err)
-	}
-	// 出口舍入（上游 _projection_totals，issue #165）：内部聚合保留原始 float，
-	// 仅在此输出边界按两位小数 HALF_UP 修整尾差并归一负零；账本列表/详情/汇总
-	// 都经由本函数，规则一致。
-	totals := aggregate.SummarizeTransactions(transactions)
+	// 出口舍入（上游 _projection_totals，issue #165）：SQL 内部保留原始 float，
+	// 仅在此输出边界按两位小数 HALF_UP 修整尾差并归一负零。
 	totals.IncomeTotal = roundCurrencyAmount(totals.IncomeTotal)
 	totals.ExpenseTotal = roundCurrencyAmount(totals.ExpenseTotal)
 	totals.Balance = roundCurrencyAmount(totals.Balance)
 	return totals, nil
+}
+
+// ledgerTotalsTx 用 SQL 聚合读取单个账本的收支/余额与最新交易时间。
+func ledgerTotalsTx(ctx context.Context, tx *sql.Tx, ledgerID string) (aggregate.LedgerTotals, error) {
+	var (
+		totals               aggregate.LedgerTotals
+		income, expense, bal sql.NullFloat64
+		latest               sql.NullString
+	)
+	err := tx.QueryRowContext(ctx, `SELECT `+ledgerTotalsSelect+`
+		FROM read_tx_projection WHERE ledger_id = ?`, ledgerID).Scan(
+		&totals.TransactionCount, &income, &expense, &bal, &latest)
+	if err != nil {
+		return aggregate.LedgerTotals{}, fmt.Errorf("汇总账本交易投影：%w", err)
+	}
+	out, err := finalizeLedgerTotals(totals, income, expense, bal, latest)
+	if err != nil {
+		return aggregate.LedgerTotals{}, err
+	}
+	return out, nil
+}
+
+// ledgerTotalsByIDsTx 一次查询汇总多个账本，避免账本列表的 N+1 查询。
+func ledgerTotalsByIDsTx(ctx context.Context, tx *sql.Tx, ledgerIDs []string) (map[string]aggregate.LedgerTotals, error) {
+	out := make(map[string]aggregate.LedgerTotals, len(ledgerIDs))
+	if len(ledgerIDs) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ledgerIDs))
+	for _, id := range ledgerIDs {
+		args = append(args, id)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT ledger_id, `+ledgerTotalsSelect+`
+		FROM read_tx_projection WHERE ledger_id IN (`+placeholders(len(ledgerIDs))+`)
+		GROUP BY ledger_id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("批量汇总账本交易投影：%w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			ledgerID             string
+			totals               aggregate.LedgerTotals
+			income, expense, bal sql.NullFloat64
+			latest               sql.NullString
+		)
+		if err := rows.Scan(&ledgerID, &totals.TransactionCount, &income, &expense, &bal, &latest); err != nil {
+			return nil, fmt.Errorf("扫描账本交易汇总：%w", err)
+		}
+		finalized, err := finalizeLedgerTotals(totals, income, expense, bal, latest)
+		if err != nil {
+			return nil, err
+		}
+		out[ledgerID] = finalized
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读账本交易汇总：%w", err)
+	}
+	return out, nil
 }
 
 func likePattern(raw string) string {
@@ -249,7 +297,7 @@ func (s *Service) ListTransactions(
 	}
 	offset := filter.Offset
 	out := make([]ReadTransactionOut, 0)
-	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -310,7 +358,7 @@ func (s *Service) ListTransactions(
 		}
 		for _, row := range projected {
 			dto := txProjectionToDTO(row, ledger.SourceChangeID, ledger.ExternalID, ledger.Name)
-			applyOwnerIdentity(&dto, owner)
+			s.applyOwnerIdentity(&dto, owner)
 			out = append(out, dto)
 		}
 		return nil
@@ -332,7 +380,7 @@ func storeFormatTime(t time.Time) string {
 
 func (s *Service) ListAccounts(ctx context.Context, userID, ledgerExternalID string) ([]ReadAccountOut, error) {
 	out := make([]ReadAccountOut, 0)
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -421,7 +469,7 @@ func (s *Service) ListAccounts(ctx context.Context, userID, ledgerExternalID str
 
 func (s *Service) ListCategories(ctx context.Context, userID, ledgerExternalID string) ([]ReadCategoryOut, error) {
 	out := make([]ReadCategoryOut, 0)
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -510,7 +558,7 @@ func (s *Service) ListCategories(ctx context.Context, userID, ledgerExternalID s
 
 func (s *Service) ListTags(ctx context.Context, userID, ledgerExternalID string) ([]ReadTagOut, error) {
 	out := make([]ReadTagOut, 0)
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -596,7 +644,7 @@ func loadRawBudgetsTx(ctx context.Context, tx *sql.Tx, ledgerID string) ([]aggre
 
 func (s *Service) ListBudgets(ctx context.Context, userID, ledgerExternalID string) ([]ReadBudgetOut, error) {
 	out := make([]ReadBudgetOut, 0)
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -674,7 +722,7 @@ func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID s
 		return ReadBudgetUsageOut{}, err
 	}
 	var out ReadBudgetUsageOut
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := s.requireLedgerTx(ctx, tx, userID, ledgerExternalID)
 		if err != nil {
 			return err
@@ -709,15 +757,16 @@ func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID s
 		}
 		now := s.now()
 		start, end := aggregate.CurrentPeriodRange(ledger.MonthStartDay, now)
+		acc := aggregate.NewBudgetUsageAccumulator(rawBudgets, categories, ledger.MonthStartDay, now)
 		txRows, err := tx.QueryContext(ctx, `
 			SELECT tx_type, amount, native_amount, happened_at, category_sync_id, exclude_from_budget
 			FROM read_tx_projection
 			WHERE ledger_id = ? AND tx_type = 'expense'
+			  AND exclude_from_budget = 0
 			  AND happened_at >= ? AND happened_at < ?`, ledger.ID, formatStoredTime(start), formatStoredTime(end))
 		if err != nil {
 			return fmt.Errorf("查询预算周期交易：%w", err)
 		}
-		transactions := make([]aggregate.Transaction, 0)
 		for txRows.Next() {
 			var (
 				txType            string
@@ -736,7 +785,7 @@ func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID s
 				_ = txRows.Close()
 				return err
 			}
-			transactions = append(transactions, aggregate.Transaction{
+			acc.Add(aggregate.Transaction{
 				TxType:            txType,
 				Amount:            amount,
 				NativeAmount:      nullableFloat(nativeAmount),
@@ -752,13 +801,7 @@ func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID s
 		if err := txRows.Close(); err != nil {
 			return fmt.Errorf("关闭预算交易游标：%w", err)
 		}
-		items := aggregate.BuildBudgetUsage(aggregate.BudgetUsageInput{
-			Budgets:       rawBudgets,
-			Categories:    categories,
-			Transactions:  transactions,
-			MonthStartDay: ledger.MonthStartDay,
-			Now:           now,
-		})
+		items := acc.Finish()
 		// 出口舍入（上游 list_budgets_usage.used，issue #165）：SQL 聚合/浮点累加的
 		// 分以下尾差按账本币种两位小数修整后返回；内部 BuildBudgetUsage 不改。
 		for i := range items {
@@ -778,7 +821,7 @@ func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID s
 
 func (s *Service) ListExchangeRateOverrides(ctx context.Context, userID string) ([]ExchangeRateOverrideOut, error) {
 	out := make([]ExchangeRateOverrideOut, 0)
-	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT sync_id, base_currency, quote_currency, rate, updated_at
 			FROM user_exchange_rate_projection

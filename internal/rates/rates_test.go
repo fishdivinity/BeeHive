@@ -116,6 +116,7 @@ func TestLoaderGetRatesBehaviorUnchanged(t *testing.T) {
 		t.Fatalf("provider 失败不应改写缓存：%+v", snap)
 	}
 
+	env.now = env.now.Add(rateNegativeTTL + time.Second)
 	if got := loader.GetRates(env.ctx, "USD"); got["CNY"] != 8.0 || calls != 2 {
 		t.Fatalf("provider 成功刷新 = %v calls=%d", got, calls)
 	}
@@ -168,5 +169,32 @@ func TestLoaderTTLZeroAndNegativeRefreshAndStale(t *testing.T) {
 				t.Fatalf("TTL=%v 上游失败应回退旧缓存：got=%v calls=%d", ttl, got, failCalls)
 			}
 		})
+	}
+}
+
+func TestRateBaseValidationAndLockPoolRelease(t *testing.T) {
+	for _, invalid := range []string{"", "US", "US D", "USD/../x", "USDT1", "ABCDEFGHI", "usd"} {
+		if validRateBase(invalid) {
+			t.Errorf("validRateBase(%q) = true", invalid)
+		}
+	}
+	for _, valid := range []string{"USD", "USDT", "EUR"} {
+		if !validRateBase(valid) {
+			t.Errorf("validRateBase(%q) = false", valid)
+		}
+	}
+	c := newCacheCore(nil, time.Hour, nil)
+	unlock := c.lockBase("USD")
+	c.locksMu.Lock()
+	if len(c.baseLocks) != 1 {
+		c.locksMu.Unlock()
+		t.Fatalf("active locks = %d, want 1", len(c.baseLocks))
+	}
+	c.locksMu.Unlock()
+	unlock()
+	c.locksMu.Lock()
+	defer c.locksMu.Unlock()
+	if len(c.baseLocks) != 0 {
+		t.Fatalf("lock pool leaked %d entries", len(c.baseLocks))
 	}
 }

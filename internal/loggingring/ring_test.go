@@ -3,7 +3,9 @@ package loggingring
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -135,6 +137,83 @@ func TestRingNilAndGlobalInstall(t *testing.T) {
 		t.Fatalf("parseLevel(FATAL) = %d", parseLevel("FATAL"))
 	}
 	SetGlobal(nil)
+}
+
+func TestRingWraparoundOrderAndFilters(t *testing.T) {
+	ring := New(100)
+	for i := 1; i <= 350; i++ {
+		ring.Append(Entry{Level: "INFO", Logger: "app", Message: "m-" + strconv.Itoa(i)})
+	}
+	items := ring.Snapshot(Query{})
+	if len(items) != 100 {
+		t.Fatalf("snapshot len = %d, want 100", len(items))
+	}
+	if items[0].Seq != 251 || items[0].Message != "m-251" || items[99].Seq != 350 || items[99].Message != "m-350" {
+		t.Fatalf("wraparound order = %d/%s .. %d/%s", items[0].Seq, items[0].Message, items[99].Seq, items[99].Message)
+	}
+	for i := 1; i < len(items); i++ {
+		if items[i].Seq != items[i-1].Seq+1 {
+			t.Fatalf("snapshot not ordered at %d: %d after %d", i, items[i].Seq, items[i-1].Seq)
+		}
+	}
+	if got := ring.Snapshot(Query{Limit: 3}); len(got) != 3 || got[0].Seq != 348 || got[2].Seq != 350 {
+		t.Fatalf("limit snapshot = %+v", got)
+	}
+	since := int64(347)
+	if got := ring.Snapshot(Query{SinceSeq: &since}); len(got) != 3 || got[0].Seq != 348 || got[2].Seq != 350 {
+		t.Fatalf("since snapshot = %+v", got)
+	}
+}
+
+func TestRingConcurrentAppendSnapshot(t *testing.T) {
+	ring := New(100)
+	var wg sync.WaitGroup
+	for worker := range 4 {
+		wg.Go(func() {
+			for i := range 250 {
+				ring.Append(Entry{Logger: "app", Message: "w" + strconv.Itoa(worker) + "-" + strconv.Itoa(i)})
+			}
+		})
+	}
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				items := ring.Snapshot(Query{Limit: 10})
+				for i := 1; i < len(items); i++ {
+					if items[i].Seq <= items[i-1].Seq {
+						t.Errorf("snapshot order broken: %d after %d", items[i].Seq, items[i-1].Seq)
+						return
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if ring.LatestSeq() != 1000 {
+		t.Fatalf("latest seq = %d, want 1000", ring.LatestSeq())
+	}
+}
+
+func BenchmarkRingAppendFull(b *testing.B) {
+	ring := New(DefaultCapacity)
+	for i := range DefaultCapacity {
+		ring.Append(Entry{Logger: "app", Message: "fill-" + strconv.Itoa(i)})
+	}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		ring.Append(Entry{Logger: "app", Message: "event"})
+	}
+}
+
+func BenchmarkRingSnapshotFull(b *testing.B) {
+	ring := New(DefaultCapacity)
+	for i := range DefaultCapacity {
+		ring.Append(Entry{Logger: "app", Message: "fill-" + strconv.Itoa(i)})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = ring.Snapshot(Query{Limit: 200})
+	}
 }
 
 type handlerFunc func(context.Context, slog.Record) error

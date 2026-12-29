@@ -16,6 +16,13 @@ import (
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
+	"github.com/fishdivinity/beehive/internal/pathutil"
+)
+
+const (
+	maxHashDownloadBytes  = 64 << 10
+	maxIndexDownloadBytes = 64 << 20
+	maxLoadedIndexBytes   = 64 << 20
 )
 
 var indexFiles = [2]string{"docs-index.zh.sqlite", "docs-index.en.sqlite"}
@@ -66,19 +73,7 @@ type Service struct {
 type cachedIndex struct {
 	generation uint64
 	index      *LoadedIndex
-}
-
-func expandHome(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil {
-			if trimmed == "~" {
-				return home
-			}
-			return filepath.Join(home, trimmed[2:])
-		}
-	}
-	return trimmed
+	bytes      int64
 }
 
 // FromConfig 用进程配置构造真实服务（main / NewAdmin 默认路径）。
@@ -94,7 +89,7 @@ func FromConfig(cfg *config.Config, now func() time.Time, logger ...*slog.Logger
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	cacheDir := expandHome(cfg.RAGIndexCacheDir)
+	cacheDir := pathutil.ExpandHome(strings.TrimSpace(cfg.RAGIndexCacheDir))
 	if cacheDir == "" {
 		cacheDir = "./data/rag-index"
 	}
@@ -136,8 +131,8 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 	s := &Service{
-		cacheDir:       expandHome(opts.CacheDir),
-		bundledDir:     expandHome(opts.BundledDir),
+		cacheDir:       pathutil.ExpandHome(strings.TrimSpace(opts.CacheDir)),
+		bundledDir:     pathutil.ExpandHome(strings.TrimSpace(opts.BundledDir)),
 		embeddingModel: opts.EmbeddingModel,
 		sourceURL:      strings.TrimRight(opts.SourceURL, "/"),
 		timeout:        opts.Timeout,
@@ -333,8 +328,16 @@ func (s *Service) fetchRemoteHash(ctx context.Context) (string, error) {
 }
 
 func (s *Service) fetch(ctx context.Context, filename string) ([]byte, error) {
+	limit := downloadLimit(filename)
 	if s.fetchOverride != nil {
-		return s.fetchOverride(ctx, filename)
+		raw, err := s.fetchOverride(ctx, filename)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(raw)) > limit {
+			return nil, fmt.Errorf("%s exceeds download limit (%d bytes)", filename, limit)
+		}
+		return raw, nil
 	}
 	if s.sourceURL == "" {
 		return nil, fmt.Errorf("RAG_INDEX_SOURCE_URL is empty")
@@ -357,11 +360,24 @@ func (s *Service) fetch(ctx context.Context, filename string) ([]byte, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d while fetching %s", resp.StatusCode, filename)
 	}
-	raw, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > limit {
+		return nil, fmt.Errorf("%s exceeds download limit (%d bytes)", filename, limit)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("%s exceeds download limit (%d bytes)", filename, limit)
+	}
 	return raw, nil
+}
+
+func downloadLimit(filename string) int64 {
+	if filename == hashFilename {
+		return maxHashDownloadBytes
+	}
+	return maxIndexDownloadBytes
 }
 
 // Index 返回当前活动索引的可检索形态（按 lang 归一化为 zh/en）。
@@ -385,8 +401,33 @@ func (s *Service) Index(ctx context.Context, lang string) (*LoadedIndex, error) 
 	if err != nil {
 		return nil, err
 	}
-	s.loaded[key] = cachedIndex{generation: generation, index: loaded}
+	size := approxLoadedIndexBytes(loaded)
+	if size <= maxLoadedIndexBytes {
+		for existingKey, existing := range s.loaded {
+			if existing.generation != generation {
+				delete(s.loaded, existingKey)
+			}
+		}
+		// 两个语言索引合计超过预算时只保留当前语言，避免在 1 GiB 设备常驻两份全量索引。
+		for existingKey, existing := range s.loaded {
+			if existingKey != key && size+existing.bytes > maxLoadedIndexBytes {
+				delete(s.loaded, existingKey)
+			}
+		}
+		s.loaded[key] = cachedIndex{generation: generation, index: loaded, bytes: size}
+	}
 	return loaded, nil
+}
+
+func approxLoadedIndexBytes(index *LoadedIndex) int64 {
+	if index == nil {
+		return 0
+	}
+	var total int64 = int64(len(index.matrix)*4) + int64(len(index.Chunks))*160
+	for _, chunk := range index.Chunks {
+		total += int64(len(chunk.Content) + len(chunk.DocPath) + len(chunk.DocTitle) + len(chunk.Section) + len(chunk.URL))
+	}
+	return total
 }
 
 // Search 在活动索引上做纯向量检索。

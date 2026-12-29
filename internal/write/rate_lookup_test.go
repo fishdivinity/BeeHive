@@ -120,8 +120,13 @@ func TestLedgerRecalcWithSharedProxyRateLookup(t *testing.T) {
 			t.Fatalf("stale fallback: calls=%d row=%+v", calls.Load(), row)
 		}
 		got, err := proxy.Rates(env.ctx, "USD")
-		if err != nil || got["CNY"] != 7.2 || calls.Load() != 2 {
+		if err != nil || got["CNY"] != 7.2 || calls.Load() != 1 {
 			t.Fatalf("stale 读 = %v err=%v calls=%d", got, err, calls.Load())
+		}
+		env.now = env.now.Add(11 * time.Second)
+		got, err = proxy.Rates(env.ctx, "USD")
+		if err != nil || got["CNY"] != 7.2 || calls.Load() != 2 {
+			t.Fatalf("负缓存过期后 stale 读 = %v err=%v calls=%d", got, err, calls.Load())
 		}
 	})
 
@@ -134,8 +139,13 @@ func TestLedgerRecalcWithSharedProxyRateLookup(t *testing.T) {
 			t.Fatalf("missing fallback: calls=%d row=%+v", calls.Load(), row)
 		}
 		got, err := proxy.Rates(env.ctx, "USD")
-		if err == nil || len(got) != 0 || calls.Load() != 2 {
+		if err == nil || len(got) != 0 || calls.Load() != 1 {
 			t.Fatalf("无缓存失败应返回 error：got=%v err=%v calls=%d", got, err, calls.Load())
+		}
+		env.now = env.now.Add(11 * time.Second)
+		got, err = proxy.Rates(env.ctx, "USD")
+		if err == nil || len(got) != 0 || calls.Load() != 2 {
+			t.Fatalf("负缓存过期后无缓存失败应返回 error：got=%v err=%v calls=%d", got, err, calls.Load())
 		}
 	})
 }

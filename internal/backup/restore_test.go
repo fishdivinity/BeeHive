@@ -210,7 +210,7 @@ func TestServiceRestoreEncryptedAndFailures(t *testing.T) {
 	env.fake.mu.Lock()
 	badKey := ""
 	for k := range env.fake.objects {
-		if strings.HasPrefix(k, "plain:") && strings.HasSuffix(k, ".tar.gz") {
+		if strings.HasPrefix(k, rcloneRemoteName(&Remote{ID: rPlain.ID})+":") && strings.HasSuffix(k, ".tar.gz") {
 			badKey = k
 		}
 	}
@@ -279,4 +279,58 @@ func TestRestoreStatusDirectoryListingRules(t *testing.T) {
 		t.Fatalf("missing root list = %#v err=%v", items, err)
 	}
 	_ = time.Second
+}
+
+func TestRestoreUsesRunFilenameAfterRemoteEncryptionToggle(t *testing.T) {
+	env := newBackupTestEnv(t)
+	ctx := context.Background()
+	env.seedUser("u1", "u1@example.com")
+
+	// 明文备份完成后把 remote 改成加密：旧 run 仍应按当时的 .tar.gz 恢复。
+	rPlain := env.createRemote(ctx, "u1", RemoteCreateInput{Name: "plain", BackendType: "local", Config: map[string]string{}})
+	schPlain, err := env.svc.CreateSchedule(ctx, "u1", ScheduleCreateInput{
+		Name: "plain", CronExpr: "0 4 * * *", RetentionDays: 30, Enabled: true, RemoteIDs: []int64{rPlain.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainRun := env.runNowAndWait("u1", schPlain.ID)
+	pass := "new-passphrase"
+	encrypted := true
+	if _, err := env.svc.UpdateRemote(ctx, "u1", rPlain.ID, RemoteUpdateInput{Encrypted: &encrypted, AgePassphrase: &pass}); err != nil {
+		t.Fatalf("turn remote encrypted: %v", err)
+	}
+	if _, err := env.svc.PrepareRestore(ctx, "u1", plainRun.ID); err != nil {
+		t.Fatalf("prepare plain restore after toggle: %v", err)
+	}
+	env.svc.Wait()
+	st, err := env.svc.GetRestore(ctx, plainRun.ID)
+	if err != nil || st.Phase != "done" || st.BackupFilename == nil || !strings.HasSuffix(*st.BackupFilename, ".tar.gz") {
+		t.Fatalf("plain restore after encrypted toggle = %+v err=%v", st, err)
+	}
+
+	// 加密备份完成后关闭 remote 加密开关：旧 run 仍应按 .zip 下载并解密。
+	oldPass := "old-passphrase"
+	rEnc := env.createRemote(ctx, "u1", RemoteCreateInput{
+		Name: "enc", BackendType: "local", Encrypted: true, AgePassphrase: &oldPass, Config: map[string]string{},
+	})
+	schEnc, err := env.svc.CreateSchedule(ctx, "u1", ScheduleCreateInput{
+		Name: "enc", CronExpr: "0 4 * * *", RetentionDays: 30, Enabled: true, RemoteIDs: []int64{rEnc.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encRun := env.runNowAndWait("u1", schEnc.ID)
+	disabled := false
+	if _, err := env.svc.UpdateRemote(ctx, "u1", rEnc.ID, RemoteUpdateInput{Encrypted: &disabled}); err != nil {
+		t.Fatalf("turn remote plain: %v", err)
+	}
+	if _, err := env.svc.PrepareRestore(ctx, "u1", encRun.ID); err != nil {
+		t.Fatalf("prepare encrypted restore after toggle: %v", err)
+	}
+	env.svc.Wait()
+	st, err = env.svc.GetRestore(ctx, encRun.ID)
+	if err != nil || st.Phase != "done" || st.BackupFilename == nil || !strings.HasSuffix(*st.BackupFilename, ".zip") {
+		t.Fatalf("encrypted restore after plain toggle = %+v err=%v", st, err)
+	}
 }

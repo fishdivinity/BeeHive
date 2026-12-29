@@ -379,8 +379,31 @@ type annualPreviewOut struct {
 	Entries int `json:"entries"`
 }
 
-func annualRollup(
-	rows []annualStoryRow,
+type annualRollupState struct {
+	currency      string
+	digits        int
+	scale         int64
+	firstDay      int
+	hierarchy     *annualCategoryHierarchy
+	year          int
+	zoneName      string
+	loc           *time.Location
+	bounds        annualStoryBounds
+	totals        [12][2]int64
+	previous      [2]int64
+	previousCount int
+	monthlyDays   []int
+	startDate     time.Time
+	daily         []int
+	clock         []int
+	groups        map[string]annualGroup
+	incomeCount   int
+	expenseCount  int
+	missing       int
+	missingPrior  int
+}
+
+func newAnnualRollupState(
 	ledgerCurrency string,
 	firstDay int,
 	hierarchy *annualCategoryHierarchy,
@@ -388,102 +411,128 @@ func annualRollup(
 	zoneName string,
 	loc *time.Location,
 	bounds annualStoryBounds,
-) (annualStoryPayload, error) {
+) (*annualRollupState, error) {
 	currency := strings.ToUpper(ledgerCurrency)
 	if len(currency) != 3 {
-		return annualStoryPayload{}, errAnnualProblem
+		return nil, errAnnualProblem
 	}
 	for i := range len(currency) {
 		if currency[i] < 'A' || currency[i] > 'Z' {
-			return annualStoryPayload{}, errAnnualProblem
+			return nil, errAnnualProblem
 		}
 	}
 	digits := annualCurrencyDigits(currency)
-	scale := annualScale(digits)
-
-	totals := [12][2]int64{}
-	previous := [2]int64{}
-	previousCount := 0
-	monthlyDays := make([]int, 12)
 	startDate := annualDate(bounds.start)
 	stopDate := annualDate(bounds.stop)
-	daily := make([]int, int(stopDate.Sub(startDate)/(24*time.Hour)))
-	clock := make([]int, 24)
-	groups := make(map[string]annualGroup)
-	incomeCount, expenseCount := 0, 0
-	missing, missingPrior := 0, 0
+	return &annualRollupState{
+		currency:    currency,
+		digits:      digits,
+		scale:       annualScale(digits),
+		firstDay:    firstDay,
+		hierarchy:   hierarchy,
+		year:        year,
+		zoneName:    zoneName,
+		loc:         loc,
+		bounds:      bounds,
+		monthlyDays: make([]int, 12),
+		startDate:   startDate,
+		daily:       make([]int, int(stopDate.Sub(startDate)/(24*time.Hour))),
+		clock:       make([]int, 24),
+		groups:      make(map[string]annualGroup),
+	}, nil
+}
 
-	for _, row := range rows {
-		if (row.TxType != "income" && row.TxType != "expense") || row.ExcludeFromStats {
-			continue
+func (s *annualRollupState) add(row annualStoryRow) error {
+	if (row.TxType != "income" && row.TxType != "expense") || row.ExcludeFromStats {
+		return nil
+	}
+	at := row.HappenedAt.In(s.loc)
+	earlier := !at.Before(s.bounds.previousStart) && at.Before(s.bounds.previousEnd)
+	inYear := !at.Before(s.bounds.start) && at.Before(s.bounds.cutoff)
+	if !earlier && !inYear {
+		return nil
+	}
+	var value float64
+	if row.NativeAmount.Valid {
+		value = row.NativeAmount.Float64
+	} else {
+		code := row.CurrencyCode.String
+		if !row.CurrencyCode.Valid || code == "" {
+			code = s.currency
 		}
-		at := row.HappenedAt.In(loc)
-		earlier := !at.Before(bounds.previousStart) && at.Before(bounds.previousEnd)
-		inYear := !at.Before(bounds.start) && at.Before(bounds.cutoff)
-		if !earlier && !inYear {
-			continue
-		}
-		var value float64
-		if row.NativeAmount.Valid {
-			value = row.NativeAmount.Float64
-		} else {
-			code := row.CurrencyCode.String
-			if !row.CurrencyCode.Valid || code == "" {
-				code = currency
-			}
-			if strings.ToUpper(code) != currency {
-				if earlier {
-					missingPrior++
-				} else {
-					missing++
-				}
-				value = 0
+		if strings.ToUpper(code) != s.currency {
+			if earlier {
+				s.missingPrior++
 			} else {
-				value = row.Amount
+				s.missing++
 			}
-		}
-		minor, err := annualMoneyMinor(value, scale)
-		if err != nil {
-			return annualStoryPayload{}, err
-		}
-		kind := 0
-		if row.TxType == "expense" {
-			kind = 1
-		}
-		if earlier {
-			previous[kind] = annualAddCap(previous[kind], minor)
-			previousCount++
-			continue
-		}
-		month := (at.Year()-year)*12 + int(at.Month()) - 1
-		if at.Day() < firstDay {
-			month--
-		}
-		index := int(annualDate(at).Sub(startDate) / (24 * time.Hour))
-		if month < 0 || month >= 12 || index < 0 || index >= len(daily) {
-			return annualStoryPayload{}, errAnnualProblem
-		}
-		if daily[index] == 0 {
-			monthlyDays[month]++
-		}
-		daily[index]++
-		totals[month][kind] = annualAddCap(totals[month][kind], minor)
-		if kind == 1 {
-			expenseCount++
-			clock[at.Hour()]++
-			label := annualCategoryLabel(hierarchy, row.TxType, row.CategorySyncID, row.CategoryName, row.CategoryKind)
-			if label == "" {
-				label = "未分类"
-			}
-			group := groups[label]
-			group.minor = annualAddCap(group.minor, minor)
-			group.count++
-			groups[label] = group
+			value = 0
 		} else {
-			incomeCount++
+			value = row.Amount
 		}
 	}
+	minor, err := annualMoneyMinor(value, s.scale)
+	if err != nil {
+		return err
+	}
+	kind := 0
+	if row.TxType == "expense" {
+		kind = 1
+	}
+	if earlier {
+		s.previous[kind] = annualAddCap(s.previous[kind], minor)
+		s.previousCount++
+		return nil
+	}
+	month := (at.Year()-s.year)*12 + int(at.Month()) - 1
+	if at.Day() < s.firstDay {
+		month--
+	}
+	index := int(annualDate(at).Sub(s.startDate) / (24 * time.Hour))
+	if month < 0 || month >= 12 || index < 0 || index >= len(s.daily) {
+		return errAnnualProblem
+	}
+	if s.daily[index] == 0 {
+		s.monthlyDays[month]++
+	}
+	s.daily[index]++
+	s.totals[month][kind] = annualAddCap(s.totals[month][kind], minor)
+	if kind == 1 {
+		s.expenseCount++
+		s.clock[at.Hour()]++
+		label := annualCategoryLabel(s.hierarchy, row.TxType, row.CategorySyncID, row.CategoryName, row.CategoryKind)
+		if label == "" {
+			label = "未分类"
+		}
+		group := s.groups[label]
+		group.minor = annualAddCap(group.minor, minor)
+		group.count++
+		s.groups[label] = group
+	} else {
+		s.incomeCount++
+	}
+	return nil
+}
 
+func (s *annualRollupState) finish() (annualStoryPayload, error) {
+	currency := s.currency
+	digits := s.digits
+	firstDay := s.firstDay
+	year := s.year
+	zoneName := s.zoneName
+	loc := s.loc
+	bounds := s.bounds
+	totals := s.totals
+	previous := s.previous
+	previousCount := s.previousCount
+	monthlyDays := s.monthlyDays
+	daily := s.daily
+	clock := s.clock
+	groups := s.groups
+	incomeCount := s.incomeCount
+	expenseCount := s.expenseCount
+	missing := s.missing
+	missingPrior := s.missingPrior
 	entries := 0
 	activeDays := 0
 	for _, count := range daily {
@@ -577,6 +626,28 @@ func annualRollup(
 		}
 	}
 	return payload, nil
+}
+
+func annualRollup(
+	rows []annualStoryRow,
+	ledgerCurrency string,
+	firstDay int,
+	hierarchy *annualCategoryHierarchy,
+	year int,
+	zoneName string,
+	loc *time.Location,
+	bounds annualStoryBounds,
+) (annualStoryPayload, error) {
+	state, err := newAnnualRollupState(ledgerCurrency, firstDay, hierarchy, year, zoneName, loc, bounds)
+	if err != nil {
+		return annualStoryPayload{}, err
+	}
+	for _, row := range rows {
+		if err := state.add(row); err != nil {
+			return annualStoryPayload{}, err
+		}
+	}
+	return state.finish()
 }
 
 type annualStoryLedger struct {
@@ -705,6 +776,19 @@ func parseAnnualStoredTime(raw string) (time.Time, error) {
 }
 
 func loadAnnualStoryRowsTx(ctx context.Context, tx *sql.Tx, ledgerID string, bounds annualStoryBounds) ([]annualStoryRow, error) {
+	out := make([]annualStoryRow, 0)
+	err := streamAnnualStoryRowsTx(ctx, tx, ledgerID, bounds, func(row annualStoryRow) error {
+		out = append(out, row)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// streamAnnualStoryRowsTx 逐行消费年度交易，不把全年与同期交易同时留在内存里。
+func streamAnnualStoryRowsTx(ctx context.Context, tx *sql.Tx, ledgerID string, bounds annualStoryBounds, fn func(annualStoryRow) error) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT tx_type, amount, native_amount, currency_code, happened_at,
 			category_sync_id, category_name, category_kind, exclude_from_stats
@@ -713,9 +797,9 @@ func loadAnnualStoryRowsTx(ctx context.Context, tx *sql.Tx, ledgerID string, bou
 		  AND happened_at >= ? AND happened_at < ?`,
 		ledgerID, store.FormatTime(bounds.previousStart), store.FormatTime(bounds.cutoff))
 	if err != nil {
-		return nil, fmt.Errorf("查询年度交易：%w", err)
+		return fmt.Errorf("查询年度交易：%w", err)
 	}
-	out := make([]annualStoryRow, 0)
+	defer rows.Close()
 	for rows.Next() {
 		var (
 			row           annualStoryRow
@@ -726,26 +810,22 @@ func loadAnnualStoryRowsTx(ctx context.Context, tx *sql.Tx, ledgerID string, bou
 			&row.TxType, &row.Amount, &row.NativeAmount, &row.CurrencyCode, &happenedAtRaw,
 			&row.CategorySyncID, &row.CategoryName, &row.CategoryKind, &excluded,
 		); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("扫描年度交易：%w", err)
+			return fmt.Errorf("扫描年度交易：%w", err)
 		}
 		parsed, err := parseAnnualStoredTime(happenedAtRaw)
 		if err != nil {
-			_ = rows.Close()
-			return nil, err
+			return err
 		}
 		row.HappenedAt = parsed
 		row.ExcludeFromStats = excluded != 0
-		out = append(out, row)
+		if err := fn(row); err != nil {
+			return err
+		}
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("读取年度交易：%w", err)
+		return fmt.Errorf("读取年度交易：%w", err)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("关闭年度交易游标：%w", err)
-	}
-	return out, nil
+	return nil
 }
 
 func loadAnnualStoryPreviewTx(

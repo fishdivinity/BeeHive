@@ -67,7 +67,7 @@ func mapFromAny(v any) map[string]any {
 		return map[string]any{}
 	}
 	out := map[string]any{}
-	if err := decodeJSONUseNumber(raw, &out); err != nil {
+	if err := pyjson.DecodeUseNumber(raw, &out); err != nil {
 		return map[string]any{}
 	}
 	return out
@@ -79,7 +79,7 @@ func jsonNormalizedMap(v any) map[string]any {
 		return map[string]any{}
 	}
 	out := map[string]any{}
-	if err := decodeJSONUseNumber(raw, &out); err != nil {
+	if err := pyjson.DecodeUseNumber(raw, &out); err != nil {
 		return map[string]any{}
 	}
 	return out
@@ -97,7 +97,7 @@ func sliceFromAny(v any) []any {
 		return []any{}
 	}
 	var out []any
-	if err := decodeJSONUseNumber(raw, &out); err != nil {
+	if err := pyjson.DecodeUseNumber(raw, &out); err != nil {
 		return []any{}
 	}
 	return out
@@ -479,7 +479,7 @@ func operationOut(row *storeMCPWriteOperation) map[string]any {
 	var errObj any
 	if row.ErrorJSON != nil && strings.TrimSpace(*row.ErrorJSON) != "" {
 		var parsed any
-		if decodeJSONUseNumber([]byte(*row.ErrorJSON), &parsed) == nil {
+		if pyjson.DecodeUseNumber([]byte(*row.ErrorJSON), &parsed) == nil {
 			errObj = parsed
 		}
 	}
@@ -504,7 +504,7 @@ func decodeJSONArray(raw string) []any {
 		return []any{}
 	}
 	var out []any
-	if err := decodeJSONUseNumber([]byte(raw), &out); err != nil {
+	if err := pyjson.DecodeUseNumber([]byte(raw), &out); err != nil {
 		return []any{}
 	}
 	if out == nil {

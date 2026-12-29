@@ -250,7 +250,8 @@ func TestServiceRewriteFromDBUsesFakeAndHandlesErrors(t *testing.T) {
 	env := newBackupTestEnv(t)
 	ctx := context.Background()
 	env.seedUser("u1", "u1@example.com")
-	if _, err := env.svc.CreateRemote(ctx, "u1", RemoteCreateInput{Name: "loc", BackendType: "local", Config: map[string]string{}}); err != nil {
+	created, err := env.svc.CreateRemote(ctx, "u1", RemoteCreateInput{Name: "loc", BackendType: "local", Config: map[string]string{}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	// 真实 RcloneConfigManager 生成 conf，验证字段顺序/跳过敏感与 age/password、权限。
@@ -266,7 +267,7 @@ func TestServiceRewriteFromDBUsesFakeAndHandlesErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "[loc]\ntype = local\n") {
+	if !strings.Contains(text, "["+rcloneRemoteName(&Remote{ID: created.ID})+"]\ntype = local\n") {
 		t.Fatalf("rclone.conf = %q", text)
 	}
 	info, err := os.Stat(mgr.ConfPath)

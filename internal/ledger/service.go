@@ -1057,7 +1057,7 @@ func (s *Service) MemberStats(ctx context.Context, callerID, ledgerExternal stri
 				item.Email = info.Email
 				item.DisplayName = info.DisplayName
 				if info.AvatarFileID != nil && *info.AvatarFileID != "" {
-					url := fmt.Sprintf("/api/v1/profile/avatar/%s?v=%d", uid, info.AvatarVersion)
+					url := fmt.Sprintf("%s/profile/avatar/%s?v=%d", s.apiPrefix, uid, info.AvatarVersion)
 					item.AvatarURL = &url
 					item.AvatarVersion = info.AvatarVersion
 				}

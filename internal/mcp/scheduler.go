@@ -29,11 +29,13 @@ type SchedulerOptions struct {
 	RetentionTicks    <-chan time.Time
 	RecurringTicks    <-chan time.Time
 	Prune             func(ctx context.Context, cutoff time.Time) (int64, error)
-	RunRecurring      func(ctx context.Context, now time.Time)
-	Logger            *slog.Logger
+	// PruneState overrides the default mcp_state_records retention pass.
+	PruneState   func(ctx context.Context, now time.Time) (StatePruneResult, error)
+	RunRecurring func(ctx context.Context, now time.Time)
+	Logger       *slog.Logger
 }
 
-// StartSchedulers 启动 MCP 调用审计清理循环与（按开关）周期规则循环。
+// StartSchedulers 启动 MCP 保留期清理循环（调用审计 + 工作流状态）与（按开关）周期规则循环。
 // 返回的 stop 会取消两个循环并等待 goroutine 退出，可安全重复调用。
 func StartSchedulers(ctx context.Context, opts SchedulerOptions) (stop func()) {
 	if ctx == nil {
@@ -63,12 +65,19 @@ func StartSchedulers(ctx context.Context, opts SchedulerOptions) (stop func()) {
 			return st.PruneMCPCallLogs(ctx, cutoff)
 		}
 	}
+	pruneState := opts.PruneState
+	if pruneState == nil && opts.Store != nil {
+		st := opts.Store
+		pruneState = func(ctx context.Context, at time.Time) (StatePruneResult, error) {
+			return pruneMCPState(ctx, st, at)
+		}
+	}
 
 	loopCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 
 	// 保留期清理：首次最多等一个完整间隔（不在启动时立即删）。
-	if prune != nil {
+	if prune != nil || pruneState != nil {
 		wg.Go(func() {
 			ticks := opts.RetentionTicks
 			var ticker *time.Ticker
@@ -82,12 +91,23 @@ func StartSchedulers(ctx context.Context, opts SchedulerOptions) (stop func()) {
 				case <-loopCtx.Done():
 					return
 				case <-ticks:
-					cutoff := now().Add(-opts.RetentionAge)
-					n, err := prune(loopCtx, cutoff)
-					if err != nil {
-						logger.Warn("mcp: prune call logs failed", "error", err)
-					} else if n > 0 {
-						logger.Info("mcp: pruned call logs", "deleted", n)
+					at := now()
+					if prune != nil {
+						cutoff := at.Add(-opts.RetentionAge)
+						n, err := prune(loopCtx, cutoff)
+						if err != nil {
+							logger.Warn("mcp: prune call logs failed", "error", err)
+						} else if n > 0 {
+							logger.Info("mcp: pruned call logs", "deleted", n)
+						}
+					}
+					if pruneState != nil {
+						res, err := pruneState(loopCtx, at)
+						if err != nil {
+							logger.Warn("mcp: prune state records failed", "error", err)
+						} else if res.Records > 0 || res.Files > 0 {
+							logger.Info("mcp: pruned state records", "records", res.Records, "bytes", res.Bytes, "files", res.Files)
+						}
 					}
 				}
 			}

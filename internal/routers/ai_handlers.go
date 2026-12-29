@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 
@@ -94,12 +95,19 @@ func (a *AI) ask(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			run.Close()
+		}
+	}()
 	c.Set("Content-Type", "text/event-stream; charset=utf-8")
 	c.Set("Cache-Control", "no-store, no-transform")
 	c.Set("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 	ctx := c.Context()
-	return c.SendStreamWriter(func(w *bufio.Writer) {
+	streamErr := c.SendStreamWriter(func(w *bufio.Writer) {
+		defer run.Close()
 		err := run.Run(ctx, func(frame []byte) error {
 			if _, werr := w.Write(frame); werr != nil {
 				return werr
@@ -111,6 +119,12 @@ func (a *AI) ask(c fiber.Ctx) error {
 		}
 		_ = w.Flush()
 	})
+	if streamErr != nil {
+		run.Close()
+		return streamErr
+	}
+	transferred = true
+	return nil
 }
 
 func (a *AI) parseTxImage(c fiber.Ctx) error {
@@ -135,9 +149,17 @@ func (a *AI) parseTxImage(c fiber.Ctx) error {
 	if value, ok := formString(form, "locale"); ok {
 		locale = value
 	}
-	data, apiErr := readFileHeader(fh)
+	data, tooLarge, apiErr := readUploadFileLimited(fh, httpx.DefaultAIImageUploadMax)
 	if apiErr != nil {
 		return apiErr
+	}
+	if tooLarge {
+		size := fh.Size
+		if size <= httpx.DefaultAIImageUploadMax {
+			size = httpx.DefaultAIImageUploadMax + 1
+		}
+		return httpx.NewError(http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("image size %d exceeds 5MB", size)).WithExtra("error_code", "AI_IMAGE_TOO_LARGE")
 	}
 	result, apiErr := a.svc.ParseTxImage(c.Context(), user.ID, ai.ParseTxImageInput{
 		ImageBytes:  data,

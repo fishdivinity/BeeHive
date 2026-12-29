@@ -45,7 +45,7 @@ func (e *Engine) Push(ctx context.Context, userID string, req PushRequest) (*Pus
 	seenLedgers := map[string]bool{}
 	seenShared := map[string]bool{}
 
-	gcCtx, collector := attach.WithGCCollector(ctx)
+	gcCtx, collector := attach.WithGCCollector(ctx, e.attachmentStorageRoot)
 	err := e.store.WithTx(ctx, func(tx *sql.Tx) error {
 		if err := validateDeviceTx(ctx, tx, userID, req.DeviceID, now); err != nil {
 			return err
@@ -446,6 +446,10 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 			out.result.ChangeID = &cid
 		}
 		return out, nil
+	case OutcomeAccept:
+		// 继续走下方事件写入与投影物化。
+	default:
+		return out, fmt.Errorf("unknown LWW outcome %v", dec.Outcome)
 	}
 
 	// wire event：保留客户端原始键/值/空串/null/缺键；只含上面允许的补齐

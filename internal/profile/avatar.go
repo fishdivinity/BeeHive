@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fishdivinity/beehive/internal/pathutil"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -22,6 +23,9 @@ var (
 )
 
 const avatarMaxBytes int64 = 1 << 20
+
+// AvatarMaxBytes returns the maximum accepted avatar upload size in bytes.
+func (s *Service) AvatarMaxBytes() int64 { return avatarMaxBytes }
 
 // AvatarUploadOut 是 POST /profile/avatar 响应的最小视图。
 type AvatarUploadOut struct {
@@ -66,19 +70,10 @@ func ResolveAvatarExtension(fileName, contentType string) (string, error) {
 	return "", ErrAvatarFormatInvalid
 }
 
-func expandRoot(raw string) string {
-	raw = strings.TrimSpace(raw)
+func avatarRoot(raw string) string {
+	raw = pathutil.ExpandHome(strings.TrimSpace(raw))
 	if raw == "" {
 		raw = "./data/attachments"
-	}
-	if raw == "~" {
-		if home, err := os.UserHomeDir(); err == nil {
-			raw = home
-		}
-	} else if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil {
-			raw = filepath.Join(home, raw[2:])
-		}
 	}
 	if abs, err := filepath.Abs(raw); err == nil {
 		return abs
@@ -116,7 +111,7 @@ func (s *Service) UploadAvatar(ctx context.Context, userID, fileName, contentTyp
 		return nil, nil, ErrAvatarTooLarge
 	}
 
-	root := expandRoot(s.root)
+	root := avatarRoot(s.root)
 	storageDir, err := secureJoin(root, "profile-avatars", userID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("头像目录非法：%w", err)
@@ -221,7 +216,7 @@ func (s *Service) DownloadAvatar(ctx context.Context, userID string) (*AvatarFil
 	if err != nil {
 		return nil, err
 	}
-	root := expandRoot(s.root)
+	root := avatarRoot(s.root)
 	path, err := secureJoin(root, "profile-avatars", userID, avatarFileID)
 	if err != nil {
 		return nil, ErrAvatarNotFound

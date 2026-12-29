@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,19 @@ import (
 	"net/http"
 	"strings"
 )
+
+type bufferedBodyKey struct{}
+
+// withBufferedBody 把已按上限读取的请求体放进上下文，供外层兼容检查与 SDK 共享。
+func withBufferedBody(ctx context.Context, body []byte) context.Context {
+	return context.WithValue(ctx, bufferedBodyKey{}, body)
+}
+
+// bufferedBody 取出 limitRequestBody 已经读取并校验过的请求体。
+func bufferedBody(ctx context.Context) ([]byte, bool) {
+	body, ok := ctx.Value(bufferedBodyKey{}).([]byte)
+	return body, ok
+}
 
 // fastmcpCompat 在 Go SDK Streamable HTTP handler 外层补齐 FastMCP 1.27 golden 的传输层行为（1.25→1.27 传输行为未变）：
 //   - Accept：必须显式接受 application/json（缺失/仅 SSE/*/* → 406 JSON-RPC）；仅 JSON 也放行；
@@ -50,36 +64,56 @@ func fastmcpCompat(next http.Handler) http.Handler {
 				return
 			}
 		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			writeJSONRPCError(w, http.StatusBadRequest, "server-error", -32700, "Parse error", nil)
-			return
-		}
-		_ = r.Body.Close()
-		trimmed := bytes.TrimSpace(body)
-		if len(trimmed) > 0 {
-			var parsed any
-			if err := json.Unmarshal(trimmed, &parsed); err != nil {
-				writeJSONRPCError(w, http.StatusBadRequest, "server-error", -32700, "Parse error: "+err.Error(), nil)
+		body, buffered := bufferedBody(r.Context())
+		if !buffered {
+			var err error
+			body, err = io.ReadAll(r.Body)
+			if err != nil {
+				writeJSONRPCError(w, http.StatusBadRequest, "server-error", -32700, "Parse error", nil)
 				return
 			}
-			switch value := parsed.(type) {
-			case []any:
+			_ = r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+		}
+		trimmed := bytes.TrimSpace(body)
+		if len(trimmed) > 0 {
+			switch trimmed[0] {
+			case '[':
+				if !json.Valid(trimmed) {
+					writeJSONRPCError(w, http.StatusBadRequest, "server-error", -32700, "Parse error", nil)
+					return
+				}
 				writeJSONRPCError(w, http.StatusBadRequest, "server-error", -32602, "Validation error: batch requests are not supported", nil)
 				return
-			case map[string]any:
-				if method, ok := value["method"].(string); ok && method != "" && !knownRPCRequestMethod(method) {
+			case '{':
+				// 只解出顶层 method 与 id，避免为超大 params（例如附件 base64）构造整棵对象树。
+				var envelope struct {
+					Method string          `json:"method"`
+					ID     json.RawMessage `json:"id"`
+				}
+				if err := json.Unmarshal(trimmed, &envelope); err != nil {
+					writeJSONRPCError(w, http.StatusBadRequest, "server-error", -32700, "Parse error: "+err.Error(), nil)
+					return
+				}
+				if envelope.Method != "" && !knownRPCRequestMethod(envelope.Method) {
 					var id any = "server-error"
-					if rawID, exists := value["id"]; exists && rawID != nil {
-						id = rawID
+					if len(envelope.ID) > 0 && !bytes.Equal(bytes.TrimSpace(envelope.ID), []byte("null")) {
+						var parsedID any
+						if err := json.Unmarshal(envelope.ID, &parsedID); err == nil {
+							id = parsedID
+						}
 					}
 					writeJSONRPCError(w, http.StatusOK, id, -32602, "Invalid request parameters", "")
 					return
 				}
+			default:
+				if !json.Valid(trimmed) {
+					writeJSONRPCError(w, http.StatusBadRequest, "server-error", -32700, "Parse error", nil)
+					return
+				}
 			}
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		r.ContentLength = int64(len(body))
 		next.ServeHTTP(w, r)
 	})
 }

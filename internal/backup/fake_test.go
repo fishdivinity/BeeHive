@@ -59,13 +59,13 @@ func (f *fakeRclone) ReadText() (string, error) {
 	return f.confText, f.readErr
 }
 
-func (f *fakeRclone) RevealPassword(obscured string) string {
+func (f *fakeRclone) RevealPassword(_ context.Context, obscured string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.revealMap[obscured]
 }
 
-func (f *fakeRclone) TestPath(path string) (bool, *string, []string) {
+func (f *fakeRclone) TestPath(_ context.Context, path string) (bool, *string, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.testOK {
@@ -135,9 +135,6 @@ func (f *fakeRclone) DeleteFile(ctx context.Context, remotePath string) error {
 	delete(f.objects, remotePath)
 	return nil
 }
-
-//go:fix inline
-func ptrInt64(v int64) *int64 { return new(v) }
 
 type recordNotifier struct {
 	mu     sync.Mutex
@@ -236,9 +233,6 @@ func (e *backupTestEnv) createRemote(ctx context.Context, userID string, in Remo
 	}
 	return out
 }
-
-//go:fix inline
-func stringPtr(v string) *string { return new(v) }
 
 func mustAPIStatus(t *testing.T, err error, status int, msgContains string) {
 	t.Helper()

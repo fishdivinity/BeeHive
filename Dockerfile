@@ -25,16 +25,23 @@ RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -buildid=" \
       -o /out/beecount-cloud-migrate ./cmd/beecountcloudmigrate
 
-# RAG 文档索引：与上游 BeeCount-Cloud 一样，从 BeeCount-Website 拉取 CI 产出的
-# docs-index.{zh,en}.sqlite 与 docs-index.hash。仓库/分支可用 build-arg 指向镜像源。
-# 拉取失败时留下空目录，运行期 /app/data 缺失时按空索引优雅降级（degraded 状态），
-# 不会阻止服务启动；产物架构无关，固定在原生构建平台拉取。
+# RAG 文档索引：从 BeeCount-Website 固定 commit 拉取 CI 产出的
+# docs-index.{zh,en}.sqlite 与 docs-index.hash，并核对语料 hash。拉取或核对失败
+# 直接让构建失败，不留下静默的空索引；镜像源可用 build-arg 覆盖。
+# 产物架构无关，固定在原生构建平台拉取。
 FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS docs-index-fetcher
 ARG DOCS_INDEX_REPO=https://github.com/TNT-Likely/BeeCount-Website.git
-ARG DOCS_INDEX_BRANCH=main
-RUN apk add --no-cache git \
- && (git clone --depth 1 --branch "${DOCS_INDEX_BRANCH}" "${DOCS_INDEX_REPO}" /website || true) \
- && mkdir -p /website/data
+ARG DOCS_INDEX_COMMIT=db691c3f031b28853cd8ef60c9ea2e30f5ff296e
+ARG DOCS_INDEX_HASH=b02562712b5700a12fea0f2ef45404d7892d9eebcf8c30bc95422e4c5fea7185
+RUN apk add --no-cache git ca-certificates \
+ && git init -q /website \
+ && git -C /website remote add origin "${DOCS_INDEX_REPO}" \
+ && git -C /website fetch --depth 1 origin "${DOCS_INDEX_COMMIT}" \
+ && git -C /website checkout -q --detach FETCH_HEAD \
+ && test "$(git -C /website rev-parse HEAD)" = "${DOCS_INDEX_COMMIT}" \
+ && test -s /website/data/docs-index.zh.sqlite \
+ && test -s /website/data/docs-index.en.sqlite \
+ && test "$(tr -d '\n' < /website/data/docs-index.hash)" = "${DOCS_INDEX_HASH}"
 
 FROM alpine:3.25.1
 

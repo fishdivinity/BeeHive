@@ -10,9 +10,12 @@ import (
 	"github.com/fishdivinity/beehive/internal/pyjson"
 )
 
-// ImageCache 是图片缓存接缝：写入路径仅消费命中结果，默认不注入=未命中。
+// ImageCache 是图片缓存接缝：写路径先独占预留，事务提交后提交租约，
+// 失败/回滚时释放租约，避免事务重试把一次性图片令牌提前消费掉。
 type ImageCache interface {
-	ConsumeImage(ctx context.Context, userID, imageID string) (data []byte, mimeType string, ok bool)
+	ReserveImage(userID, imageID string) (data []byte, mimeType, lease string, ok bool)
+	CommitImage(lease string) bool
+	ReleaseImage(lease string) bool
 }
 
 // AttachmentResolver 把缓存图片落为 attachment_files；未注入时不执行图片落盘。

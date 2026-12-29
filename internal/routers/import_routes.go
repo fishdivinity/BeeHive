@@ -23,9 +23,11 @@ type Import struct {
 	logger *slog.Logger
 	scope  contract.ScopeExpr
 
-	tokenMu    sync.Mutex
-	tokenLocks map[string]*sync.Mutex
+	// tokenLocks 是按 token 哈希分片的固定锁表；锁数量不随导入次数增长。
+	tokenLocks [importTokenLockShards]sync.Mutex
 }
+
+const importTokenLockShards = 64
 
 // ImportOption 配置 Import 路由构造。
 type ImportOption func(*Import)
@@ -73,13 +75,12 @@ func NewImport(a *Auth, hub *WSHub, engine *write.Engine, opts ...ImportOption) 
 		return nil, err
 	}
 	out := &Import{
-		auth:       a,
-		hub:        hub,
-		engine:     engine,
-		cache:      importdata.NewTokenCache(a.now),
-		logger:     loggingring.Named(a.logger, "src.routers.import_data"),
-		scope:      scope,
-		tokenLocks: map[string]*sync.Mutex{},
+		auth:   a,
+		hub:    hub,
+		engine: engine,
+		cache:  importdata.NewTokenCache(a.now),
+		logger: loggingring.Named(a.logger, "src.routers.import_data"),
+		scope:  scope,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -111,16 +112,20 @@ func (s *Import) Register(r *Registrar) error {
 // Cache 暴露 token 缓存（测试/诊断）。
 func (s *Import) Cache() *importdata.TokenCache { return s.cache }
 
-// lockToken 串行化同一 token 的 execute，使并发第二请求在首请求成功后
-// 重新读取缓存得到 410，而不是重复执行。
-func (s *Import) lockToken(token string) func() {
-	s.tokenMu.Lock()
-	mu := s.tokenLocks[token]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		s.tokenLocks[token] = mu
+// importTokenShard 用 FNV-1a 把 token 映射到固定分片；同一 token 总落到同一锁。
+func importTokenShard(token string) int {
+	var h uint32 = 2166136261
+	for i := 0; i < len(token); i++ {
+		h ^= uint32(token[i])
+		h *= 16777619
 	}
-	s.tokenMu.Unlock()
+	return int(h % importTokenLockShards)
+}
+
+// lockToken 串行化同一 token 的 execute，使并发第二请求在首请求成功后
+// 重新读取缓存得到 410，而不是重复执行。不同 token 哈希到同一分片时共享锁。
+func (s *Import) lockToken(token string) func() {
+	mu := &s.tokenLocks[importTokenShard(token)]
 	mu.Lock()
 	return mu.Unlock
 }

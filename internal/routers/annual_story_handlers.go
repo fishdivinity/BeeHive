@@ -59,7 +59,7 @@ func (r *Read) annualStory(c fiber.Ctx) error {
 	externalID := c.Params("ledger_external_id")
 	var previewOut *annualPreviewOut
 	var storyOut *annualStoryPayload
-	err = r.auth.st.WithTx(ctx, func(tx *sql.Tx) error {
+	err = r.auth.st.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ledger, err := loadAnnualStoryLedgerTx(ctx, tx, userID, externalID)
 		if err != nil {
 			return err
@@ -88,11 +88,14 @@ func (r *Read) annualStory(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		rows, err := loadAnnualStoryRowsTx(ctx, tx, ledger.ID, bounds)
+		state, err := newAnnualRollupState(ledger.Currency, ledger.MonthStartDay, &hierarchy, year, zone, loc, bounds)
 		if err != nil {
 			return err
 		}
-		story, err := annualRollup(rows, ledger.Currency, ledger.MonthStartDay, &hierarchy, year, zone, loc, bounds)
+		if err := streamAnnualStoryRowsTx(ctx, tx, ledger.ID, bounds, state.add); err != nil {
+			return err
+		}
+		story, err := state.finish()
 		if err != nil {
 			return err
 		}

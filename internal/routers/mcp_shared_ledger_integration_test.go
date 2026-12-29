@@ -858,8 +858,6 @@ func TestMCPImportDatetimeFormats(t *testing.T) {
 		stamp, _ := normalized["happened_at"].(string)
 		return stamp
 	}
-	strPtr := func(v string) *string { return &v }
-	intPtr := func(v int) *int { return &v }
 	okCases := []struct {
 		name      string
 		source    string
@@ -872,11 +870,11 @@ func TestMCPImportDatetimeFormats(t *testing.T) {
 		{"auto micro ISO naive", "2026-01-02T15:04:05.123456", "Asia/Shanghai", nil, nil, "2026-01-02T07:04:05.123456+00:00"},
 		{"auto +0800 aware UTC zone", "2026-01-02T15:04:05+0800", "UTC", nil, nil, "2026-01-02T07:04:05+00:00"},
 		{"auto +0800 aware Shanghai zone", "2026-01-02T15:04:05+0800", "Asia/Shanghai", nil, nil, "2026-01-02T07:04:05+00:00"},
-		{"explicit d/m/Y", "02/01/2026 15:04", "Asia/Shanghai", strPtr("%d/%m/%Y %H:%M"), nil, "2026-01-02T07:04:00+00:00"},
-		{"explicit %f", "2026-01-02T15:04:05.123456", "Asia/Shanghai", strPtr("%Y-%m-%dT%H:%M:%S.%f"), nil, "2026-01-02T07:04:05.123456+00:00"},
-		{"explicit slash", "2026/01/02 15:04:05", "Asia/Shanghai", strPtr("%Y/%m/%d %H:%M:%S"), nil, "2026-01-02T07:04:05+00:00"},
-		{"explicit %z", "2026-01-02 15:04:05+0800", "UTC", strPtr("%Y-%m-%d %H:%M:%S%z"), nil, "2026-01-02T07:04:05+00:00"},
-		{"tz_offset skips recovery", "2026-01-02 15:04:05", "UTC", nil, intPtr(480), "2026-01-02T07:04:05+00:00"},
+		{"explicit d/m/Y", "02/01/2026 15:04", "Asia/Shanghai", new("%d/%m/%Y %H:%M"), nil, "2026-01-02T07:04:00+00:00"},
+		{"explicit %f", "2026-01-02T15:04:05.123456", "Asia/Shanghai", new("%Y-%m-%dT%H:%M:%S.%f"), nil, "2026-01-02T07:04:05.123456+00:00"},
+		{"explicit slash", "2026/01/02 15:04:05", "Asia/Shanghai", new("%Y/%m/%d %H:%M:%S"), nil, "2026-01-02T07:04:05+00:00"},
+		{"explicit %z", "2026-01-02 15:04:05+0800", "UTC", new("%Y-%m-%d %H:%M:%S%z"), nil, "2026-01-02T07:04:05+00:00"},
+		{"tz_offset skips recovery", "2026-01-02 15:04:05", "UTC", nil, new(480), "2026-01-02T07:04:05+00:00"},
 	}
 	for _, c := range okCases {
 		out, isErr, text := preview(c.source, c.timeZone, c.format, c.tzOffset)
@@ -911,7 +909,7 @@ func TestMCPImportDatetimeFormats(t *testing.T) {
 	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM mcp_state_records WHERE kind = 'import_plan'`).Scan(&plansBefore); err != nil {
 		t.Fatal(err)
 	}
-	_, isErr, text := preview("2026-01-02 15:04:05", "UTC", strPtr("%d/%m/%Y"), nil)
+	_, isErr, text := preview("2026-01-02 15:04:05", "UTC", new("%d/%m/%Y"), nil)
 	if !isErr || !strings.Contains(text, "does not match format") {
 		t.Fatalf("format mismatch result isErr=%v text=%q", isErr, text)
 	}

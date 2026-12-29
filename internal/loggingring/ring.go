@@ -71,7 +71,11 @@ type Ring struct {
 	mu       sync.Mutex
 	capacity int
 	entries  []Entry
-	seq      int64
+	// head 是最旧条目的下标（未满时恒为 0）；count 是当前有效条目数。
+	// Append 只覆盖一个槽位并移动 head，避免满容量后搬移整段数组。
+	head  int
+	count int
+	seq   int64
 }
 
 // New 构造容量为 max(100, capacity) 的 ring。
@@ -79,7 +83,7 @@ func New(capacity int) *Ring {
 	if capacity < 100 {
 		capacity = 100
 	}
-	return &Ring{capacity: capacity, entries: make([]Entry, 0, capacity)}
+	return &Ring{capacity: capacity, entries: make([]Entry, capacity)}
 }
 
 // Capacity 返回容量。
@@ -115,11 +119,19 @@ func (r *Ring) Append(entry Entry) Entry {
 	if entry.Level == "" {
 		entry.Level = "INFO"
 	}
-	if len(r.entries) == r.capacity {
-		copy(r.entries, r.entries[1:])
-		r.entries = r.entries[:len(r.entries)-1]
+	index := r.head + r.count
+	if index >= r.capacity {
+		index -= r.capacity
 	}
-	r.entries = append(r.entries, entry)
+	r.entries[index] = entry
+	if r.count < r.capacity {
+		r.count++
+	} else {
+		r.head++
+		if r.head == r.capacity {
+			r.head = 0
+		}
+	}
 	return entry
 }
 
@@ -144,7 +156,13 @@ func (r *Ring) Snapshot(q Query) []Entry {
 		}
 	}
 	r.mu.Lock()
-	entries := append([]Entry(nil), r.entries...)
+	entries := make([]Entry, r.count)
+	if r.count < r.capacity {
+		copy(entries, r.entries[:r.count])
+	} else {
+		first := copy(entries, r.entries[r.head:])
+		copy(entries[first:], r.entries[:r.head])
+	}
 	r.mu.Unlock()
 
 	out := make([]Entry, 0, limit)

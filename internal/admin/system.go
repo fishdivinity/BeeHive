@@ -30,7 +30,7 @@ type OnlineDevicesOut struct {
 // OnlineDevices 返回当前用户在线窗口内未撤销的设备。
 func (s *Service) OnlineDevices(ctx context.Context, userID string) (*OnlineDevicesOut, error) {
 	threshold := s.now().Add(-s.onlineWindow())
-	rows, err := s.st.DB().QueryContext(ctx, `SELECT id, name, platform, last_seen_at FROM devices
+	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT id, name, platform, last_seen_at FROM devices
 		WHERE user_id = ? AND revoked_at IS NULL AND last_seen_at >= ?`,
 		userID, store.FormatTime(threshold))
 	if err != nil {
@@ -121,7 +121,7 @@ func (s *Service) ListDevices(ctx context.Context, callerID string, callerIsAdmi
 		args = append(args, like, like, like, like)
 	}
 	where := " WHERE " + strings.Join(conditions, " AND ")
-	db := s.st.DB()
+	db := s.st.ReadDB()
 	var total int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices d JOIN users u ON u.id = d.user_id`+where, args...).Scan(&total); err != nil {
 		return nil, s.internalErr("list devices total", err)
@@ -190,7 +190,7 @@ func (s *Service) SyncErrors(ctx context.Context, userID string) (*SyncErrorsOut
 	items := make([]SyncErrorItem, 0, len(rows))
 	for _, row := range rows {
 		var metadata any
-		if err := decodeJSONUseNumber([]byte(row.MetadataJSON), &metadata); err != nil {
+		if err := pyjson.DecodeUseNumber([]byte(row.MetadataJSON), &metadata); err != nil {
 			metadata = nil
 		}
 		items = append(items, SyncErrorItem{
@@ -246,7 +246,7 @@ func (s *Service) Logs(q loggingring.Query) LogsOut {
 
 // DebugSnapshot 手拼 snake_case 结构，照上游 admin.py:1088-。
 func (s *Service) DebugSnapshot(ctx context.Context, externalID string, recentChanges int) (map[string]any, error) {
-	db := s.st.DB()
+	db := s.st.ReadDB()
 	var ledgerID string
 	err := db.QueryRowContext(ctx, `SELECT id FROM ledgers WHERE external_id = ?`, externalID).Scan(&ledgerID)
 	if err != nil {
@@ -267,10 +267,10 @@ func (s *Service) DebugSnapshot(ctx context.Context, externalID string, recentCh
 		ORDER BY seq DESC LIMIT 1`, ledgerID).Scan(&snapSeq, &snapPayload, &snapUpdated)
 	if err == nil {
 		var payload any
-		if decodeJSONUseNumber([]byte(snapPayload), &payload) == nil {
+		if pyjson.DecodeUseNumber([]byte(snapPayload), &payload) == nil {
 			if asString, ok := payload.(string); ok {
 				var parsed any
-				if decodeJSONUseNumber([]byte(asString), &parsed) == nil {
+				if pyjson.DecodeUseNumber([]byte(asString), &parsed) == nil {
 					payload = parsed
 				}
 			}
@@ -300,7 +300,7 @@ func (s *Service) DebugSnapshot(ctx context.Context, externalID string, recentCh
 		if payloadMap, ok := payload.(map[string]any); ok {
 			if content, ok := payloadMap["content"].(string); ok && strings.TrimSpace(content) != "" {
 				var parsed any
-				if decodeJSONUseNumber([]byte(content), &parsed) == nil {
+				if pyjson.DecodeUseNumber([]byte(content), &parsed) == nil {
 					if m, ok := parsed.(map[string]any); ok {
 						contentSnapshot = m
 					}

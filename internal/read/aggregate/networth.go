@@ -104,6 +104,34 @@ func sortedKeys[V any](m map[string]V) []string {
 // BuildNetWorthHistory 复刻 /workspace/net-worth-history：按账户初始余额与交易累计余额，
 // 折算到主币种，输出按月序列，缺失月份用上月末值前向填充。
 func BuildNetWorthHistory(in NetWorthInput) NetWorthHistoryOut {
+	acc := NewNetWorthAccumulator(in)
+	transactions := append([]Transaction(nil), in.Transactions...)
+	sort.SliceStable(transactions, func(i, j int) bool {
+		return transactions[i].HappenedAt.Before(transactions[j].HappenedAt)
+	})
+	for _, tx := range transactions {
+		acc.Add(tx)
+	}
+	return acc.Finish()
+}
+
+// NetWorthAccumulator 按时间顺序逐条吸收交易并累计账户余额，避免把全部交易放入切片。
+// Add 要求输入按 HappenedAt 升序（稳定顺序），与 BuildNetWorthHistory 的排序结果一致。
+type NetWorthAccumulator struct {
+	now             time.Time
+	baseCurrency    string
+	loc             *time.Location
+	initByAccount   map[string]float64
+	balances        map[string]float64
+	isLiability     map[string]bool
+	accountCurrency map[string]string
+	currencies      map[string]struct{}
+	rates           map[string]float64
+	series          []NetWorthHistorySeriesItemOut
+	lastBucket      string
+}
+
+func NewNetWorthAccumulator(in NetWorthInput) *NetWorthAccumulator {
 	initByAccount := make(map[string]float64, len(in.Accounts))
 	isLiability := make(map[string]bool, len(in.Accounts))
 	accountCurrency := make(map[string]string, len(in.Accounts))
@@ -118,7 +146,6 @@ func BuildNetWorthHistory(in NetWorthInput) NetWorthHistoryOut {
 		accountCurrency[account.SyncID] = currency
 		currencies[currency] = struct{}{}
 	}
-	multiCurrency := len(currencies) > 1
 
 	base := strings.ToUpper(strings.TrimSpace(in.BaseCurrency))
 	if base == "" && len(currencies) == 1 {
@@ -127,83 +154,95 @@ func BuildNetWorthHistory(in NetWorthInput) NetWorthHistoryOut {
 		}
 	}
 	rates := BuildRatesToBase(base, in.CachePayload, in.Overrides)
-
-	loc := time.FixedZone("local", in.TZOffsetMinutes*60)
-	transactions := append([]Transaction(nil), in.Transactions...)
-	sort.SliceStable(transactions, func(i, j int) bool {
-		return transactions[i].HappenedAt.Before(transactions[j].HappenedAt)
-	})
-
 	balances := make(map[string]float64, len(initByAccount))
 	maps.Copy(balances, initByAccount)
-	apply := func(tx Transaction) {
-		switch tx.TxType {
-		case "income":
-			if _, ok := balances[tx.AccountSyncID]; ok {
-				balances[tx.AccountSyncID] += tx.Amount
-			}
-		case "expense":
-			if _, ok := balances[tx.AccountSyncID]; ok {
-				balances[tx.AccountSyncID] -= tx.Amount
-			}
-		case "transfer":
-			fromAccount := tx.FromAccountSyncID
-			if fromAccount == "" {
-				fromAccount = tx.AccountSyncID
-			}
-			if _, ok := balances[fromAccount]; ok && fromAccount != "" {
-				balances[fromAccount] -= tx.Amount
-			}
-			if tx.ToAccountSyncID != "" {
-				if _, ok := balances[tx.ToAccountSyncID]; ok {
-					balances[tx.ToAccountSyncID] += tx.Amount
-				}
-			}
-		}
+	return &NetWorthAccumulator{
+		now:             in.Now,
+		baseCurrency:    in.BaseCurrency,
+		loc:             time.FixedZone("local", in.TZOffsetMinutes*60),
+		initByAccount:   initByAccount,
+		balances:        balances,
+		isLiability:     isLiability,
+		accountCurrency: accountCurrency,
+		currencies:      currencies,
+		rates:           rates,
+		series:          make([]NetWorthHistorySeriesItemOut, 0),
 	}
-	netValues := func() (assets, liabilities float64) {
-		for _, id := range sortedKeys(balances) {
-			rate, ok := rates[accountCurrency[id]]
-			if !ok {
-				// 缺汇率的账户整条剔除，不能按 1.0 裸加。
-				continue
-			}
-			valueBase := balances[id] * rate
-			if isLiability[id] && valueBase <= 0 {
-				liabilities += valueBase
-			} else {
-				assets += valueBase
-			}
-		}
-		return assets, liabilities
-	}
+}
 
-	series := make([]NetWorthHistorySeriesItemOut, 0)
-	lastBucket := ""
-	for _, tx := range transactions {
-		if tx.HappenedAt.IsZero() {
+func (a *NetWorthAccumulator) apply(tx Transaction) {
+	switch tx.TxType {
+	case "income":
+		if _, ok := a.balances[tx.AccountSyncID]; ok {
+			a.balances[tx.AccountSyncID] += tx.Amount
+		}
+	case "expense":
+		if _, ok := a.balances[tx.AccountSyncID]; ok {
+			a.balances[tx.AccountSyncID] -= tx.Amount
+		}
+	case "transfer":
+		fromAccount := tx.FromAccountSyncID
+		if fromAccount == "" {
+			fromAccount = tx.AccountSyncID
+		}
+		if _, ok := a.balances[fromAccount]; ok && fromAccount != "" {
+			a.balances[fromAccount] -= tx.Amount
+		}
+		if tx.ToAccountSyncID != "" {
+			if _, ok := a.balances[tx.ToAccountSyncID]; ok {
+				a.balances[tx.ToAccountSyncID] += tx.Amount
+			}
+		}
+	}
+}
+
+func (a *NetWorthAccumulator) netValues() (assets, liabilities float64) {
+	for _, id := range sortedKeys(a.balances) {
+		rate, ok := a.rates[a.accountCurrency[id]]
+		if !ok {
+			// 缺汇率的账户整条剔除，不能按 1.0 裸加。
 			continue
 		}
-		bucket := tx.HappenedAt.In(loc).Format("2006-01")
-		if lastBucket != "" && bucket != lastBucket {
-			assets, liabilities := netValues()
-			series = append(series, NetWorthHistorySeriesItemOut{
-				Bucket: lastBucket, NetWorth: assets + liabilities, Assets: assets, Liabilities: liabilities,
-			})
+		valueBase := a.balances[id] * rate
+		if a.isLiability[id] && valueBase <= 0 {
+			liabilities += valueBase
+		} else {
+			assets += valueBase
 		}
-		apply(tx)
-		lastBucket = bucket
 	}
-	if lastBucket != "" {
-		assets, liabilities := netValues()
-		series = append(series, NetWorthHistorySeriesItemOut{
-			Bucket: lastBucket, NetWorth: assets + liabilities, Assets: assets, Liabilities: liabilities,
+	return assets, liabilities
+}
+
+func (a *NetWorthAccumulator) Add(tx Transaction) {
+	if a == nil || tx.HappenedAt.IsZero() {
+		return
+	}
+	bucket := tx.HappenedAt.In(a.loc).Format("2006-01")
+	if a.lastBucket != "" && bucket != a.lastBucket {
+		assets, liabilities := a.netValues()
+		a.series = append(a.series, NetWorthHistorySeriesItemOut{
+			Bucket: a.lastBucket, NetWorth: assets + liabilities, Assets: assets, Liabilities: liabilities,
 		})
 	}
-	if len(series) == 0 && len(initByAccount) > 0 {
-		assets, liabilities := netValues()
+	a.apply(tx)
+	a.lastBucket = bucket
+}
+
+func (a *NetWorthAccumulator) Finish() NetWorthHistoryOut {
+	if a == nil {
+		return NetWorthHistoryOut{Series: []NetWorthHistorySeriesItemOut{}}
+	}
+	series := append([]NetWorthHistorySeriesItemOut(nil), a.series...)
+	if a.lastBucket != "" {
+		assets, liabilities := a.netValues()
 		series = append(series, NetWorthHistorySeriesItemOut{
-			Bucket: in.Now.UTC().Format("2006-01"), NetWorth: assets + liabilities,
+			Bucket: a.lastBucket, NetWorth: assets + liabilities, Assets: assets, Liabilities: liabilities,
+		})
+	}
+	if len(series) == 0 && len(a.initByAccount) > 0 {
+		assets, liabilities := a.netValues()
+		series = append(series, NetWorthHistorySeriesItemOut{
+			Bucket: a.now.UTC().Format("2006-01"), NetWorth: assets + liabilities,
 			Assets: assets, Liabilities: liabilities,
 		})
 	}
@@ -214,7 +253,7 @@ func BuildNetWorthHistory(in NetWorthInput) NetWorthHistoryOut {
 		}
 		startYear, startMonth := parseYearMonth(series[0].Bucket)
 		endYear, endMonth := parseYearMonth(series[len(series)-1].Bucket)
-		nowYM := in.Now.In(loc).Format("2006-01")
+		nowYM := a.now.In(a.loc).Format("2006-01")
 		if nowYM > formatYearMonth(endYear, endMonth) {
 			endYear, endMonth = parseYearMonth(nowYM)
 		}
@@ -242,7 +281,7 @@ func BuildNetWorthHistory(in NetWorthInput) NetWorthHistoryOut {
 		}
 		series = filled
 	}
-	return NetWorthHistoryOut{Series: series, MultiCurrency: multiCurrency}
+	return NetWorthHistoryOut{Series: series, MultiCurrency: len(a.currencies) > 1}
 }
 
 func parseYearMonth(value string) (int, int) {

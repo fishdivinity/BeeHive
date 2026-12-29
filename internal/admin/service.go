@@ -10,14 +10,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
 	"github.com/fishdivinity/beehive/internal/loggingring"
+	"github.com/fishdivinity/beehive/internal/pathutil"
 	"github.com/fishdivinity/beehive/internal/ragdocs"
 	"github.com/fishdivinity/beehive/internal/store"
 )
@@ -149,25 +149,8 @@ func (s *Service) internalErr(op string, err error) error {
 }
 
 func expandHome(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil {
-			if trimmed == "~" {
-				return home
-			}
-			return filepath.Join(home, trimmed[2:])
-		}
-	}
-	return trimmed
+	return pathutil.ExpandHome(strings.TrimSpace(raw))
 }
-
-// stringPtr 返回字符串指针，空串原样保留（调用方自行决定是否置 nil）。
-//
-//go:fix inline
-func stringPtr(v string) *string { return new(v) }
 
 func nullableString(v string) *string {
 	if v == "" {
@@ -254,37 +237,15 @@ func (s *Service) userOutFromRow(id, email string, isAdmin, isEnabled bool, crea
 		out.DisplayName = profile.DisplayName
 		out.AvatarVersion = profile.AvatarVersion
 		if profile.AvatarFileID != "" {
-			url := s.apiPrefix() + "/profile/avatar/" + id + "?v=" + itoa(profile.AvatarVersion)
+			url := s.apiPrefix() + "/profile/avatar/" + id + "?v=" + strconv.Itoa(profile.AvatarVersion)
 			out.AvatarURL = &url
 		}
 	}
 	return out
 }
 
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
-}
-
 func (s *Service) profileFor(ctx context.Context, userID string) (*profileRow, error) {
-	row := s.st.DB().QueryRowContext(ctx, `SELECT display_name, avatar_file_id, avatar_version
+	row := s.st.ReadDB().QueryRowContext(ctx, `SELECT display_name, avatar_file_id, avatar_version
 		FROM user_profiles WHERE user_id = ?`, userID)
 	profile, err := scanProfileRow(row)
 	if err != nil {
@@ -301,7 +262,7 @@ func (s *Service) userOutByID(ctx context.Context, userID string) (UserAdminOut,
 		email, createdAtRaw string
 		admin, enabled      int
 	)
-	err := s.st.DB().QueryRowContext(ctx, `SELECT email, is_admin, is_enabled, created_at
+	err := s.st.ReadDB().QueryRowContext(ctx, `SELECT email, is_admin, is_enabled, created_at
 		FROM users WHERE id = ?`, userID).Scan(&email, &admin, &enabled, &createdAtRaw)
 	if err != nil {
 		return UserAdminOut{}, err

@@ -715,6 +715,27 @@ func (e *Engine) BatchCreateTransactions(ctx context.Context, sc Scope, in map[s
 	}
 	sc.BaseChangeID = dto.baseChangeID
 	sc.FingerprintPayload = nil
+	attachImageID := ""
+	if dto.attachImage != nil {
+		attachImageID = strings.TrimSpace(*dto.attachImage)
+	}
+	var (
+		imageLease string
+		imageData  []byte
+		imageMime  string
+		imageOK    bool
+	)
+	if attachImageID != "" && e.imageCache != nil && e.attachmentResolver != nil {
+		imageData, imageMime, imageLease, imageOK = e.imageCache.ReserveImage(sc.UserID, attachImageID)
+	}
+	imageCommitted := false
+	if imageOK {
+		defer func() {
+			if !imageCommitted {
+				e.imageCache.ReleaseImage(imageLease)
+			}
+		}()
+	}
 	res, err := e.execute(ctx, execRequest{
 		scope:            sc,
 		ledgerExternalID: sc.LedgerExternalID,
@@ -724,43 +745,38 @@ func (e *Engine) BatchCreateTransactions(ctx context.Context, sc Scope, in map[s
 		run: func(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, now time.Time) (replayable, error) {
 			var attachmentID *string
 			var attachmentDict map[string]any
-			if dto.attachImage != nil && strings.TrimSpace(*dto.attachImage) != "" {
-				imageID := strings.TrimSpace(*dto.attachImage)
+			if attachImageID != "" {
 				attached := false
-				if e.imageCache != nil {
-					if data, mime, ok := e.imageCache.ConsumeImage(ctx, sc.UserID, imageID); ok {
-						if e.attachmentResolver != nil {
-							id, err := e.attachmentResolver.ResolveImageToAttachment(ctx, tx, ledger.ID, sc.UserID, imageID, mime, data)
-							if err != nil {
-								return nil, &UnexpectedError{Err: fmt.Errorf("落盘图片附件：%w", err)}
-							}
-							if id != "" {
-								attachmentID = &id
-								attached = true
-								var fileName, mime sql.NullString
-								var sha string
-								var size int64
-								if err := tx.QueryRowContext(ctx, `
+				if imageOK && e.attachmentResolver != nil {
+					id, err := e.attachmentResolver.ResolveImageToAttachment(ctx, tx, ledger.ID, sc.UserID, attachImageID, imageMime, imageData)
+					if err != nil {
+						return nil, &UnexpectedError{Err: fmt.Errorf("落盘图片附件：%w", err)}
+					}
+					if id != "" {
+						attachmentID = &id
+						attached = true
+						var fileName, mime sql.NullString
+						var sha string
+						var size int64
+						if err := tx.QueryRowContext(ctx, `
 									SELECT file_name, mime_type, sha256, size_bytes
 									FROM attachment_files WHERE id = ?`, id).Scan(&fileName, &mime, &sha, &size); err != nil {
-									return nil, &UnexpectedError{Err: fmt.Errorf("读图片附件元数据：%w", err)}
-								}
-								displayName := "screenshot.jpg"
-								if fileName.Valid && fileName.String != "" {
-									displayName = fileName.String
-								}
-								var mimeVal any
-								if mime.Valid {
-									mimeVal = mime.String
-								}
-								attachmentDict = map[string]any{
-									"cloudFileId": id,
-									"fileName":    displayName,
-									"mimeType":    mimeVal,
-									"sha256":      sha,
-									"sizeBytes":   size,
-								}
-							}
+							return nil, &UnexpectedError{Err: fmt.Errorf("读图片附件元数据：%w", err)}
+						}
+						displayName := "screenshot.jpg"
+						if fileName.Valid && fileName.String != "" {
+							displayName = fileName.String
+						}
+						var mimeVal any
+						if mime.Valid {
+							mimeVal = mime.String
+						}
+						attachmentDict = map[string]any{
+							"cloudFileId": id,
+							"fileName":    displayName,
+							"mimeType":    mimeVal,
+							"sha256":      sha,
+							"sizeBytes":   size,
 						}
 					}
 				}
@@ -770,7 +786,7 @@ func (e *Engine) BatchCreateTransactions(ctx context.Context, sc Scope, in map[s
 					if logger == nil {
 						logger = loggingring.Named(slog.Default(), loggingring.NameWrite)
 					}
-					logger.Warn("tx.batch image_id not found / expired / user_id mismatch", "image_id", imageID)
+					logger.Warn("tx.batch image_id not found / expired / user_id mismatch", "image_id", attachImageID)
 				}
 			}
 			created := make([]string, 0, len(dto.items))
@@ -847,6 +863,18 @@ func (e *Engine) BatchCreateTransactions(ctx context.Context, sc Scope, in map[s
 	})
 	if err != nil {
 		return nil, err
+	}
+	if imageOK {
+		imageCommitted = e.imageCache.CommitImage(imageLease)
+		if !imageCommitted {
+			// 长事务期间缓存条目可能已被 TTL 回收；交易与附件已经提交，
+			// 不能因为缓存已经不存在而让请求失败。
+			logger := e.logger
+			if logger == nil {
+				logger = loggingring.Named(slog.Default(), loggingring.NameWrite)
+			}
+			logger.Warn("tx.batch image lease committed after cache expiry", "image_id", attachImageID)
+		}
 	}
 	return res.(*BatchCreateResult), nil
 }
@@ -928,18 +956,25 @@ func (e *Engine) BatchDeleteTransactions(ctx context.Context, sc Scope, in map[s
 			deletedIDs := make([]string, 0, len(unique))
 			failed := make([]BatchFailure, 0)
 			var newChangeID int64
-			// 按上游 snapshot items 顺序（happened_at DESC, tx_index DESC）载入，
-			// 供 batch delete 的 legacy syncId 下标回退定位。
-			items, err := loadBatchDeleteItems(ctx, tx, ledger.ID)
+			exact, err := loadBatchDeleteExact(ctx, tx, ledger.ID, unique)
 			if err != nil {
 				return nil, err
 			}
-			oldIDs := make([]string, len(items))
-			for i, it := range items {
-				oldIDs[i] = stringValue(it["syncId"])
-			}
+			deletedActual := make(map[string]bool, len(unique))
 			for _, txID := range unique {
-				idx, row, found := findBySyncID(items, txID, "tx")
+				lookupID := strings.TrimSpace(txID)
+				actualID, creator, found := "", "", false
+				if !deletedActual[lookupID] {
+					if c, ok := exact[lookupID]; ok {
+						actualID, creator, found = lookupID, c, true
+					}
+				}
+				if !found {
+					actualID, creator, found, err = loadBatchDeleteLegacyTarget(ctx, tx, ledger.ID, txID)
+					if err != nil {
+						return nil, err
+					}
+				}
 				if !found {
 					failed = append(failed, BatchFailure{
 						TxID:    txID,
@@ -947,12 +982,6 @@ func (e *Engine) BatchDeleteTransactions(ctx context.Context, sc Scope, in map[s
 						Message: "transaction not in ledger",
 					})
 					continue
-				}
-				creator := ""
-				if raw := row["createdByUserId"]; raw != nil {
-					if s, ok := raw.(string); ok {
-						creator = strings.TrimSpace(s)
-					}
 				}
 				if creator != "" && creator != sc.UserID {
 					failed = append(failed, BatchFailure{
@@ -962,14 +991,12 @@ func (e *Engine) BatchDeleteTransactions(ctx context.Context, sc Scope, in map[s
 					})
 					continue
 				}
-				actualID := oldIDs[idx]
 				seq, err := emitTxDelete(ctx, tx, ledger, actualID, sc.DeviceID, sc.UserID, now)
 				if err != nil {
 					return nil, err
 				}
 				deletedIDs = append(deletedIDs, txID)
-				items = append(items[:idx], items[idx+1:]...)
-				oldIDs = append(oldIDs[:idx], oldIDs[idx+1:]...)
+				deletedActual[actualID] = true
 				if seq > newChangeID {
 					newChangeID = seq
 				}
@@ -997,32 +1024,73 @@ func (e *Engine) BatchDeleteTransactions(ctx context.Context, sc Scope, in map[s
 	return res.(*BatchDeleteResult), nil
 }
 
-// loadBatchDeleteItems 按 snapshot 交易顺序加载批量删除所需的轻量条目。
-func loadBatchDeleteItems(ctx context.Context, tx *sql.Tx, ledgerID string) ([]map[string]any, error) {
+// loadBatchDeleteExact 只取本次请求的精确 sync_id 命中集合（最多 200 个）。
+func loadBatchDeleteExact(ctx context.Context, tx *sql.Tx, ledgerID string, ids []string) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, ledgerID)
+	for _, id := range ids {
+		args = append(args, strings.TrimSpace(id))
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT sync_id, created_by_user_id FROM read_tx_projection
-		WHERE ledger_id = ? ORDER BY happened_at DESC, tx_index DESC, sync_id ASC`, ledgerID)
+		WHERE ledger_id = ? AND sync_id IN (`+sqlPlaceholders(len(ids))+`)`, args...)
 	if err != nil {
-		return nil, &UnexpectedError{Err: fmt.Errorf("读批量删除交易：%w", err)}
+		return nil, &UnexpectedError{Err: fmt.Errorf("查批量删除交易：%w", err)}
 	}
 	defer rows.Close()
-	var items []map[string]any
 	for rows.Next() {
 		var id string
 		var creator sql.NullString
 		if err := rows.Scan(&id, &creator); err != nil {
 			return nil, &UnexpectedError{Err: err}
 		}
-		item := map[string]any{"syncId": id}
-		if creator.Valid {
-			item["createdByUserId"] = creator.String
-		}
-		items = append(items, item)
+		out[id] = strings.TrimSpace(creator.String)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, &UnexpectedError{Err: err}
 	}
-	return items, nil
+	return out, nil
+}
+
+func sqlPlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// loadBatchDeleteLegacyTarget 仅在请求 ID 未精确命中且形如 tx_<index>_<suffix> 时，
+// 按 snapshot 顺序用 SQL OFFSET 定位当前剩余交易中的目标行，避免载入整账本。
+func loadBatchDeleteLegacyTarget(ctx context.Context, tx *sql.Tx, ledgerID, rawID string) (string, string, bool, error) {
+	normalized := strings.TrimSpace(rawID)
+	m := legacySyncIDPattern.FindStringSubmatch(normalized)
+	if m == nil || m[1] != "tx" {
+		return "", "", false, nil
+	}
+	index, err := strconv.Atoi(m[2])
+	if err != nil || index < 0 {
+		return "", "", false, nil
+	}
+	var (
+		actualID string
+		creator  sql.NullString
+	)
+	err = tx.QueryRowContext(ctx, `
+		SELECT sync_id, created_by_user_id FROM read_tx_projection
+		WHERE ledger_id = ?
+		ORDER BY happened_at DESC, tx_index DESC, sync_id ASC
+		LIMIT 1 OFFSET ?`, ledgerID, index).Scan(&actualID, &creator)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, &UnexpectedError{Err: fmt.Errorf("定位 legacy 批量删除交易：%w", err)}
+	}
+	return actualID, strings.TrimSpace(creator.String), true, nil
 }
 
 var _ = errors.Is

@@ -17,6 +17,7 @@ import (
 
 	"github.com/fishdivinity/beehive/internal/ai"
 	"github.com/fishdivinity/beehive/internal/attach"
+	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -305,7 +306,7 @@ func (s *Service) buildCurrencyFields(ctx context.Context, userID, ledgerBase, a
 		var x float64
 		if err == nil {
 			var payload map[string]any
-			if decodeJSONUseNumber([]byte(payloadText), &payload) == nil {
+			if pyjson.DecodeUseNumber([]byte(payloadText), &payload) == nil {
 				raw, ok := payload[cc]
 				if !ok {
 					raw, ok = payload[strings.ToLower(cc)]
@@ -870,7 +871,7 @@ func (s *Service) createMany(ctx context.Context, userID string, transactions []
 			if transactions[0]["attachments"] != nil {
 				attachments := []any{}
 				if tx.AttachmentsJSON != nil && strings.TrimSpace(*tx.AttachmentsJSON) != "" {
-					_ = decodeJSONUseNumber([]byte(*tx.AttachmentsJSON), &attachments)
+					_ = pyjson.DecodeUseNumber([]byte(*tx.AttachmentsJSON), &attachments)
 				}
 				outcome["attachments"] = attachments
 			}

@@ -570,9 +570,15 @@ func (s *Admin) listBackupRuns(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if limit < 1 || limit > 200 {
+		return adminQueryError("limit", "Input should be within range")
+	}
 	offset, _, err := backupQueryInt64(c, "offset", 0)
 	if err != nil {
 		return err
+	}
+	if offset < 0 {
+		return adminQueryError("offset", "Input should be greater than or equal to 0")
 	}
 	items, total, err := s.backup.ListRuns(c.Context(), actor.ID, scheduleID, limit, offset)
 	if err != nil {

@@ -239,12 +239,6 @@ func TestMCPWriteOperationLeaseFailedRetryable(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func mcpStrPtr(v string) *string { return new(v) }
-
-//go:fix inline
-func mcpTimePtr(v time.Time) *time.Time { return new(v) }
-
 func TestMCPStateRecordCRUDAndCAS(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)

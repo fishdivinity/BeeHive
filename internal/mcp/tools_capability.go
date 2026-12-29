@@ -13,6 +13,7 @@ import (
 	"time"
 
 	payloadpkg "github.com/fishdivinity/beehive/internal/payload"
+	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
@@ -599,7 +600,7 @@ func (s *Service) toolGetNetWorthHistory(ctx context.Context, call *ToolCall) (a
 		var cachedText sql.NullString
 		if err := s.db().QueryRowContext(ctx, `SELECT payload_json FROM exchange_rate_cache WHERE base_currency = ?`, base).Scan(&cachedText); err == nil && cachedText.Valid {
 			var cached map[string]any
-			if decodeJSONUseNumber([]byte(cachedText.String), &cached) == nil {
+			if pyjson.DecodeUseNumber([]byte(cachedText.String), &cached) == nil {
 				for currency, raw := range cached {
 					var rate float64
 					switch v := raw.(type) {
@@ -632,42 +633,6 @@ func (s *Service) toolGetNetWorthHistory(ctx context.Context, call *ToolCall) (a
 		}
 		_ = ovRows.Close()
 	}
-	type txEffect struct {
-		ledgerID, txType string
-		amount           float64
-		accountID        string
-		fromID, toID     string
-		happenedAt       time.Time
-	}
-	txs := make([]txEffect, 0)
-	if len(ledgerIDs) > 0 {
-		qargs := make([]any, 0, len(ledgerIDs))
-		for _, id := range ledgerIDs {
-			qargs = append(qargs, id)
-		}
-		txRows, err := s.db().QueryContext(ctx, `SELECT ledger_id, tx_type, amount, COALESCE(account_sync_id,''),
-			COALESCE(from_account_sync_id,''), COALESCE(to_account_sync_id,''), happened_at
-			FROM read_tx_projection WHERE ledger_id IN (`+placeholders(len(ledgerIDs))+`)
-			ORDER BY happened_at ASC, sync_id ASC`, qargs...)
-		if err != nil {
-			return nil, err
-		}
-		for txRows.Next() {
-			var e txEffect
-			var stamp string
-			if err := txRows.Scan(&e.ledgerID, &e.txType, &e.amount, &e.accountID, &e.fromID, &e.toID, &stamp); err != nil {
-				_ = txRows.Close()
-				return nil, err
-			}
-			e.happenedAt, _ = parseStoredTime(stamp)
-			txs = append(txs, e)
-		}
-		if err := txRows.Err(); err != nil {
-			_ = txRows.Close()
-			return nil, err
-		}
-		_ = txRows.Close()
-	}
 	type snapshotItem struct {
 		bucket     string
 		byCurrency map[string]map[string]float64
@@ -693,31 +658,65 @@ func (s *Service) toolGetNetWorthHistory(ctx context.Context, call *ToolCall) (a
 		rawSeries = append(rawSeries, snapshotItem{bucket: bucket, byCurrency: totals})
 	}
 	bucket := ""
-	for _, tx := range txs {
-		current := tx.happenedAt.In(loc).Format("2006-01")
-		if bucket != "" && current != bucket {
-			snapshot(bucket)
+	streamTx := func() error {
+		if len(ledgerIDs) == 0 {
+			return nil
 		}
-		txOwner := ledgerOwners[tx.ledgerID]
-		type effect struct {
-			id    string
-			delta float64
+		qargs := make([]any, 0, len(ledgerIDs))
+		for _, id := range ledgerIDs {
+			qargs = append(qargs, id)
 		}
-		var effects []effect
-		if tx.txType == "transfer" {
-			effects = []effect{{tx.fromID, -tx.amount}, {tx.toID, tx.amount}}
-		} else if tx.txType == "income" {
-			effects = []effect{{tx.accountID, tx.amount}}
-		} else {
-			effects = []effect{{tx.accountID, -tx.amount}}
+		txRows, err := s.db().QueryContext(ctx, `SELECT ledger_id, tx_type, amount, COALESCE(account_sync_id,''),
+			COALESCE(from_account_sync_id,''), COALESCE(to_account_sync_id,''), happened_at
+			FROM read_tx_projection WHERE ledger_id IN (`+placeholders(len(ledgerIDs))+`)
+			ORDER BY happened_at ASC, sync_id ASC`, qargs...)
+		if err != nil {
+			return err
 		}
-		for _, eff := range effects {
-			key := txOwner + "\x00" + eff.id
-			if _, ok := balances[key]; ok {
-				balances[key] += eff.delta
+		defer txRows.Close()
+		for txRows.Next() {
+			var (
+				ledgerID, txType, accountID, fromID, toID, stamp string
+				amount                                           float64
+			)
+			if err := txRows.Scan(&ledgerID, &txType, &amount, &accountID, &fromID, &toID, &stamp); err != nil {
+				return err
 			}
+			happenedAt, _ := parseStoredTime(stamp)
+			current := happenedAt.In(loc).Format("2006-01")
+			if bucket != "" && current != bucket {
+				snapshot(bucket)
+			}
+			txOwner := ledgerOwners[ledgerID]
+			type effect struct {
+				id    string
+				delta float64
+			}
+			var effects [2]effect
+			count := 0
+			if txType == "transfer" {
+				effects[0] = effect{fromID, -amount}
+				effects[1] = effect{toID, amount}
+				count = 2
+			} else if txType == "income" {
+				effects[0] = effect{accountID, amount}
+				count = 1
+			} else {
+				effects[0] = effect{accountID, -amount}
+				count = 1
+			}
+			for i := range count {
+				key := txOwner + "\x00" + effects[i].id
+				if _, ok := balances[key]; ok {
+					balances[key] += effects[i].delta
+				}
+			}
+			bucket = current
 		}
-		bucket = current
+		return txRows.Err()
+	}
+	if err := streamTx(); err != nil {
+		return nil, err
 	}
 	nowBucket := s.nowUTC().In(loc).Format("2006-01")
 	if bucket == "" {
@@ -737,6 +736,12 @@ func (s *Service) toolGetNetWorthHistory(ctx context.Context, call *ToolCall) (a
 	last := max(nowBucket, keys[len(keys)-1])
 	year, month := 0, 0
 	fmt.Sscanf(first, "%d-%d", &year, &month)
+	lastYear, lastMonth := 0, 0
+	fmt.Sscanf(last, "%d-%d", &lastYear, &lastMonth)
+	const maxNetWorthHistoryMonths = 1200
+	if lastYear*12+lastMonth-(year*12+month)+1 > maxNetWorthHistoryMonths {
+		return nil, ValueError("Net worth history spans more than %d months; correct outlier transaction dates or scope the request to a ledger", maxNetWorthHistoryMonths)
+	}
 	filled := make([]any, 0)
 	var previous map[string]map[string]float64
 	for {
@@ -857,7 +862,7 @@ func (s *Service) toolListLedgerMembers(ctx context.Context, call *ToolCall) (an
 		}
 		var avatarURL any
 		if avatarFileID.Valid && avatarFileID.String != "" {
-			avatarURL = "/api/v1/profile/avatar/" + uid + "?v=" + fmt.Sprint(avatarVersion)
+			avatarURL = s.apiPrefix() + "/profile/avatar/" + uid + "?v=" + fmt.Sprint(avatarVersion)
 		}
 		out = append(out, map[string]any{
 			"user_id": uid, "email": email, "display_name": display, "role": role,

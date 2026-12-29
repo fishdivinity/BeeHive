@@ -232,7 +232,7 @@ func (s *Service) backupNotices(ctx context.Context, userID string, isAdmin bool
 	if !isAdmin {
 		return nil, nil
 	}
-	rows, err := s.st.DB().QueryContext(ctx, `SELECT id, name, cron_expr, COALESCE(cron_effective_at, created_at)
+	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT id, name, cron_expr, COALESCE(cron_effective_at, created_at)
 		FROM backup_schedules WHERE user_id = ? AND enabled = 1 ORDER BY id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("读取备份计划：%w", err)
@@ -276,7 +276,7 @@ func (s *Service) backupNotices(ctx context.Context, userID string, isAdmin bool
 func (s *Service) backupNotice(ctx context.Context, userID string, row scheduleRow) (noticeEntry, bool, error) {
 	effectiveText := store.FormatTime(row.Effective)
 	var maxFinished sql.NullString
-	if err := s.st.DB().QueryRowContext(ctx, `SELECT MAX(finished_at) FROM backup_runs
+	if err := s.st.ReadDB().QueryRowContext(ctx, `SELECT MAX(finished_at) FROM backup_runs
 		WHERE user_id = ? AND schedule_id = ? AND status = 'succeeded' AND started_at >= ?`,
 		userID, row.ID, effectiveText).Scan(&maxFinished); err != nil {
 		return noticeEntry{}, false, fmt.Errorf("读取备份成功时间：%w", err)
@@ -291,7 +291,7 @@ func (s *Service) backupNotice(ctx context.Context, userID string, row scheduleR
 	}
 	sinceText := store.FormatTime(since)
 	var failureCount int
-	if err := s.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM backup_runs
+	if err := s.st.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM backup_runs
 		WHERE user_id = ? AND schedule_id = ? AND started_at >= ? AND status IN ('failed', 'partial')
 		AND finished_at > ?`, userID, row.ID, effectiveText, sinceText).Scan(&failureCount); err != nil {
 		return noticeEntry{}, false, fmt.Errorf("统计备份失败次数：%w", err)
@@ -302,7 +302,7 @@ func (s *Service) backupNotice(ctx context.Context, userID string, row scheduleR
 	)
 	if failureCount > 0 {
 		var finished string
-		err := s.st.DB().QueryRowContext(ctx, `SELECT id, status, finished_at FROM backup_runs
+		err := s.st.ReadDB().QueryRowContext(ctx, `SELECT id, status, finished_at FROM backup_runs
 			WHERE user_id = ? AND schedule_id = ? AND started_at >= ? AND status IN ('failed', 'partial')
 			AND finished_at > ? ORDER BY finished_at DESC, id DESC LIMIT 1`,
 			userID, row.ID, effectiveText, sinceText).Scan(&latest.ID, &latest.Status, &finished)
@@ -462,7 +462,7 @@ type categoryIssue struct {
 }
 
 func (s *Service) categoryNotices(ctx context.Context, userID string) ([]noticeEntry, error) {
-	rows, err := s.st.DB().QueryContext(ctx, categoryParentIssuesSQL, userID)
+	rows, err := s.st.ReadDB().QueryContext(ctx, categoryParentIssuesSQL, userID)
 	if err != nil {
 		return nil, fmt.Errorf("读取分类父级异常：%w", err)
 	}

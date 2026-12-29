@@ -37,6 +37,11 @@ type logoutRequest struct {
 }
 
 func (a *Auth) register(c fiber.Ctx) error {
+	if !a.skipAuthRateLimit() {
+		if !a.authLimiter.Allow("register:"+clientIP(c), a.rateMax(), a.rateWindow()) {
+			return httpx.NewError(http.StatusTooManyRequests, "Too many requests")
+		}
+	}
 	var req registerRequest
 	if apiErr := decodeJSONBody(c, &req, false); apiErr != nil {
 		return apiErr
@@ -55,12 +60,6 @@ func (a *Auth) register(c fiber.Ctx) error {
 	if !a.cfg.RegistrationEnabled {
 		return httpx.NewError(http.StatusForbidden, "Registration disabled")
 	}
-	if !a.skipAuthRateLimit() {
-		if !a.authLimiter.Allow("register:"+clientIP(c), a.rateMax(), a.rateWindow()) {
-			return httpx.NewError(http.StatusTooManyRequests, "Too many requests")
-		}
-	}
-
 	passwordHash, err := security.HashPassword(req.Password)
 	if err != nil {
 		return a.appErrOrInternal(err)
@@ -103,6 +102,11 @@ func (a *Auth) register(c fiber.Ctx) error {
 }
 
 func (a *Auth) login(c fiber.Ctx) error {
+	if !a.skipAuthRateLimit() {
+		if !a.authLimiter.Allow("login:"+clientIP(c), a.rateMax(), a.rateWindow()) {
+			return httpx.NewError(http.StatusTooManyRequests, "Too many requests")
+		}
+	}
 	var req loginRequest
 	if apiErr := decodeJSONBody(c, &req, false); apiErr != nil {
 		return apiErr
@@ -118,12 +122,6 @@ func (a *Auth) login(c fiber.Ctx) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	if !a.skipAuthRateLimit() {
-		if !a.authLimiter.Allow("login:"+clientIP(c), a.rateMax(), a.rateWindow()) {
-			return httpx.NewError(http.StatusTooManyRequests, "Too many requests")
-		}
-	}
-
 	ctx := c.Context()
 	user, err := a.st.UserByEmail(ctx, email)
 	if err != nil {

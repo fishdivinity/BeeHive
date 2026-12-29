@@ -38,20 +38,21 @@ func (*idempotencyRaceError) Error() string { return "idempotency key duplicate"
 // engine 全局唯一的写锁；与 sync.Engine 一样，单进程内把写请求串行化，
 // 让"查幂等回执 → 执行业务写入 → 写回执"不可交错。跨进程由唯一约束保证。
 type Engine struct {
-	store              *store.Store
-	ids                IdempotencyStore
-	clock              func() time.Time
-	strictBase         bool
-	writeMu            sync.Mutex
-	rateLookup         RateLookup
-	rateLoader         *rates.Loader
-	rateProvider       rates.Provider
-	rateTTL            time.Duration
-	attachmentDir      string
-	logger             *slog.Logger
-	imageCache         ImageCache
-	attachmentResolver AttachmentResolver
-	observer           *payload.Observer
+	store                 *store.Store
+	ids                   IdempotencyStore
+	clock                 func() time.Time
+	strictBase            bool
+	writeMu               sync.Mutex
+	rateLookup            RateLookup
+	rateLoader            *rates.Loader
+	rateProvider          rates.Provider
+	rateTTL               time.Duration
+	attachmentDir         string
+	attachmentStorageRoot string
+	logger                *slog.Logger
+	imageCache            ImageCache
+	attachmentResolver    AttachmentResolver
+	observer              *payload.Observer
 }
 
 // RateLookup 是写路径的汇率查询消费方接口；Proxy.Rates 提供共享缓存结果。
@@ -118,6 +119,11 @@ func WithAttachmentStorageDir(dir string) Option {
 	return func(e *Engine) { e.attachmentDir = dir }
 }
 
+// WithAttachmentStorageRoot 注入事务级附件 GC 的存储根；GC 物理删除只允许落在根内。
+func WithAttachmentStorageRoot(root string) Option {
+	return func(e *Engine) { e.attachmentStorageRoot = root }
+}
+
 // WithLogger 注入日志（删除账本附件失败等 warning）。
 func WithLogger(logger *slog.Logger) Option {
 	return func(e *Engine) {
@@ -160,6 +166,13 @@ func New(st *store.Store, opts ...Option) (*Engine, error) {
 	}
 	for _, opt := range opts {
 		opt(e)
+	}
+	if strings.TrimSpace(e.attachmentStorageRoot) == "" {
+		// 空附件目录按附件存储的默认根解析；GC 不再退回无根直接 unlink。
+		e.attachmentStorageRoot = attach.ResolveStorageRoot(e.attachmentDir)
+	}
+	if strings.TrimSpace(e.attachmentDir) == "" {
+		e.attachmentDir = e.attachmentStorageRoot
 	}
 	if e.rateLoader == nil {
 		e.rateLoader = rates.New(st,
@@ -291,7 +304,7 @@ func (e *Engine) execute(ctx context.Context, req execRequest) (result replayabl
 	for attempt := range 10 {
 		now := e.now()
 		result = nil
-		gcCtx, collector := attach.WithGCCollector(ctx)
+		gcCtx, collector := attach.WithGCCollector(ctx, e.attachmentStorageRoot)
 		err = e.store.WithTx(ctx, func(tx *sql.Tx) error {
 			var ledger *ledgerRef
 			if req.skipLedger {

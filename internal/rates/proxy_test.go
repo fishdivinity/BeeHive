@@ -254,7 +254,7 @@ func TestProxySingleflightPerBase(t *testing.T) {
 	}
 }
 
-func TestProxyUpstreamFailureNoCacheNoNegativeCache(t *testing.T) {
+func TestProxyUpstreamFailureNegativeCacheThenRetry(t *testing.T) {
 	env := newRatesTestEnv(t)
 	rec := &requestRecorder{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,15 +274,23 @@ func TestProxyUpstreamFailureNoCacheNoNegativeCache(t *testing.T) {
 			t.Fatalf("错误文案 = %q", err.Error())
 		}
 	}
+	if rec.count() != 1 {
+		t.Fatalf("负缓存窗口内不应重复打上游：calls=%d", rec.count())
+	}
+	env.now = env.now.Add(rateNegativeTTL + time.Second)
+	_, err := proxy.GetExchangeRates(env.ctx, "USD")
+	if _, ok := errors.AsType[*UpstreamError](err); !ok {
+		t.Fatalf("负缓存过期后应重新请求并返回 UpstreamError：%v", err)
+	}
 	if rec.count() != 2 {
-		t.Fatalf("无负缓存应每次重打上游：calls=%d", rec.count())
+		t.Fatalf("负缓存过期后应重打上游：calls=%d", rec.count())
 	}
 	if snap := env.cacheRow("USD"); snap.found {
 		t.Fatalf("失败不应写缓存：%+v", snap)
 	}
 }
 
-func TestProxyUpstreamFailureServesStaleNoNegativeCache(t *testing.T) {
+func TestProxyUpstreamFailureServesStaleWithNegativeCache(t *testing.T) {
 	env := newRatesTestEnv(t)
 	oldFetched := env.now.Add(-13 * time.Hour)
 	env.seedCache("USD", "2026-06-01", "old-source", `{"CNY":"7.1"}`, oldFetched)
@@ -307,8 +315,16 @@ func TestProxyUpstreamFailureServesStaleNoNegativeCache(t *testing.T) {
 			t.Fatalf("第 %d 次 stale 响应 = %+v", i+1, resp)
 		}
 	}
+	if rec.count() != 1 {
+		t.Fatalf("stale 回退在负缓存窗口内应复用失败结果：calls=%d", rec.count())
+	}
+	env.now = env.now.Add(rateNegativeTTL + time.Second)
+	freshResp, err := proxy.GetExchangeRates(env.ctx, "USD")
+	if err != nil || !freshResp.Stale || freshResp.RateDate != "2026-06-01" {
+		t.Fatalf("负缓存过期后的 stale 响应 = %+v err=%v", freshResp, err)
+	}
 	if rec.count() != 2 {
-		t.Fatalf("stale 回退也不应负缓存：calls=%d", rec.count())
+		t.Fatalf("负缓存过期后应重打上游：calls=%d", rec.count())
 	}
 	snap := env.cacheRow("USD")
 	if snap.source != "old-source" || snap.fetchedAt != store.FormatTime(oldFetched) || snap.payload != `{"CNY":"7.1"}` {

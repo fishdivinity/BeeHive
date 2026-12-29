@@ -36,9 +36,6 @@ type fieldSpec struct {
 	pattern    *regexp.Regexp
 }
 
-//go:fix inline
-func intPtrSpec(v int64) *int64 { return new(v) }
-
 func decodeWriteObject(c fiber.Ctx) (map[string]json.RawMessage, *httpx.APIError) {
 	raw := bytes.TrimSpace(c.Body())
 	if len(raw) == 0 {

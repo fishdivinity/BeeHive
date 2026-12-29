@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -11,16 +12,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fishdivinity/beehive/internal/ai"
+	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/importdata"
+	"github.com/fishdivinity/beehive/internal/pathutil"
 	"github.com/fishdivinity/beehive/internal/pyjson"
 	"github.com/fishdivinity/beehive/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -44,6 +47,152 @@ func (s *Service) attachmentMaxBytes() int64 {
 		return s.opts.Attachments.MaxUploadBytes()
 	}
 	return 64 << 20
+}
+
+func validExportID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// exportStorageRoot keeps CSV snapshots beside the SQLite database, outside the
+// mcp_state_records payload and outside the attachment tree that backups copy.
+// Locating it from PRAGMA database_list keeps the service and the background
+// scheduler on the same directory without adding another configuration knob.
+func exportStorageRoot(ctx context.Context, q queryer) (string, error) {
+	var dbFile string
+	rows, err := q.QueryContext(ctx, `PRAGMA database_list`)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var seq int64
+		var name, file string
+		if err := rows.Scan(&seq, &name, &file); err != nil {
+			_ = rows.Close()
+			return "", err
+		}
+		if name == "main" {
+			dbFile = file
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return "", err
+	}
+	_ = rows.Close()
+	var root string
+	if dbFile != "" && !strings.HasPrefix(dbFile, ":memory:") {
+		abs, err := filepath.Abs(dbFile)
+		if err != nil {
+			return "", err
+		}
+		root = filepath.Join(filepath.Dir(abs), "mcp-exports")
+	} else {
+		root = filepath.Join(config.DataDir(), "mcp-exports")
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+func exportFilePath(root, id string) (string, error) {
+	if !validExportID(id) {
+		return "", ValueError("Export not found")
+	}
+	return filepath.Join(root, id+".csv"), nil
+}
+
+func removeExportFile(root, id string) (bool, error) {
+	path, err := exportFilePath(root, id)
+	if err != nil {
+		return false, nil
+	}
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// sweepExportOrphans removes CSV snapshots past the export TTL and abandoned
+// staging files. Only regular files with these exact suffixes inside the export
+// root are touched.
+func sweepExportOrphans(root string, now time.Time) (int64, error) {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var removed int64
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		var ttl time.Duration
+		switch {
+		case strings.HasSuffix(name, ".csv"):
+			ttl = mcpExportTTL
+		case strings.HasSuffix(name, ".tmp"):
+			ttl = mcpExportStageTTL
+		default:
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return removed, err
+		}
+		if !info.Mode().IsRegular() || !info.ModTime().Before(now.Add(-ttl)) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(root, name)); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
+}
+
+var errExportTooLarge = errors.New("export CSV size limit exceeded")
+
+type exportSink struct {
+	dst  io.Writer
+	hash hash.Hash
+	n    int64
+	max  int64
+}
+
+func (s *exportSink) Write(p []byte) (int, error) {
+	if int64(len(p)) > s.max-s.n {
+		return 0, errExportTooLarge
+	}
+	n, err := s.dst.Write(p)
+	if n > 0 {
+		_, _ = s.hash.Write(p[:n])
+		s.n += int64(n)
+	}
+	return n, err
 }
 
 type attachmentMeta struct {
@@ -87,11 +236,11 @@ func (s *Service) attachmentBytes(ctx context.Context, userID, fileID string) (a
 	if _, err := s.requireLedger(ctx, s.db(), userID, led.ExternalID, false, false); err != nil {
 		return meta, nil, ValueError("Attachment not found")
 	}
-	rootAbs, err := filepath.Abs(expandHome(s.attachmentRoot()))
+	rootAbs, err := filepath.Abs(pathutil.ExpandHome(s.attachmentRoot()))
 	if err != nil {
 		return meta, nil, ValueError("Attachment storage unavailable")
 	}
-	pathAbs, err := filepath.Abs(expandHome(storagePath.String))
+	pathAbs, err := filepath.Abs(pathutil.ExpandHome(storagePath.String))
 	if err != nil {
 		return meta, nil, ValueError("Attachment storage unavailable")
 	}
@@ -131,15 +280,6 @@ func optionalStringValue(v *string) any {
 		return nil
 	}
 	return *v
-}
-
-func expandHome(path string) string {
-	if after, ok := strings.CutPrefix(path, "~"); ok {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, after)
-		}
-	}
-	return path
 }
 
 func (s *Service) toolReadAttachment(ctx context.Context, call *ToolCall) (any, error) {
@@ -202,10 +342,97 @@ func (s *Service) ReadExport(ctx context.Context, auth *AuthContext, exportID st
 	if err != nil {
 		return "", err
 	}
+	if policy, ok := stateRetentionPolicyFor("export"); ok && policy.TTL > 0 &&
+		row.CreatedAt.Add(policy.TTL).Before(s.nowUTC()) {
+		return "", ValueError("Export has expired; run export_transactions again")
+	}
 	data := decodeJSONObject(row.DataJSON)
-	csvText, _ := data["csv"].(string)
-	return csvText, nil
+	if rawCSV, ok := data["csv"]; ok {
+		csvText, _ := rawCSV.(string)
+		return csvText, nil
+	}
+	root, err := exportStorageRoot(ctx, s.db())
+	if err != nil {
+		return "", err
+	}
+	path, err := exportFilePath(root, exportID)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > mcpExportMaxFileBytes {
+		return "", ValueError("Export file is unavailable or has expired")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", ValueError("Export file is unavailable or has expired")
+	}
+	defer file.Close()
+	var out strings.Builder
+	if info.Size() > 0 {
+		out.Grow(int(info.Size()))
+	}
+	hasher := sha256.New()
+	n, err := io.Copy(io.MultiWriter(&out, hasher), io.LimitReader(file, mcpExportMaxFileBytes+1))
+	if err != nil || n > mcpExportMaxFileBytes {
+		return "", ValueError("Export file exceeds the size limit")
+	}
+	if expected, _ := data["sha256"].(string); expected != "" {
+		if hex.EncodeToString(hasher.Sum(nil)) != expected {
+			return "", ValueError("Export integrity check failed")
+		}
+	}
+	return out.String(), nil
 }
+
+const (
+	maxAttachmentGroupTransactions = 1000
+	maxAttachmentPageRefs          = 20000
+	// attachmentListCTE expands attachment arrays inside SQLite so ordering,
+	// grouping and pagination never require loading the ledger's transactions
+	// into Go memory. Invalid JSON, non-array payloads, non-object entries and
+	// entries without a string fileName are skipped just like the decoded view.
+	attachmentListCTE = `
+	WITH raw_refs AS (
+		SELECT t.*,
+			CASE
+				WHEN json_valid(t.attachments_json) THEN CASE
+					WHEN json_type(t.attachments_json) = 'array'
+						AND NOT EXISTS (
+							SELECT 1 FROM json_each(t.attachments_json) bad
+							WHERE json_type(bad.value) NOT IN ('object', 'null')
+						)
+					THEN t.attachments_json
+					ELSE '[]'
+				END
+				ELSE '[]'
+			END AS ref_attachments
+		FROM read_tx_projection t
+		WHERE t.ledger_id = ? AND t.attachments_json IS NOT NULL AND trim(t.attachments_json) <> ''
+	),
+	refs AS (
+		SELECT r.sync_id, r.happened_at, r.tx_type, r.amount, r.note, r.category_sync_id,
+			r.category_name, r.account_sync_id, r.account_name, r.currency_code, r.native_amount,
+			r.source_change_id, e.key AS att_index,
+			CASE WHEN json_type(e.value) = 'object' THEN e.value END AS attachment_json
+		FROM raw_refs r, json_each(r.ref_attachments) e
+	),
+	valid_refs AS (
+		SELECT refs.*,
+			CASE WHEN json_type(attachment_json, '$.cloudFileId') = 'text'
+				THEN json_extract(attachment_json, '$.cloudFileId') END AS cloud_file_id,
+			CASE WHEN json_type(attachment_json, '$.fileName') = 'text'
+				THEN json_extract(attachment_json, '$.fileName') END AS file_name
+		FROM refs
+		WHERE attachment_json IS NOT NULL AND json_type(attachment_json, '$.fileName') = 'text'
+	),
+	keyed AS (
+		SELECT valid_refs.*,
+			CASE WHEN cloud_file_id IS NOT NULL AND trim(cloud_file_id) <> '' THEN cloud_file_id
+				ELSE 'local:' || sync_id || ':' || att_index END AS key
+		FROM valid_refs
+	)`
+)
 
 func (s *Service) toolListAttachments(ctx context.Context, call *ToolCall) (any, error) {
 	args := call.Arguments
@@ -215,131 +442,150 @@ func (s *Service) toolListAttachments(ctx context.Context, call *ToolCall) (any,
 	}
 	limit := min(max(argInt(args, "limit", 40), 1), 100)
 	offset := max(argInt(args, "offset", 0), 0)
-	query := argString(args, "q")
-	rows, err := queryTxRows(ctx, s.db(), "SELECT "+txColumns+" FROM read_tx_projection WHERE ledger_id = ? ORDER BY happened_at DESC, sync_id ASC", led.ID)
+	query := strings.ToLower(strings.TrimSpace(argString(args, "q")))
+	baseArgs := []any{led.ID}
+	matchSQL := ""
+	if query != "" {
+		matchSQL = ` AND (
+			instr(lower(COALESCE(CASE WHEN json_type(attachment_json, '$.originalName') = 'text'
+				THEN json_extract(attachment_json, '$.originalName') END, '')), ?) > 0
+			OR instr(lower(file_name), ?) > 0
+			OR instr(lower(COALESCE(note, '')), ?) > 0
+			OR instr(lower(COALESCE(category_name, '')), ?) > 0
+			OR instr(lower(COALESCE(account_name, '')), ?) > 0
+			OR instr(lower(CAST(amount AS TEXT)), ?) > 0
+		)`
+		for range 6 {
+			baseArgs = append(baseArgs, query)
+		}
+	}
+	cte := attachmentListCTE + `, matched AS (SELECT * FROM keyed WHERE 1=1` + matchSQL + `)`
+	var total, transactionTotal int
+	if err := s.db().QueryRowContext(ctx, cte+`
+		SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM matched GROUP BY key)),
+			(SELECT COUNT(DISTINCT sync_id) FROM matched)`, baseArgs...).Scan(&total, &transactionTotal); err != nil {
+		return nil, err
+	}
+	type pageGroup struct {
+		key, happened string
+	}
+	pageRows, err := s.db().QueryContext(ctx, cte+`
+		SELECT key, MAX(happened_at) AS happened_at FROM matched
+		GROUP BY key ORDER BY happened_at DESC, key ASC LIMIT ? OFFSET ?`,
+		append(append([]any{}, baseArgs...), limit, offset)...)
 	if err != nil {
 		return nil, err
 	}
-	type refRow struct {
-		key, fileName, originalName string
-		attachment                  map[string]any
-		tx                          txRow
-		order                       int
-	}
-	all := make([]refRow, 0)
-	matched := make([]refRow, 0)
-	for _, row := range rows {
-		if row.AttachmentsJSON == nil || strings.TrimSpace(*row.AttachmentsJSON) == "" {
-			continue
+	page := make([]pageGroup, 0, limit)
+	for pageRows.Next() {
+		var g pageGroup
+		if err := pageRows.Scan(&g.key, &g.happened); err != nil {
+			_ = pageRows.Close()
+			return nil, err
 		}
-		var attachments []map[string]any
-		if err := decodeJSONUseNumber([]byte(*row.AttachmentsJSON), &attachments); err != nil {
-			continue
-		}
-		for index, att := range attachments {
-			fileName, ok := att["fileName"].(string)
-			if !ok {
-				continue
-			}
-			original, _ := att["originalName"].(string)
-			cloudID, _ := att["cloudFileId"].(string)
-			key := "local:" + row.SyncID + ":" + strconv.Itoa(index)
-			if strings.TrimSpace(cloudID) != "" {
-				key = cloudID
-			}
-			ref := refRow{key: key, fileName: fileName, originalName: original, attachment: att, tx: row, order: len(all)}
-			all = append(all, ref)
-			if strings.TrimSpace(query) != "" {
-				q := strings.ToLower(strings.TrimSpace(query))
-				amountText := pyFloat(row.Amount)
-				fields := []string{original, fileName, derefString(row.Note), derefString(row.CategoryName), derefString(row.AccountName), amountText}
-				match := false
-				for _, f := range fields {
-					if strings.Contains(strings.ToLower(f), q) {
-						match = true
-						break
-					}
-				}
-				if !match {
-					continue
-				}
-			}
-			matched = append(matched, ref)
-		}
+		page = append(page, g)
 	}
-	type group struct {
-		key        string
-		happened   time.Time
-		refs       []refRow
-		firstOrder int
+	if err := pageRows.Err(); err != nil {
+		_ = pageRows.Close()
+		return nil, err
 	}
-	groups := map[string]*group{}
-	for _, ref := range matched {
-		g, ok := groups[ref.key]
-		if !ok {
-			g = &group{key: ref.key, happened: ref.tx.HappenedAt, firstOrder: ref.order}
-			groups[ref.key] = g
-		}
-		if ref.tx.HappenedAt.After(g.happened) {
-			g.happened = ref.tx.HappenedAt
-		}
-		g.refs = append(g.refs, ref)
+	_ = pageRows.Close()
+	if len(page) == 0 {
+		return map[string]any{
+			"items": []any{}, "total": total, "transaction_total": transactionTotal,
+			"limit": limit, "offset": offset,
+		}, nil
 	}
-	ordered := make([]*group, 0, len(groups))
-	for _, g := range groups {
-		ordered = append(ordered, g)
-	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if !ordered[i].happened.Equal(ordered[j].happened) {
-			return ordered[i].happened.After(ordered[j].happened)
-		}
-		return ordered[i].key < ordered[j].key
-	})
-	total := len(ordered)
-	txSet := map[string]bool{}
-	for _, ref := range matched {
-		txSet[ref.tx.SyncID] = true
-	}
-	transactionTotal := len(txSet)
-	page := ordered
-	if offset >= len(page) {
-		page = nil
-	} else {
-		page = page[offset:]
-	}
-	if len(page) > limit {
-		page = page[:limit]
-	}
-	// 同页文件的全部关联交易（不受 q 过滤）。
-	pageKeys := map[string]bool{}
+
+	pageKeys := make([]string, 0, len(page))
 	for _, g := range page {
-		pageKeys[g.key] = true
+		pageKeys = append(pageKeys, g.key)
 	}
-	allByKey := map[string][]refRow{}
-	for _, ref := range all {
-		if pageKeys[ref.key] {
-			allByKey[ref.key] = append(allByKey[ref.key], ref)
+	type attRef struct {
+		key, syncID, txType, happened, attachmentJSON string
+		amount                                        float64
+		native                                        sql.NullFloat64
+		note, categoryID, categoryName                sql.NullString
+		accountID, accountName, currencyCode          sql.NullString
+		sourceChangeID                                int64
+	}
+	refArgs := append([]any{led.ID}, anySlice(pageKeys)...)
+	// Reject oversized pages before materializing references: one attachment may
+	// be referenced by very many transactions, and a large page could otherwise
+	// pull an unbounded number of rows into Go memory.
+	countRows, err := s.db().QueryContext(ctx, attachmentListCTE+`
+		SELECT key, COUNT(DISTINCT sync_id), COUNT(*) FROM keyed
+		WHERE key IN (`+placeholders(len(pageKeys))+`) GROUP BY key`, refArgs...)
+	if err != nil {
+		return nil, err
+	}
+	totalRefs := 0
+	for countRows.Next() {
+		var key string
+		var txCount, refCount int
+		if err := countRows.Scan(&key, &txCount, &refCount); err != nil {
+			_ = countRows.Close()
+			return nil, err
 		}
+		if txCount > maxAttachmentGroupTransactions {
+			_ = countRows.Close()
+			return nil, ValueError("Attachment %s is linked to more than %d transactions; narrow the transaction query or use export_transactions",
+				key, maxAttachmentGroupTransactions)
+		}
+		totalRefs += refCount
 	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return nil, err
+	}
+	_ = countRows.Close()
+	if totalRefs > maxAttachmentPageRefs {
+		return nil, ValueError("Attachment listing page expands to more than %d references; reduce limit or narrow the query", maxAttachmentPageRefs)
+	}
+	refRows, err := s.db().QueryContext(ctx, attachmentListCTE+`
+		SELECT key, sync_id, happened_at, tx_type, amount, note, category_sync_id, category_name,
+			account_sync_id, account_name, currency_code, native_amount, source_change_id, attachment_json
+		FROM keyed WHERE key IN (`+placeholders(len(pageKeys))+`)
+		ORDER BY happened_at DESC, sync_id ASC, att_index ASC`, refArgs...)
+	if err != nil {
+		return nil, err
+	}
+	byKey := map[string][]attRef{}
+	for refRows.Next() {
+		var ref attRef
+		if err := refRows.Scan(&ref.key, &ref.syncID, &ref.happened, &ref.txType, &ref.amount,
+			&ref.note, &ref.categoryID, &ref.categoryName, &ref.accountID, &ref.accountName,
+			&ref.currencyCode, &ref.native, &ref.sourceChangeID, &ref.attachmentJSON); err != nil {
+			_ = refRows.Close()
+			return nil, err
+		}
+		byKey[ref.key] = append(byKey[ref.key], ref)
+	}
+	if err := refRows.Err(); err != nil {
+		_ = refRows.Close()
+		return nil, err
+	}
+	_ = refRows.Close()
+
+	// Only page groups are decoded; the stored mime lookup is bounded by the page.
 	cloudIDs := map[string]bool{}
-	for _, ref := range matched {
-		if id, ok := ref.attachment["cloudFileId"].(string); ok && id != "" {
+	for _, g := range page {
+		refs := byKey[g.key]
+		if len(refs) == 0 {
+			continue
+		}
+		att := decodeJSONObject(refs[0].attachmentJSON)
+		if id, ok := att["cloudFileId"].(string); ok && strings.TrimSpace(id) != "" {
 			cloudIDs[id] = true
 		}
 	}
-	type storedInfo struct {
-		mime sql.NullString
-	}
-	stored := map[string]storedInfo{}
+	stored := map[string]sql.NullString{}
 	if len(cloudIDs) > 0 {
 		ids := make([]string, 0, len(cloudIDs))
 		for id := range cloudIDs {
 			ids = append(ids, id)
 		}
-		qargs := []any{led.ID}
-		for _, id := range ids {
-			qargs = append(qargs, id)
-		}
+		qargs := append([]any{led.ID}, anySlice(ids)...)
 		fileRows, err := s.db().QueryContext(ctx, `SELECT id, mime_type FROM attachment_files
 			WHERE ledger_id = ? AND attachment_kind = 'transaction' AND id IN (`+placeholders(len(ids))+`)`, qargs...)
 		if err != nil {
@@ -352,22 +598,30 @@ func (s *Service) toolListAttachments(ctx context.Context, call *ToolCall) (any,
 				_ = fileRows.Close()
 				return nil, err
 			}
-			stored[id] = storedInfo{mime: mime}
+			stored[id] = mime
+		}
+		if err := fileRows.Err(); err != nil {
+			_ = fileRows.Close()
+			return nil, err
 		}
 		_ = fileRows.Close()
 	}
 	items := make([]any, 0, len(page))
 	for _, g := range page {
-		refs := allByKey[g.key]
+		refs := byKey[g.key]
+		if len(refs) == 0 {
+			continue
+		}
 		first := refs[0]
-		cloudID, _ := first.attachment["cloudFileId"].(string)
+		attachment := decodeJSONObject(first.attachmentJSON)
+		cloudID, _ := attachment["cloudFileId"].(string)
 		status := "ready"
 		var mimeOut any
 		if strings.TrimSpace(cloudID) == "" {
 			status = "pending"
-		} else if info, ok := stored[cloudID]; ok {
-			if info.mime.Valid {
-				mimeOut = info.mime.String
+		} else if mime, ok := stored[cloudID]; ok {
+			if mime.Valid {
+				mimeOut = mime.String
 			}
 		} else {
 			status = "missing"
@@ -375,20 +629,26 @@ func (s *Service) toolListAttachments(ctx context.Context, call *ToolCall) (any,
 		txList := make([]any, 0)
 		seen := map[string]bool{}
 		for _, ref := range refs {
-			if seen[ref.tx.SyncID] {
+			if seen[ref.syncID] {
 				continue
 			}
-			seen[ref.tx.SyncID] = true
+			seen[ref.syncID] = true
+			if len(txList) >= maxAttachmentGroupTransactions {
+				return nil, ValueError("Attachment %s is linked to more than %d transactions; narrow the transaction query or use export_transactions",
+					g.key, maxAttachmentGroupTransactions)
+			}
+			happened, _ := parseStoredTime(ref.happened)
 			txList = append(txList, map[string]any{
-				"id": ref.tx.SyncID, "ledger_id": led.ExternalID, "note": ref.tx.Note,
-				"category_name": ref.tx.CategoryName, "category_id": ref.tx.CategorySyncID,
-				"amount": ref.tx.Amount, "tx_type": ref.tx.TxType,
-				"currency_code": ref.tx.CurrencyCode, "native_amount": ref.tx.NativeAmount,
-				"happened_at": formatISO(ref.tx.HappenedAt),
+				"id": ref.syncID, "ledger_id": led.ExternalID, "note": nullableString(ref.note),
+				"category_name": nullableString(ref.categoryName), "category_id": nullableString(ref.categoryID),
+				"amount": ref.amount, "tx_type": ref.txType,
+				"currency_code": nullableString(ref.currencyCode), "native_amount": nullableFloat(ref.native),
+				"happened_at": formatISO(happened),
 			})
 		}
+		happened, _ := parseStoredTime(g.happened)
 		items = append(items, map[string]any{
-			"key": g.key, "attachment": first.attachment, "happened_at": formatISO(g.happened),
+			"key": g.key, "attachment": attachment, "happened_at": formatISO(happened),
 			"mime_type": mimeOut, "status": status, "transactions": txList,
 		})
 	}
@@ -396,6 +656,28 @@ func (s *Service) toolListAttachments(ctx context.Context, call *ToolCall) (any,
 		"items": items, "total": total, "transaction_total": transactionTotal,
 		"limit": limit, "offset": offset,
 	}, nil
+}
+
+func nullableString(v sql.NullString) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.String
+}
+
+func nullableFloat(v sql.NullFloat64) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.Float64
+}
+
+func anySlice(in []string) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
 }
 
 func derefString(v *string) string {
@@ -460,41 +742,70 @@ func (s *Service) toolExportTransactions(ctx context.Context, call *ToolCall) (a
 		where = append(where, "(account_sync_id = ? OR from_account_sync_id = ? OR to_account_sync_id = ?)")
 		params = append(params, v, v, v)
 	}
-	order := " ORDER BY happened_at ASC, sync_id ASC"
-	var rows []txRow
 	if tagID := argString(args, "tag_id"); tagID != "" {
-		all, err := queryTxRows(ctx, s.db(), "SELECT "+txColumns+" FROM read_tx_projection WHERE "+strings.Join(where, " AND ")+order, params...)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range all {
-			for _, raw := range parseTagIDsJSON(row.TagSyncIDsJSON) {
-				if id, ok := raw.(string); ok && id == tagID {
-					rows = append(rows, row)
-					break
-				}
-			}
-		}
-	} else {
-		qargs := append(append([]any{}, params...), 50001)
-		rows, err = queryTxRows(ctx, s.db(), "SELECT "+txColumns+" FROM read_tx_projection WHERE "+strings.Join(where, " AND ")+order+" LIMIT ?", qargs...)
-		if err != nil {
-			return nil, err
-		}
+		cond, targs := tagMembershipSQL(tagID)
+		where = append(where, cond)
+		params = append(params, targs...)
 	}
-	if len(rows) > 50000 {
-		return nil, ValueError("Export exceeds 50000 rows; narrow the date range")
-	}
+	order := " ORDER BY happened_at ASC, sync_id ASC"
 	keys := []string{"sync_id", "tx_type", "amount", "happened_at", "note", "category_id", "category_name",
 		"account_id", "account_name", "from_account_id", "from_account_name", "to_account_id",
 		"to_account_name", "tags", "currency_code", "native_amount", "exclude_from_stats", "exclude_from_budget"}
-	var buf bytes.Buffer
-	writer := csv.NewWriter(&buf)
-	writer.UseCRLF = true
-	if err := writer.Write(keys); err != nil {
+	root, err := exportStorageRoot(ctx, s.db())
+	if err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, fmt.Errorf("prepare export storage: %w", err)
+	}
+	exportID := newUUID()
+	finalPath, err := exportFilePath(root, exportID)
+	if err != nil {
+		return nil, err
+	}
+	tmpPath := filepath.Join(root, ".export-"+exportID+".tmp")
+	file, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("create export file: %w", err)
+	}
+	removeTmp, removeFinal := true, false
+	defer func() {
+		_ = file.Close()
+		if removeTmp {
+			_ = os.Remove(tmpPath)
+		}
+		if removeFinal {
+			_ = os.Remove(finalPath)
+		}
+	}()
+	buffered := bufio.NewWriterSize(file, 64<<10)
+	sink := &exportSink{dst: buffered, hash: sha256.New(), max: mcpExportMaxFileBytes}
+	if _, err := sink.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+		return nil, err
+	}
+	writer := csv.NewWriter(sink)
+	writer.UseCRLF = true
+	if err := writer.Write(keys); err != nil {
+		return nil, exportCSVError(err)
+	}
+	qargs := append(append([]any{}, params...), 50001)
+	rows, err := s.db().QueryContext(ctx, "SELECT "+txColumns+" FROM read_tx_projection WHERE "+
+		strings.Join(where, " AND ")+order+" LIMIT ?", qargs...)
+	if err != nil {
+		return nil, err
+	}
+	rowCount := 0
+	for rows.Next() {
+		if rowCount >= 50000 {
+			_ = rows.Close()
+			return nil, ValueError("Export exceeds 50000 rows; narrow the date range")
+		}
+		row, err := scanTxRow(rows)
+		if err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		rowCount++
 		item := jsonNormalizedMap(serializeTx(row, row.CategoryName))
 		currency := led.Currency
 		if row.CurrencyCode != nil && *row.CurrencyCode != "" {
@@ -531,13 +842,27 @@ func (s *Service) toolExportTransactions(ctx context.Context, call *ToolCall) (a
 			record[i] = text
 		}
 		if err := writer.Write(record); err != nil {
-			return nil, err
+			_ = rows.Close()
+			return nil, exportCSVError(err)
 		}
 	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
 		return nil, err
 	}
+	_ = rows.Close()
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return nil, exportCSVError(err)
+	}
+	if err := buffered.Flush(); err != nil {
+		return nil, exportCSVError(err)
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	sha := hex.EncodeToString(sink.hash.Sum(nil))
+	size := sink.n
 	after, err := s.revision(ctx, s.db(), []string{led.ID}, led.UserID)
 	if err != nil {
 		return nil, err
@@ -545,24 +870,56 @@ func (s *Service) toolExportTransactions(ctx context.Context, call *ToolCall) (a
 	if after != baseline {
 		return nil, ValueError("REVISION_CONFLICT: data changed during export; retry")
 	}
-	csvData := "\uFEFF" + buf.String()
-	exportID := newUUID()
-	now := s.nowUTC()
-	rec := &store.MCPStateRecord{
-		ID: exportID, UserID: userID, LedgerID: led.ID, Kind: "export", Revision: 1, Status: "ready",
-		DataJSON:  encodeJSON(map[string]any{"csv": csvData, "row_count": len(rows), "dataset_revision": baseline}),
-		CreatedAt: now, UpdatedAt: now,
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		return nil, fmt.Errorf("store export file: %w", err)
 	}
+	removeTmp = false
+	removeFinal = true
+	now := s.nowUTC()
+	var evicted []string
 	if err := s.opts.Store.WithTx(ctx, func(tx *sql.Tx) error {
+		policy, _ := stateRetentionPolicyFor("export")
+		trim, trimErr := trimStateKindTx(ctx, tx, userID, "export", policy, now, "", 0, 0, 1, size, true)
+		if trimErr != nil {
+			return trimErr
+		}
+		evicted = trim.ids
+		var globalCount, globalBytes int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(`+stateRecordSizeSQL+`), 0)
+			FROM mcp_state_records WHERE kind = 'export'`).Scan(&globalCount, &globalBytes); err != nil {
+			return err
+		}
+		if globalCount+1 > mcpExportMaxRowsGlobal || globalBytes+size > mcpExportMaxBytesGlobal {
+			return ValueError("Export storage is full; older exports expire automatically")
+		}
+		rec := &store.MCPStateRecord{
+			ID: exportID, UserID: userID, LedgerID: led.ID, Kind: "export", Revision: 1, Status: "ready",
+			DataJSON: encodeJSON(map[string]any{
+				"row_count": rowCount, "dataset_revision": baseline, "sha256": sha, "file_bytes": size,
+			}),
+			CreatedAt: now, UpdatedAt: now,
+		}
 		return store.InsertMCPStateRecordTx(ctx, tx, rec)
 	}); err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256([]byte(csvData))
+	removeFinal = false
+	for _, id := range evicted {
+		if _, rmErr := removeExportFile(root, id); rmErr != nil {
+			s.logger.Warn("mcp: remove evicted export failed", "error", rmErr)
+		}
+	}
 	return map[string]any{
-		"export_id": exportID, "row_count": len(rows), "revision": baseline,
-		"sha256": hex.EncodeToString(sum[:]), "resource_uri": "beecount://exports/" + exportID,
+		"export_id": exportID, "row_count": rowCount, "revision": baseline,
+		"sha256": sha, "resource_uri": "beecount://exports/" + exportID,
 	}, nil
+}
+
+func exportCSVError(err error) error {
+	if errors.Is(err, errExportTooLarge) {
+		return ValueError("Export exceeds the 64 MiB CSV size limit; narrow the date range")
+	}
+	return err
 }
 
 func (s *Service) toolParseReceipt(ctx context.Context, call *ToolCall) (any, error) {
@@ -660,7 +1017,10 @@ func (s *Service) toolPreviewImportFile(ctx context.Context, call *ToolCall) (an
 		if derr != nil {
 			return nil, ValueError("file is neither valid utf-8 nor gbk")
 		}
-		parsed = importdata.ParseCSVText(text)
+		parsed, err = importdata.ParseCSVTextChecked(text)
+		if err != nil {
+			return nil, ValueError("%s", err.Error())
+		}
 	}
 	if len(parsed.Rows) > 50000 {
 		return nil, ValueError("Import files may contain at most 50000 rows")

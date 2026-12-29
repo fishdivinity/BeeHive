@@ -65,13 +65,13 @@ func (f *httpBackupRclone) ReadText() (string, error) {
 	return f.confText, nil
 }
 
-func (f *httpBackupRclone) RevealPassword(obscured string) string {
+func (f *httpBackupRclone) RevealPassword(_ context.Context, obscured string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.reveal[obscured]
 }
 
-func (f *httpBackupRclone) TestPath(path string) (bool, *string, []string) {
+func (f *httpBackupRclone) TestPath(_ context.Context, path string) (bool, *string, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.testOK {
@@ -629,12 +629,12 @@ func TestAdminBackupSchedulesRunsAndRestoresHTTP(t *testing.T) {
 	if runsOut["total"] != float64(1) {
 		t.Fatalf("runs filtered = %s", raw)
 	}
-	status, runsOut, raw = env.send(adminTok, http.MethodGet, "/api/v1/admin/backup/runs?schedule_id=999&limit=0&offset=-1", nil)
-	requireOK(t, status, runsOut, raw, "runs no bounds")
+	status, runsOut, raw = env.send(adminTok, http.MethodGet, "/api/v1/admin/backup/runs?schedule_id=999&limit=200&offset=0", nil)
+	requireOK(t, status, runsOut, raw, "runs bounded query")
 	if runsOut["total"] != float64(0) || len(runsOut["items"].([]any)) != 0 {
 		t.Fatalf("runs empty = %s", raw)
 	}
-	for _, q := range []string{"limit=abc", "limit=", "schedule_id=", "offset=1.5", "limit=1e2"} {
+	for _, q := range []string{"limit=0", "limit=201", "offset=-1", "limit=abc", "limit=", "schedule_id=", "offset=1.5", "limit=1e2"} {
 		status, body, raw = env.send(adminTok, http.MethodGet, "/api/v1/admin/backup/runs?"+q, nil)
 		requireError(t, status, body, raw, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed", "bad runs query "+q)
 	}

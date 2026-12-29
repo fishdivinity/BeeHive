@@ -189,14 +189,15 @@ func newAITestEnv(t *testing.T, opts aiTestEnvOptions) *aiTestEnv {
 		}
 	}
 	aiOpts := ai.Options{
-		Store:            st,
-		RAG:              ragSvc,
-		Clock:            nowFn,
-		ImageCache:       writeSvc.ImageCache(),
-		EmbeddingBaseURL: opts.embeddingBaseURL,
-		EmbeddingAPIKey:  embedKey,
-		EmbeddingModel:   "test-model",
-		EmbeddingTimeout: 2 * time.Second,
+		Store:                     st,
+		RAG:                       ragSvc,
+		Clock:                     nowFn,
+		ImageCache:                writeSvc.ImageCache(),
+		EmbeddingBaseURL:          opts.embeddingBaseURL,
+		EmbeddingAPIKey:           embedKey,
+		EmbeddingModel:            "test-model",
+		EmbeddingTimeout:          2 * time.Second,
+		AIPrivateNetworkAllowlist: cfg.AIPrivateNetworkAllowlist,
 	}
 	if opts.mutateAI != nil {
 		opts.mutateAI(&aiOpts)
@@ -689,7 +690,7 @@ func TestAIAskFlowAndValidation(t *testing.T) {
 	if len(errFrames) != 1 || errFrames[0]["type"] != "error" || errFrames[0]["error_code"] != "AI_PROVIDER_ERROR" {
 		t.Fatalf("ask provider error frames = %v raw=%s", errFrames, errResp.body)
 	}
-	if !strings.Contains(errFrames[0]["message"].(string), "provider p1 returned 500: boom") {
+	if errFrames[0]["message"] != "provider p1 returned HTTP 500" {
 		t.Fatalf("ask provider error message = %v", errFrames[0]["message"])
 	}
 
@@ -943,7 +944,7 @@ func TestAIParseTxImageFlow(t *testing.T) {
 		t.Fatalf("provider error = %d %s", provResp.status, provResp.body)
 	}
 	provBody := parseJSONMap(t, provResp.body)
-	if provBody["error_code"] != "AI_PROVIDER_ERROR" || !strings.Contains(provBody["detail"].(string), "provider p1 returned 500") {
+	if provBody["error_code"] != "AI_PROVIDER_ERROR" || provBody["detail"] != "provider p1 returned HTTP 500" {
 		t.Fatalf("provider error body = %v", provBody)
 	}
 	if code, _ := errorEnvelope(t, provBody); code != "INTERNAL_ERROR" {
@@ -1264,7 +1265,7 @@ func TestAITestProviderFlowAndRateLimit(t *testing.T) {
 	}
 	eBody := parseJSONMap(t, errResp.body)
 	if eBody["success"] != false || eBody["error_code"] != "AI_TEST_AUTH" ||
-		!strings.HasPrefix(eBody["error_message"].(string), "401: bad key") {
+		eBody["error_message"] != "provider returned HTTP 401" {
 		t.Fatalf("provider 401 body = %v", eBody)
 	}
 	fake.setHandler(func(w http.ResponseWriter, r *http.Request, body []byte) {
@@ -1333,5 +1334,91 @@ func TestAITestProviderFlowAndRateLimit(t *testing.T) {
 	third := appRequest(t, limEnv.app, http.MethodPost, "/api/v1/ai/test-provider", limTok, limValid, "application/json", nil)
 	if third.status != http.StatusOK {
 		t.Fatalf("limit after window = %d %s", third.status, third.body)
+	}
+}
+
+func TestAIAskHoldsCallLeaseUntilStreamCompletes(t *testing.T) {
+	started := make(chan struct{})
+	releaseStream := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseStream) }) }
+	t.Cleanup(release)
+
+	fake := newFakeAIServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		switch r.URL.Path {
+		case "/embeddings":
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{map[string]any{"embedding": []float64{1, 0}}}})
+		case "/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			flusher, _ := w.(http.Flusher)
+			raw, _ := json.Marshal(map[string]any{
+				"choices": []any{map[string]any{"delta": map[string]any{"content": "首段"}}},
+			})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			startOnce.Do(func() { close(started) })
+			<-releaseStream
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	env := newAITestEnv(t, aiTestEnvOptions{
+		embeddingBaseURL: fake.URL,
+		embeddingKey:     "emb-key",
+		mutateAI: func(o *ai.Options) {
+			o.CallLimiter = ai.NewCallLimiter(time.Minute, 100, 1, 1, o.Clock)
+		},
+	})
+	token, userID := env.register("ai-ask-lease@example.com", "web")
+	env.setAIConfig(userID, aiConfigFor(fake.URL, nil))
+
+	done := make(chan error, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask",
+			strings.NewReader(`{"query":"编辑交易","locale":"zh"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := env.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first ask stream did not start")
+	}
+
+	// 第一条流的回调已经开始但尚未结束；handler 早已返回，并发名额仍应被持有。
+	time.Sleep(100 * time.Millisecond)
+	second := appRequest(t, env.app, http.MethodPost, "/api/v1/ai/ask", token,
+		[]byte(`{"query":"编辑交易","locale":"zh"}`), "application/json", nil)
+	if second.status != http.StatusTooManyRequests {
+		release()
+		t.Fatalf("concurrent ask while stream active = %d %s", second.status, second.body)
+	}
+
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("first ask failed: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("first ask did not finish after releasing stream")
+	}
+	third := appRequest(t, env.app, http.MethodPost, "/api/v1/ai/ask", token,
+		[]byte(`{"query":"编辑交易","locale":"zh"}`), "application/json", nil)
+	if third.status != http.StatusOK {
+		t.Fatalf("ask after stream completion = %d %s", third.status, third.body)
 	}
 }

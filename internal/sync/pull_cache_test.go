@@ -288,7 +288,7 @@ func TestSnapshotCacheLRUEviction(t *testing.T) {
 	if c.len() != 2 {
 		t.Fatalf("len=%d want 2", c.len())
 	}
-	if _, _, ok := c.get("l1", 1); ok {
+	if _, _, _, ok := c.get("l1", 1); ok {
 		t.Fatal("oldest entry should be evicted")
 	}
 	// 同一 ledger 的旧版本被新版本覆盖，不会累积多键。
@@ -296,7 +296,7 @@ func TestSnapshotCacheLRUEviction(t *testing.T) {
 	if c.len() != 2 {
 		t.Fatalf("same ledger overwrite should not grow cache, len=%d", c.len())
 	}
-	if _, _, ok := c.get("l2", 1); ok {
+	if _, _, _, ok := c.get("l2", 1); ok {
 		t.Fatal("stale version must miss")
 	}
 	// 版本不匹配的 get 删除旧条目（上游 snapshot_cache.get 语义）。
@@ -304,7 +304,7 @@ func TestSnapshotCacheLRUEviction(t *testing.T) {
 		t.Fatalf("stale get should drop old entry, len=%d", c.len())
 	}
 	c.put("l2", 2, 5, "l2-v2")
-	if cid, content, ok := c.get("l2", 2); !ok || cid != 5 || content != "l2-v2" {
+	if cid, content, _, ok := c.get("l2", 2); !ok || cid != 5 || content != "l2-v2" {
 		t.Fatalf("current version lookup = (%d,%q,%v)", cid, content, ok)
 	}
 	c.put("l3", 1, 3, "l3-v1")

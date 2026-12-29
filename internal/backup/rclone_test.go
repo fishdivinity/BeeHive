@@ -178,16 +178,16 @@ func TestRcloneConfigManagerRewriteAndTestPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"[s3r]\ntype = s3\n",
+		"[bh_r1]\ntype = s3\n",
 		"access_key_id = AK\n",
 		"endpoint = https://s3.example.com\n",
 		"region = auto\n",
 		"secret_access_key = real-secret\n",
-		"[wd]\ntype = webdav\n",
+		"[bh_r2]\ntype = webdav\n",
 		"url = https://dav.example.com\n",
 		"user = user\n",
 		"pass = " + base64.StdEncoding.EncodeToString([]byte("obs:webpass")) + "\n",
-		"[cryptage]\ntype = local\n",
+		"[bh_r3]\ntype = local\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("rclone.conf missing %q:\n%s", want, text)
@@ -223,13 +223,13 @@ func TestRcloneConfigManagerRewriteAndTestPath(t *testing.T) {
 
 	// TestPath 成功：lsd 输出切分（第 5 段保留剩余词）与上限 50。
 	t.Setenv("BEHIVE_FAKE_RCLONE_MODE", "lsd_ok")
-	ok, testErr, listing := mgr.TestPath("s3r:bkt")
+	ok, testErr, listing := mgr.TestPath("bh_r1:bkt")
 	if !ok || testErr != nil || len(listing) != 2 || listing[0] != "bucket-one" || listing[1] != "bucket two" {
 		t.Fatalf("testpath ok = %v %v %v", ok, testErr, listing)
 	}
 	// TestPath 失败：stderr 末尾 1500 字符。
 	t.Setenv("BEHIVE_FAKE_RCLONE_MODE", "lsd_fail")
-	ok, testErr, listing = mgr.TestPath("s3r:bkt")
+	ok, testErr, listing = mgr.TestPath("bh_r1:bkt")
 	if ok || testErr == nil || listing != nil || !strings.Contains(*testErr, "SignatureDoesNotMatch") {
 		t.Fatalf("testpath fail = %v %v %v", ok, testErr, listing)
 	}

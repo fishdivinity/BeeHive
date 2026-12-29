@@ -53,6 +53,7 @@ func writeTestConfig(t *testing.T) *config.Config {
 		RegistrationEnabled:       true,
 		TOTPIssuerName:            "BeeCount",
 		AttachmentStorageDir:      t.TempDir(),
+		AIPrivateNetworkAllowlist: "127.0.0.1/32,::1/128",
 		ExchangeRateCacheTTLHours: 12,
 	}
 }
@@ -1017,14 +1018,15 @@ func TestWriteDeleteLedgerCleansRealAttachmentFilesAndEmptyDirs(t *testing.T) {
 		t.Fatal("attachment DB row not deleted")
 	}
 
-	// 失败路径：storage_path 指向非空目录（os.Remove 失败）→ 200、DB 已删、warning 记录。
-	env2 := newWriteTestEnv(t, nil)
+	// 异常路径：storage_path 指向非普通文件 → 200、DB 已删、跳过物理删除并记录 warning。
+	root2 := t.TempDir()
+	env2 := newWriteTestEnv(t, func(c *config.Config) { c.AttachmentStorageDir = root2 })
 	owner2, _, _ := env2.register("fail@example.com", "web")
 	owner2UserID := mustUserIDByEmail(t, env2, "fail@example.com")
 	status, _, raw = env2.send(owner2, http.MethodPost, "/api/v1/write/ledgers",
 		map[string]any{"ledger_id": "L01", "ledger_name": "L01"}, nil)
 	requireOK(t, status, nil, raw, "ledger fail case")
-	blockingDir := filepath.Join(t.TempDir(), "not-a-file")
+	blockingDir := filepath.Join(root2, "not-a-file")
 	if err := os.MkdirAll(blockingDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1043,7 +1045,7 @@ func TestWriteDeleteLedgerCleansRealAttachmentFilesAndEmptyDirs(t *testing.T) {
 	status, _, raw = env2.send(owner2, http.MethodDelete, "/api/v1/write/ledgers/L01",
 		map[string]any{"base_change_id": 0}, nil)
 	requireOK(t, status, nil, raw, "delete ledger unlink failure still 200")
-	if !strings.Contains(env2.logBuf.String(), "delete_ledger unlink failed") || !strings.Contains(env2.logBuf.String(), blockingDir) {
+	if !strings.Contains(env2.logBuf.String(), "delete_ledger unlink skipped: path outside storage root") || !strings.Contains(env2.logBuf.String(), blockingDir) {
 		t.Fatalf("missing unlink warning log: %s", env2.logBuf.String())
 	}
 	var tombstone int
