@@ -19,15 +19,19 @@ import (
 
 const (
 	// RoleOwner / RoleEditor 是 Phase 1 的全部账本角色。
-	RoleOwner  = "owner"
+	RoleOwner = "owner"
+	// RoleEditor 是账本成员可编辑共享内容的角色标识。
 	RoleEditor = "editor"
 
 	// InviteCodeAlphabet 排除了 O/0/I/1；长度 32 恰好可用随机字节低 5 位无偏取样。
 	InviteCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-	InviteCodeLength   = 6
+	// InviteCodeLength 是邀请码的字符数。
+	InviteCodeLength = 6
 
+	// MaxActiveInvitesPerLedger 是单个账本同时有效的邀请码上限。
 	MaxActiveInvitesPerLedger = 10
-	MemberLimit               = 5
+	// MemberLimit 是单个共享账本的成员人数上限。
+	MemberLimit = 5
 
 	defaultShareOrigin = "https://count.beejz.com"
 	defaultAPIPrefix   = "/api/v1"
@@ -220,11 +224,13 @@ func displayNameFromInfo(info *store.SharedUserInfo) string {
 // 邀请
 // ---------------------------------------------------------------------------
 
+// CreateInviteInput 是创建邀请码的请求参数。
 type CreateInviteInput struct {
 	Role           string
 	ExpiresInHours int
 }
 
+// InviteCreated 是新建邀请码的响应。
 type InviteCreated struct {
 	Code          string `json:"code"`
 	FormattedCode string `json:"formatted_code"`
@@ -234,6 +240,7 @@ type InviteCreated struct {
 	CreatedAt     string `json:"created_at"`
 }
 
+// InviteItem 是邀请码列表项。
 type InviteItem struct {
 	Code            string `json:"code"`
 	FormattedCode   string `json:"formatted_code"`
@@ -244,6 +251,7 @@ type InviteItem struct {
 	ShareURL        string `json:"share_url"`
 }
 
+// InvitePreview 是打开邀请链接时展示的账本与邀请信息。
 type InvitePreview struct {
 	Code             string  `json:"code"`
 	LedgerExternalID string  `json:"ledger_external_id"`
@@ -254,6 +262,7 @@ type InvitePreview struct {
 	ExpiresAt        string  `json:"expires_at"`
 }
 
+// InviteAccepted 是接受邀请后的响应及通知所需字段。
 type InviteAccepted struct {
 	LedgerExternalID string  `json:"ledger_external_id"`
 	LedgerName       *string `json:"ledger_name"`
@@ -596,6 +605,7 @@ func (s *Service) AcceptInvite(ctx context.Context, callerID, clientIP, rawCode 
 // 成员
 // ---------------------------------------------------------------------------
 
+// Member 是共享账本成员信息。
 type Member struct {
 	UserID          string  `json:"user_id"`
 	Email           string  `json:"email"`
@@ -608,6 +618,7 @@ type Member struct {
 	AvatarVersion   int     `json:"avatar_version"`
 }
 
+// RemovedMember 记录成员移除结果与通知目标。
 type RemovedMember struct {
 	LedgerID         string
 	LedgerExternalID string
@@ -615,12 +626,14 @@ type RemovedMember struct {
 	IsSelf           bool
 }
 
+// MemberRoleChange 记录成员角色变更结果与通知目标。
 type MemberRoleChange struct {
 	Member           Member
 	LedgerID         string
 	LedgerExternalID string
 }
 
+// OwnershipTransfer 记录所有权转移结果与通知目标。
 type OwnershipTransfer struct {
 	Members          []Member
 	LedgerID         string
@@ -844,6 +857,7 @@ func (s *Service) TransferOwnership(ctx context.Context, callerID, ledgerExterna
 // 共享资源
 // ---------------------------------------------------------------------------
 
+// SharedCategoryItem 是共享账本可访问的 owner 分类。
 type SharedCategoryItem struct {
 	SyncID          string  `json:"sync_id"`
 	Name            *string `json:"name"`
@@ -858,6 +872,7 @@ type SharedCategoryItem struct {
 	ParentSyncID    *string `json:"parent_sync_id"`
 }
 
+// SharedAccountItem 是共享账本可访问的 owner 账户。
 type SharedAccountItem struct {
 	SyncID           string   `json:"sync_id"`
 	Name             *string  `json:"name"`
@@ -875,12 +890,14 @@ type SharedAccountItem struct {
 	ExcludeFromTotal bool     `json:"exclude_from_total"`
 }
 
+// SharedTagItem 是共享账本可访问的 owner 标签。
 type SharedTagItem struct {
 	SyncID string  `json:"sync_id"`
 	Name   *string `json:"name"`
 	Color  *string `json:"color"`
 }
 
+// SharedResources 汇总共享账本可访问的 owner 资源。
 type SharedResources struct {
 	OwnerUserID string               `json:"owner_user_id"`
 	Categories  []SharedCategoryItem `json:"categories"`
@@ -970,12 +987,14 @@ func (s *Service) SharedResources(ctx context.Context, callerID, ledgerExternal 
 // 成员统计
 // ---------------------------------------------------------------------------
 
+// StatsFilter 是成员统计的范围与时间筛选。
 type StatsFilter struct {
 	Scope           string
 	Period          *string
 	TZOffsetMinutes int
 }
 
+// MemberStatItem 是单个成员的收支与交易统计。
 type MemberStatItem struct {
 	UserID        string  `json:"user_id"`
 	Email         *string `json:"email"`
@@ -988,6 +1007,7 @@ type MemberStatItem struct {
 	TxCount       int     `json:"tx_count"`
 }
 
+// MemberStats 是成员统计响应。
 type MemberStats struct {
 	LedgerID       string           `json:"ledger_id"`
 	LedgerCurrency string           `json:"ledger_currency"`

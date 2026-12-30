@@ -12,14 +12,16 @@ RUN go mod download
 
 COPY . .
 
-ARG VERSION=dev
+# 默认版本来自仓库内的单一来源；发布工作流会传入与 git tag 一致的 VERSION。
+ARG VERSION=
 ARG COMMIT=none
 ARG BUILD_TIME=
 
 # 不开 cgo：SQLite 走 modernc.org/sqlite 的纯 Go 实现，因此不需要 C 工具链，
 # 也没有 glibc 与交叉编译的约束。配合 -trimpath 与 -buildid=，同样的输入产出同样的二进制。
-RUN CGO_ENABLED=0 go build -trimpath \
-      -ldflags "-s -w -buildid= -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
+RUN BUILD_VERSION="${VERSION:-$(cat internal/buildinfo/VERSION)}" && \
+    CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -buildid= -X main.version=${BUILD_VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
       -o /out/beehive ./cmd/beehive
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -buildid=" \
@@ -43,6 +45,43 @@ RUN apk add --no-cache git ca-certificates \
  && test -s /website/data/docs-index.en.sqlite \
  && test "$(tr -d '\n' < /website/data/docs-index.hash)" = "${DOCS_INDEX_HASH}"
 
+# Web 控制台：拉取上游 BeeCount-Cloud 的固定 commit，在临时目录应用 BeeHive 的
+# AGPL 源码入口补丁后构建上游（AGPL-3.0-only）静态产物；不把上游源码或构建产物
+# 放进仓库。UPSTREAM-* 许可/来源文件随产物进入镜像，供源码义务与审计核对。
+FROM --platform=$BUILDPLATFORM node:24.14.1-alpine3.23 AS frontend-builder
+ARG WEB_REPO=https://github.com/TNT-Likely/BeeCount-Cloud.git
+ARG WEB_COMMIT=3576a9f6654ffe6a98dac506831948c80cf655de
+RUN apk add --no-cache git ca-certificates \
+ && git init -q /upstream \
+ && git -C /upstream remote add origin "${WEB_REPO}" \
+ && git -C /upstream fetch --depth 1 origin "${WEB_COMMIT}" \
+ && git -C /upstream checkout -q --detach FETCH_HEAD \
+ && test "$(git -C /upstream rev-parse HEAD)" = "${WEB_COMMIT}"
+COPY scripts/frontend/agpl-footer.patch /tmp/agpl-footer.patch
+RUN cp -a /upstream/frontend /work \
+ && git -C /work init -q \
+ && git -C /work apply --check /tmp/agpl-footer.patch \
+ && git -C /work apply /tmp/agpl-footer.patch
+RUN npm install -g pnpm@10.15.1
+WORKDIR /work
+RUN pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store
+RUN pnpm build
+RUN mkdir -p /out/static \
+ && cp -a apps/web/dist/. /out/static/ \
+ && test -s /out/static/index.html \
+ && test -z "$(find /out/static -name '*.map' -print -quit)" \
+ && cp /upstream/LICENSE /out/static/UPSTREAM-LICENSE \
+ && cp /upstream/THIRD-PARTY-NOTICES.md /out/static/UPSTREAM-THIRD-PARTY-NOTICES.md \
+ && cp /tmp/agpl-footer.patch /out/static/UPSTREAM-BUILD-PATCH.diff \
+ && printf '%s\n' \
+   'upstream_repository=https://github.com/TNT-Likely/BeeCount-Cloud' \
+   "upstream_revision=${WEB_COMMIT}" \
+   'upstream_license=AGPL-3.0-only' \
+   'source_path=frontend' \
+   'local_patch=scripts/frontend/agpl-footer.patch' \
+   'note=Upstream frontend remains under AGPL-3.0-only; it is not part of BeeHive proprietary or commercial licensing.' \
+   > /out/static/UPSTREAM-REVISION.txt
+
 FROM alpine:3.25.1
 
 # rclone 给备份用，tzdata 给定时任务与时区解析，ca-certificates 给出网调用。
@@ -59,12 +98,14 @@ COPY deploy/beecount-cloud-migrate-container.sh /usr/local/libexec/beecount-clou
 RUN chmod 0755 /usr/local/libexec/beecount-cloud-migrate-container
 # RAG 文档索引（缺失时目录为空，运行期优雅降级）。
 COPY --from=docs-index-fetcher /website/data /app/data
+# Web 控制台静态产物（上游 AGPL-3.0-only 构建，含 UPSTREAM-* 许可/来源）。
+COPY --from=frontend-builder /out/static /app/static
 # 许可随镜像分发是义务，不是可选项（AGPL 正文 + 第三方声明）。
 COPY LICENSE THIRD_PARTY_LICENSES.md /usr/share/doc/beehive/
 
 # 数据目录、数据库与附件/备份/恢复/RAG 缓存全部显式落在 /data（单卷备份）；
 # 默认值里的 ./beecount.db 相对进程 cwd，容器内没有可写的 cwd，所以必须显式给出绝对路径。
-# Web 控制台静态产物不在镜像内：运行时按 WEB_STATIC_DIR 挂载含 index.html 的目录（见 deploy/README.md）。
+# Web 控制台静态产物已内置在 /app/static；仍可通过 WEB_STATIC_DIR 指定外部目录覆盖。
 USER 65532:65532
 ENV HOME=/data \
     DATA_DIR=/data \

@@ -119,6 +119,8 @@ func (e *encoder) encodeReflect(b *encodeSink, rv reflect.Value, depth int) erro
 		return e.encodeMap(b, rv, depth)
 	case reflect.Struct:
 		return e.encodeStruct(b, rv, depth)
+	case reflect.Invalid, reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		return fmt.Errorf("%w: %s", ErrUnsupportedType, rv.Type())
 	default:
 		return fmt.Errorf("%w: %s", ErrUnsupportedType, rv.Type())
 	}
@@ -348,6 +350,8 @@ func isEmptyValue(v reflect.Value) bool {
 		return v.Float() == 0
 	case reflect.Interface, reflect.Pointer:
 		return v.IsNil()
+	case reflect.Invalid, reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.Struct, reflect.UnsafePointer:
+		return false
 	}
 	return false
 }
@@ -404,6 +408,9 @@ func supportsQuoted(k reflect.Kind) bool {
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64:
 		return true
+	case reflect.Invalid, reflect.Complex64, reflect.Complex128, reflect.Array, reflect.Chan, reflect.Func,
+		reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.Struct, reflect.UnsafePointer:
+		return false
 	}
 	return false
 }

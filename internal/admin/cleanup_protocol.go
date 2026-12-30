@@ -13,8 +13,8 @@ import (
 	"github.com/fishdivinity/beehive/internal/pyjson"
 )
 
-// ErrCleanupStale marks a cleanup record whose server-side eligibility changed
-// after the scan. The client must rescan before retrying.
+// ErrCleanupStale 标记清理记录在扫描后服务端资格已变化。
+// 客户端必须重新扫描后再重试。
 var ErrCleanupStale = errors.New("清理记录已变化，请重新扫描")
 
 func cleanupStale(detail string) error {
@@ -351,7 +351,7 @@ func attachmentPathHasRow(ctx context.Context, tx *sql.Tx, root, realPath string
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var stored string
 		if err := rows.Scan(&stored); err != nil {
@@ -448,7 +448,7 @@ func (s *Service) allAttachmentIDs(ctx context.Context, tx *sql.Tx) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]bool{}
 	for rows.Next() {
 		var id string

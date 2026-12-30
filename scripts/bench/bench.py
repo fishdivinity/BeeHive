@@ -53,7 +53,7 @@ class BlockedRunError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# HTTP
+# HTTP 客户端
 # ---------------------------------------------------------------------------
 
 
@@ -568,7 +568,7 @@ def relevant_blockers(probe: dict, manifest: dict, side: str, profile: dict, pyt
 
 
 # ---------------------------------------------------------------------------
-# Runner
+# 运行器
 # ---------------------------------------------------------------------------
 
 
@@ -672,7 +672,7 @@ class BenchmarkRunner:
         )
         return svc
 
-    # ---- seed template -----------------------------------------------------
+    # ---- 种子数据模板 -----------------------------------------------------
 
     def seed_template(self, impl: str, scale: int) -> dict:
         seed_root = self.out_dir / "seeded" / impl / f"s{scale}"
@@ -739,7 +739,7 @@ class BenchmarkRunner:
             shutil.rmtree(work_dir, ignore_errors=True)
         return seed_meta
 
-    # ---- equivalence phase -------------------------------------------------
+    # ---- 等价性校验阶段 ---------------------------------------------------
 
     def run_equivalence(self, impl: str, scale: int, cls: str) -> dict:
         meta = self.seed_metas[(impl, scale)]
@@ -855,7 +855,7 @@ class BenchmarkRunner:
             "requests_compared": len(go["request_digests"]),
         }
 
-    # ---- timed run ---------------------------------------------------------
+    # ---- 计时运行 ---------------------------------------------------------
 
     def _run_requests(self, requests: list[dict], concurrency: int, port: int, owner: dict, cls: str) -> dict:
         results = []
@@ -1061,7 +1061,7 @@ class BenchmarkRunner:
         rec["service_affinity"] = svc.affinity
         return rec
 
-    # ---- orchestration -----------------------------------------------------
+    # ---- 编排 -------------------------------------------------------------
 
     def execute(self) -> dict:
         ok, detail = self._logical_cpus_ok()
@@ -1095,11 +1095,11 @@ class BenchmarkRunner:
                 },
             }
         )
-        # 1) seed templates
+        # 1) 生成种子数据模板
         for scale in self.scales:
             for impl in self.impls:
                 self.seed_template(impl, scale)
-        # 2) equivalence phase
+        # 2) 等价性校验阶段
         eq_summary = []
         for scale in self.scales:
             for cls in self.classes:
@@ -1114,7 +1114,7 @@ class BenchmarkRunner:
                     )
         self.equiv_summary = eq_summary
         self.raw_write({"record_type": "equivalence_summary", "items": eq_summary})
-        # 3) timed runs
+        # 3) 计时运行
         points = plan_points(self.profile)
         total_run_records = 0
         for scale in self.scales:
@@ -1138,7 +1138,7 @@ class BenchmarkRunner:
         self._write_scoring_and_reports()
         return self.report
 
-    # ---- scoring & reports -------------------------------------------------
+    # ---- 评分与报告 -------------------------------------------------------
 
     def _expected_run_count(self, impl: str) -> int:
         total = 0

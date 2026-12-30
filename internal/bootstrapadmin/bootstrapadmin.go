@@ -32,7 +32,9 @@ import (
 )
 
 const (
-	EnvEmail    = "BOOTSTRAP_ADMIN_EMAIL"
+	// EnvEmail 是初始管理员邮箱的环境变量名。
+	EnvEmail = "BOOTSTRAP_ADMIN_EMAIL"
+	// EnvPassword 是初始管理员密码的环境变量名。
 	EnvPassword = "BOOTSTRAP_ADMIN_PASSWORD"
 
 	// PasswordFileName 与上游 bootstrap_admin._PASSWORD_FILE_NAME 一致。
@@ -53,11 +55,16 @@ const (
 type Status string
 
 const (
-	StatusCreatedFromEnv   Status = "created_from_env"
+	// StatusCreatedFromEnv 表示初始管理员由环境变量创建。
+	StatusCreatedFromEnv Status = "created_from_env"
+	// StatusCreatedGenerated 表示初始管理员由随机生成密码创建。
 	StatusCreatedGenerated Status = "created_generated"
-	StatusSkippedExisting  Status = "skipped_existing_users"
-	StatusInvalidEnv       Status = "invalid_env"
-	StatusFailed           Status = "failed"
+	// StatusSkippedExisting 表示已存在用户，跳过初始化。
+	StatusSkippedExisting Status = "skipped_existing_users"
+	// StatusInvalidEnv 表示初始管理员环境变量配置无效。
+	StatusInvalidEnv Status = "invalid_env"
+	// StatusFailed 表示初始化失败。
+	StatusFailed Status = "failed"
 )
 
 // Options 允许启动代码与测试注入环境、时钟、数据目录与随机源。
@@ -73,7 +80,7 @@ type Result struct {
 	Created       bool
 	Status        Status
 	Email         string
-	Source        string // env | auto-generated
+	Source        string // 取值：env | auto-generated
 	PasswordFile  string
 	EnvConfigured bool
 }

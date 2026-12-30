@@ -87,7 +87,7 @@ func TestServicePrepareRestorePlainAndLifecycle(t *testing.T) {
 	// 恢复为 done 状态，后面的列表/删除断言按完成态进行。
 	env.svc.writeRestoreStatus(run.ID, st)
 
-	// List restores。
+	// 列出恢复记录。
 	items, err := env.svc.ListRestores(ctx)
 	if err != nil || len(items) != 1 || items[0].RunID != run.ID || items[0].Phase != "done" {
 		t.Fatalf("list restores = %+v err=%v", items, err)
@@ -158,7 +158,7 @@ func TestServiceRestoreEncryptedAndFailures(t *testing.T) {
 
 	// 写入 failed run → 400 run status is failed, not eligible for restore。
 	failedAt := storeFormatTime(env.now)
-	res, err := env.st.DB().Exec(`INSERT INTO backup_runs(user_id, started_at, status, backup_filename) VALUES (?, ?, 'failed', 'x.tar.gz')`, "u1", failedAt)
+	res, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO backup_runs(user_id, started_at, status, backup_filename) VALUES (?, ?, 'failed', 'x.tar.gz')`, "u1", failedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestServiceRestoreEncryptedAndFailures(t *testing.T) {
 	mustAPIStatus(t, err, 400, "run status is failed, not eligible for restore")
 
 	// 无 succeeded target → 后台 failed 状态与错误。
-	res, err = env.st.DB().Exec(`INSERT INTO backup_runs(user_id, started_at, status, backup_filename) VALUES (?, ?, 'succeeded', 'x.tar.gz')`, "u1", failedAt)
+	res, err = env.st.DB().ExecContext(context.Background(), `INSERT INTO backup_runs(user_id, started_at, status, backup_filename) VALUES (?, ?, 'succeeded', 'x.tar.gz')`, "u1", failedAt)
 	if err != nil {
 		t.Fatal(err)
 	}

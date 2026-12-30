@@ -219,7 +219,7 @@ func TestWebAccountExcludeFromTotalCreatePatchAndRead(t *testing.T) {
 		t.Fatalf("pull after create excludeFromTotal = %v, want true", got["excludeFromTotal"])
 	}
 
-	// PATCH without the key keeps the existing value.
+	// 不带该键的 PATCH 保留现有值。
 	status, _, raw = env.send(webToken, http.MethodPatch, "/api/v1/write/ledgers/L01/accounts/"+accountID,
 		map[string]any{"base_change_id": 0, "note": "keep"}, nil)
 	if status != http.StatusOK {
@@ -228,7 +228,7 @@ func TestWebAccountExcludeFromTotalCreatePatchAndRead(t *testing.T) {
 	if account := accountCompatReadArrayByID(t, env.app, webToken, "/api/v1/read/ledgers/L01/accounts", accountID); account["exclude_from_total"] != true {
 		t.Fatalf("patch without key changed exclude_from_total: %v", account["exclude_from_total"])
 	}
-	// PATCH also trims/uppercases currency without disturbing the exclude flag.
+	// PATCH 还会对 currency 去空白并转大写，且不改变 exclude 标志。
 	status, _, raw = env.send(webToken, http.MethodPatch, "/api/v1/write/ledgers/L01/accounts/"+accountID,
 		map[string]any{"base_change_id": 0, "currency": " eur "}, nil)
 	if status != http.StatusOK {
@@ -238,7 +238,7 @@ func TestWebAccountExcludeFromTotalCreatePatchAndRead(t *testing.T) {
 		t.Fatalf("patched account currency/exclude = %v/%v, want EUR/true", account["currency"], account["exclude_from_total"])
 	}
 
-	// Explicit false overrides and reaches the sync change payload.
+	// 显式的 false 会覆盖原值，并进入同步变更 payload。
 	status, _, raw = env.send(webToken, http.MethodPatch, "/api/v1/write/ledgers/L01/accounts/"+accountID,
 		map[string]any{"base_change_id": 0, "exclude_from_total": false}, nil)
 	if status != http.StatusOK {
@@ -385,7 +385,7 @@ func TestWorkspaceNetWorthHistoryExcludesAccountsAndLoanOverpayment(t *testing.T
 	assertPoint("2026-01", 9700.0, -1500.0, 8200.0)
 	assertPoint("2026-02", 9200.0, -1000.0, 8200.0)
 
-	// Excluded accounts still show their real balance in workspace accounts.
+	// 被排除的账户在 workspace accounts 中仍显示真实余额。
 	tax := accountCompatReadArrayByID(t, env.app, webToken, "/api/v1/read/workspace/accounts", "acc-tax")
 	if tax["exclude_from_total"] != true || tax["balance"] != 5300.0 {
 		t.Fatalf("workspace excluded account = %v, want exclude=true balance=5300", tax)
@@ -542,7 +542,7 @@ func TestSharedResourcesPrivacyAndFlags(t *testing.T) {
 		}
 	}
 
-	// The read endpoint keeps the caller's own accounts and real values for the owner.
+	// 读端点保留调用方自己的账户，并为所有者返回真实值。
 	readAccount := accountCompatReadArrayByID(t, env.app, ownerWeb, "/api/v1/read/ledgers/shared-priv/accounts", "acc-private")
 	if readAccount["initial_balance"] != 500000.0 || readAccount["exclude_from_total"] != true {
 		t.Fatalf("owner read account = %v", readAccount)
@@ -558,12 +558,12 @@ func TestSharedResourceWSWebWriteMasksInitialBalance(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("owner ws status = %d", status)
 	}
-	defer ownerWS.conn.Close()
+	defer func() { _ = ownerWS.conn.Close() }()
 	editorWS, status := dialWS(t, addr, editorApp)
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("editor ws status = %d", status)
 	}
-	defer editorWS.conn.Close()
+	defer func() { _ = editorWS.conn.Close() }()
 
 	status, _, raw := env.send(ownerWeb, http.MethodPost, "/api/v1/write/ledgers",
 		map[string]any{"ledger_id": "L01", "ledger_name": "Shared"}, nil)
@@ -600,7 +600,7 @@ func TestSharedResourceWSWebWriteMasksInitialBalance(t *testing.T) {
 		t.Fatalf("web create shared payload lost fields: %v", payload)
 	}
 
-	// PATCH only the note: the broadcast must still carry a complete account with flags.
+	// 只 PATCH note 时，广播仍必须携带包含各标志的完整账户。
 	status, _, raw = env.send(ownerWeb, http.MethodPatch, "/api/v1/write/ledgers/L01/accounts/"+accountID,
 		map[string]any{"base_change_id": 0, "note": "only owner"}, nil)
 	if status != http.StatusOK {
@@ -638,7 +638,7 @@ func TestSharedResourceWSSyncPushMasksInitialBalance(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("editor ws status = %d", status)
 	}
-	defer editorWS.conn.Close()
+	defer func() { _ = editorWS.conn.Close() }()
 
 	status, _, raw := env.send(ownerWeb, http.MethodPost, "/api/v1/write/ledgers",
 		map[string]any{"ledger_id": "L01", "ledger_name": "Shared"}, nil)
@@ -797,7 +797,7 @@ func TestSharedLedgerTxWriteRejectsForeignAccountAndCategoryIDs(t *testing.T) {
 	status, _, raw = patchTx(editorWeb, txID, map[string]any{"base_change_id": 0, "account_id": "ow-acc-2", "note": "合法更新"})
 	wantOK("PATCH owner account_id", status, raw)
 
-	// Owner is never subject to the foreign-reference guard on their own ledger.
+	// 所有者在自己的账本上从不受外部引用守卫限制。
 	body = map[string]any{}
 	maps.Copy(body, baseTx)
 	body["account_id"] = "ow-acc-1"
@@ -817,7 +817,7 @@ func TestVersionEndpointReportsCompatPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /api/v1/version: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/v1/version status = %d", resp.StatusCode)
 	}

@@ -138,30 +138,6 @@ func cloneMap(in map[string]any) map[string]any {
 
 var legacySyncIDPattern = regexp.MustCompile(`^(tx|acc|cat|tag)_(\d+)_([A-Za-z0-9]+)$`)
 
-// findBySyncID 精确匹配 syncId；未命中时按上游 legacy 形态
-// prefix_<index>_<suffix> 在 items 中按下标定位并就地改写 syncId。
-func findBySyncID(items []map[string]any, rawID, expectedPrefix string) (int, map[string]any, bool) {
-	normalized := strings.TrimSpace(rawID)
-	for idx, item := range items {
-		if stringValue(item["syncId"]) == normalized {
-			return idx, item, true
-		}
-	}
-	m := legacySyncIDPattern.FindStringSubmatch(normalized)
-	if m == nil {
-		return 0, nil, false
-	}
-	if expectedPrefix != "" && m[1] != expectedPrefix {
-		return 0, nil, false
-	}
-	index, err := strconv.Atoi(m[2])
-	if err != nil || index < 0 || index >= len(items) {
-		return 0, nil, false
-	}
-	items[index]["syncId"] = normalized
-	return index, items[index], true
-}
-
 // txItemFromProjection 把投影行（camelCase，来自 contract.MergeSpecs）转成
 // 写路径使用的交易 item。三态字段：attachments 为 "[]" 时保留空数组（不丢键）。
 func txItemFromProjection(row map[string]any) map[string]any {
@@ -179,10 +155,12 @@ func txItemFromProjection(row map[string]any) map[string]any {
 	if row["amount"] == nil {
 		item["amount"] = 0.0
 	}
-	for _, k := range []string{"note", "categoryId", "categoryName", "categoryKind",
+	for _, k := range []string{
+		"note", "categoryId", "categoryName", "categoryKind",
 		"accountId", "accountName", "fromAccountId", "fromAccountName",
 		"toAccountId", "toAccountName", "tags", "createdByUserId",
-		"updatedByUserId", "currencyCode"} {
+		"updatedByUserId", "currencyCode",
+	} {
 		if s, ok := row[k].(string); ok && s != "" {
 			item[k] = s
 		}
@@ -236,10 +214,15 @@ func buildTxCreateItem(payload map[string]any, userID string, now time.Time) (st
 		item["note"] = stringValue(v)
 	}
 	snakeToCamel := []struct{ src, dst string }{
-		{"category_name", "categoryName"}, {"category_kind", "categoryKind"}, {"category_id", "categoryId"},
-		{"account_name", "accountName"}, {"account_id", "accountId"},
-		{"from_account_name", "fromAccountName"}, {"from_account_id", "fromAccountId"},
-		{"to_account_name", "toAccountName"}, {"to_account_id", "toAccountId"},
+		{"category_name", "categoryName"},
+		{"category_kind", "categoryKind"},
+		{"category_id", "categoryId"},
+		{"account_name", "accountName"},
+		{"account_id", "accountId"},
+		{"from_account_name", "fromAccountName"},
+		{"from_account_id", "fromAccountId"},
+		{"to_account_name", "toAccountName"},
+		{"to_account_id", "toAccountId"},
 	}
 	for _, m := range snakeToCamel {
 		if v := payload[m.src]; v != nil {
@@ -297,10 +280,15 @@ func applyTxUpdate(prev map[string]any, payload map[string]any, userID string, n
 	}
 	mapping := []struct{ reqKey, snapshotKey string }{
 		{"note", "note"},
-		{"category_name", "categoryName"}, {"category_kind", "categoryKind"}, {"category_id", "categoryId"},
-		{"account_name", "accountName"}, {"account_id", "accountId"},
-		{"from_account_name", "fromAccountName"}, {"from_account_id", "fromAccountId"},
-		{"to_account_name", "toAccountName"}, {"to_account_id", "toAccountId"},
+		{"category_name", "categoryName"},
+		{"category_kind", "categoryKind"},
+		{"category_id", "categoryId"},
+		{"account_name", "accountName"},
+		{"account_id", "accountId"},
+		{"from_account_name", "fromAccountName"},
+		{"from_account_id", "fromAccountId"},
+		{"to_account_name", "toAccountName"},
+		{"to_account_id", "toAccountId"},
 	}
 	for _, m := range mapping {
 		v, ok := payload[m.reqKey]
@@ -1041,7 +1029,7 @@ func loadBatchDeleteExact(ctx context.Context, tx *sql.Tx, ledgerID string, ids 
 	if err != nil {
 		return nil, &UnexpectedError{Err: fmt.Errorf("查批量删除交易：%w", err)}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id string
 		var creator sql.NullString

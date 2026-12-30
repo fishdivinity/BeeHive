@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	// ScopeMCPRead / ScopeMCPWrite 是 PAT scopes_json 里的两个权限值。
-	ScopeMCPRead  = "mcp:read"
+	// ScopeMCPRead 是 PAT scopes_json 里的读取权限值。
+	ScopeMCPRead = "mcp:read"
+	// ScopeMCPWrite 是 PAT scopes_json 里的写入权限值。
 	ScopeMCPWrite = "mcp:write"
 )
 

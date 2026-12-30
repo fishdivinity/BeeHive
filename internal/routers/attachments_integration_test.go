@@ -2,6 +2,7 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -25,17 +26,17 @@ import (
 
 func seedLedger(t *testing.T, env *writeTestEnv, internalID, externalID, ownerID string, members map[string]string) {
 	t.Helper()
-	if _, err := env.store.DB().Exec(`INSERT INTO ledgers(id,user_id,external_id,name,currency,month_start_day,created_at)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO ledgers(id,user_id,external_id,name,currency,month_start_day,created_at)
 		VALUES (?,?,?,?, 'CNY', 1, ?)`, internalID, ownerID, externalID, externalID, store.FormatTime(env.now)); err != nil {
 		t.Fatalf("seed ledger: %v", err)
 	}
 	// 保证 owner 行存在。
-	if _, err := env.store.DB().Exec(`INSERT OR IGNORE INTO ledger_members(ledger_id,user_id,role,joined_at)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT OR IGNORE INTO ledger_members(ledger_id,user_id,role,joined_at)
 		VALUES (?,?, 'owner', ?)`, internalID, ownerID, store.FormatTime(env.now)); err != nil {
 		t.Fatalf("seed owner member: %v", err)
 	}
 	for uid, role := range members {
-		if _, err := env.store.DB().Exec(`INSERT INTO ledger_members(ledger_id,user_id,role,joined_at)
+		if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO ledger_members(ledger_id,user_id,role,joined_at)
 			VALUES (?,?,?,?)`, internalID, uid, role, store.FormatTime(env.now)); err != nil {
 			t.Fatalf("seed member: %v", err)
 		}
@@ -69,7 +70,7 @@ func attMultipart(t *testing.T, app *fiber.App, token, path string, fields map[s
 	if err := w.Close(); err != nil {
 		t.Fatalf("close multipart: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, path, &buf)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, &buf)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -78,7 +79,7 @@ func attMultipart(t *testing.T, app *fiber.App, token, path string, fields map[s
 	if err != nil {
 		t.Fatalf("POST %s: %v", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	var parsed map[string]any
 	_ = json.Unmarshal(raw, &parsed)
@@ -87,7 +88,7 @@ func attMultipart(t *testing.T, app *fiber.App, token, path string, fields map[s
 
 func attDoRaw(t *testing.T, app *fiber.App, method, path, token string) (int, http.Header, []byte) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -95,7 +96,7 @@ func attDoRaw(t *testing.T, app *fiber.App, method, path, token string) (int, ht
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, resp.Header, raw
 }
@@ -119,7 +120,7 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	if status != http.StatusUnprocessableEntity || body["error"].(map[string]any)["code"] != "VALIDATION_ERROR" {
 		t.Fatalf("missing ledger_id = %d %s", status, raw)
 	}
-	status, body, raw = attMultipart(t, env.app, ownerTok, "/api/v1/attachments/upload", map[string]string{"ledger_id": "ATT1"}, "", "", "", nil)
+	status, _, raw = attMultipart(t, env.app, ownerTok, "/api/v1/attachments/upload", map[string]string{"ledger_id": "ATT1"}, "", "", "", nil)
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("missing file = %d %s", status, raw)
 	}
@@ -136,7 +137,7 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	status, body, raw = attMultipart(t, env.app, viewerTok, "/api/v1/attachments/upload", map[string]string{"ledger_id": "ATT1"}, "file", "viewer.png", "image/png", []byte("viewer-denied"))
 	requireError(t, status, body, raw, http.StatusNotFound, "LEDGER_NOT_FOUND", "Ledger not found", "viewer upload")
 	var viewerRows, viewerFiles int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files`).Scan(&viewerRows); err != nil || viewerRows != 0 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files`).Scan(&viewerRows); err != nil || viewerRows != 0 {
 		t.Fatalf("attachment rows after viewer upload = %d err=%v want 0", viewerRows, err)
 	}
 	if err := filepath.WalkDir(root, func(_ string, d os.DirEntry, err error) error {
@@ -165,7 +166,7 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	}
 	var storagePath, rowUser string
 	var ledgerInternal sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT storage_path, user_id, ledger_id FROM attachment_files WHERE id=?`, fileID).Scan(&storagePath, &rowUser, &ledgerInternal); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path, user_id, ledger_id FROM attachment_files WHERE id=?`, fileID).Scan(&storagePath, &rowUser, &ledgerInternal); err != nil {
 		t.Fatalf("query attachment: %v", err)
 	}
 	wantDir := filepath.Join(root, ownerID, "ATT1", sha[:2])
@@ -193,7 +194,7 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	status, body, raw = attMultipart(t, envBig.app, bigTok, "/api/v1/attachments/upload", map[string]string{"ledger_id": "BIG"}, "file", "empty.bin", "application/octet-stream", nil)
 	requireError(t, status, body, raw, http.StatusBadRequest, "ATTACHMENT_FILE_EMPTY", "Attachment file is empty", "empty before size")
 
-	// batch-exists。
+	// batch-exists 端点。
 	status, body, raw = env.send(editorTok, http.MethodPost, "/api/v1/attachments/batch-exists",
 		map[string]any{"ledger_id": "ATT1", "sha256_list": []any{"  " + strings.ToUpper(sha) + " ", "", "missing", sha}}, nil)
 	requireOK(t, status, body, raw, "batch-exists")
@@ -214,7 +215,7 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	if status != http.StatusUnprocessableEntity || body["error"].(map[string]any)["code"] != "VALIDATION_ERROR" {
 		t.Fatalf("batch missing ledger = %d %s", status, raw)
 	}
-	status, body, raw = env.send(editorTok, http.MethodPost, "/api/v1/attachments/batch-exists", map[string]any{"ledger_id": "ATT1", "sha256_list": "x"}, nil)
+	status, _, raw = env.send(editorTok, http.MethodPost, "/api/v1/attachments/batch-exists", map[string]any{"ledger_id": "ATT1", "sha256_list": "x"}, nil)
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("batch bad list = %d %s", status, raw)
 	}
@@ -232,7 +233,7 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	var iconPath string
 	var iconKind string
 	var iconLedger sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT storage_path, attachment_kind, ledger_id FROM attachment_files WHERE id=?`, iconID).Scan(&iconPath, &iconKind, &iconLedger); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path, attachment_kind, ledger_id FROM attachment_files WHERE id=?`, iconID).Scan(&iconPath, &iconKind, &iconLedger); err != nil {
 		t.Fatalf("query icon: %v", err)
 	}
 	if iconKind != "category_icon" || iconLedger.Valid {
@@ -255,14 +256,14 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	}
 
 	// 下载权限：上传者本人 / 账本成员 / admin 旁路 / 他人 403 / 缺行/缺文件。
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/attachments/"+fileID, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/attachments/"+fileID, nil)
 	req.Header.Set("Authorization", "Bearer "+editorTok)
 	resp, err := env.app.Test(req)
 	if err != nil {
 		t.Fatalf("download tx: %v", err)
 	}
 	dlRaw, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || string(dlRaw) != string(data) || resp.Header.Get("Content-Type") != "image/png" || !strings.Contains(resp.Header.Get("Content-Disposition"), "evil name.png") {
 		t.Fatalf("download tx status=%d headers=%v body=%q", resp.StatusCode, resp.Header, dlRaw)
 	}
@@ -288,14 +289,14 @@ func TestAttachmentsHTTPFlow(t *testing.T) {
 	status, body, raw = env.send(otherTok, http.MethodGet, "/api/v1/attachments/"+fileID, nil, nil)
 	requireError(t, status, body, raw, http.StatusForbidden, "ATTACHMENT_ACCESS_FORBIDDEN", "Attachment access forbidden", "other download tx")
 	// 提升 other 为 admin → 旁路（仅附件端点）。
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_admin=1 WHERE id=?`, otherID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_admin=1 WHERE id=?`, otherID); err != nil {
 		t.Fatal(err)
 	}
 	status, _, raw = attDoRaw(t, env.app, http.MethodGet, "/api/v1/attachments/"+fileID, otherTok)
 	if status != http.StatusOK {
 		t.Fatalf("admin bypass download = %d %s", status, raw)
 	}
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_admin=0 WHERE id=?`, otherID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_admin=0 WHERE id=?`, otherID); err != nil {
 		t.Fatal(err)
 	}
 	status, body, raw = env.send(ownerTok, http.MethodGet, "/api/v1/attachments/no-such-id", nil, nil)
@@ -351,7 +352,7 @@ func TestAttachmentsExternalIDPrecedenceAndLegacyOwnerHTTP(t *testing.T) {
 	db := env.store.DB()
 	mustExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := db.Exec(query, args...); err != nil {
+		if _, err := db.ExecContext(context.Background(), query, args...); err != nil {
 			t.Fatalf("exec %q: %v", query, err)
 		}
 	}
@@ -379,7 +380,7 @@ func TestAttachmentsExternalIDPrecedenceAndLegacyOwnerHTTP(t *testing.T) {
 	aFileID := aBody["file_id"].(string)
 	shaA := shaHex(aData)
 	var aLedger, aUser, aStorage string
-	if err := db.QueryRow(`SELECT ledger_id, user_id, storage_path FROM attachment_files WHERE id = ?`, aFileID).
+	if err := db.QueryRowContext(context.Background(), `SELECT ledger_id, user_id, storage_path FROM attachment_files WHERE id = ?`, aFileID).
 		Scan(&aLedger, &aUser, &aStorage); err != nil {
 		t.Fatalf("query A attachment: %v", err)
 	}
@@ -412,7 +413,7 @@ func TestAttachmentsExternalIDPrecedenceAndLegacyOwnerHTTP(t *testing.T) {
 	bFileID := bBody["file_id"].(string)
 	shaB := shaHex(bData)
 	var bLedger string
-	if err := db.QueryRow(`SELECT ledger_id FROM attachment_files WHERE id = ?`, bFileID).Scan(&bLedger); err != nil || bLedger != "l-dup-b" {
+	if err := db.QueryRowContext(context.Background(), `SELECT ledger_id FROM attachment_files WHERE id = ?`, bFileID).Scan(&bLedger); err != nil || bLedger != "l-dup-b" {
 		t.Fatalf("B attachment ledger = %q err=%v want l-dup-b", bLedger, err)
 	}
 
@@ -438,7 +439,7 @@ func TestAttachmentsExternalIDPrecedenceAndLegacyOwnerHTTP(t *testing.T) {
 	cFileID := cBody["file_id"].(string)
 	shaC := shaHex(cData)
 	var cLedger, cUser string
-	if err := db.QueryRow(`SELECT ledger_id, user_id FROM attachment_files WHERE id = ?`, cFileID).Scan(&cLedger, &cUser); err != nil || cLedger != "l-solo" || cUser != cID {
+	if err := db.QueryRowContext(context.Background(), `SELECT ledger_id, user_id FROM attachment_files WHERE id = ?`, cFileID).Scan(&cLedger, &cUser); err != nil || cLedger != "l-solo" || cUser != cID {
 		t.Fatalf("legacy attachment ledger/user = %q/%q err=%v want l-solo/%s", cLedger, cUser, err, cID)
 	}
 	status, cBatch, raw := env.send(cTok, http.MethodPost, "/api/v1/attachments/batch-exists",

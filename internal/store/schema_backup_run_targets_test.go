@@ -139,7 +139,7 @@ func TestBackupRunTargetsRemoteFKMigrationPreservesRunTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fkRows.Close()
+	defer func() { _ = fkRows.Close() }()
 	runCascade := false
 	for fkRows.Next() {
 		var (

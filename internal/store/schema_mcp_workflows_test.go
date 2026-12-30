@@ -306,7 +306,7 @@ func columnTypeInfo(t *testing.T, s *Store, table string) map[string]mcpColumnTy
 	if err != nil {
 		t.Fatalf("read %s columns: %v", table, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]mcpColumnType{}
 	for rows.Next() {
 		var (

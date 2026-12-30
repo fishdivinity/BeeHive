@@ -18,22 +18,22 @@ from apscheduler.triggers.cron import CronTrigger
 VERSION = getattr(apscheduler, "__version__", "unknown")
 
 EXPRS = [
-    # baseline / smoke
+    # 基线 / 冒烟
     "* * * * *", "*/15 * * * *", "0 4 * * mon-fri", "5,10 0-2 1,15 * *",
     "0 0 1 * mon", "0 0 * * mon", "0 0 * * 0", "5/2 * * * *",
     "* * * jan-mar mon-fri", "0 0 last * *",
-    # sparse dates (>8y search) and impossible dates
+    # 稀疏日期（搜索超过 8 年）与不可能日期
     "0 0 29 2 *", "0 0 29 2 mon", "0 0 29 2 wed", "0 0 29 2 thu",
     "0 0 29 2 sat", "0 0 29 2 mon/wed/thu/sat", "0 0 29 2 0/2/3/5",
     "0 0 31 2 *", "0 0 31 4 *", "0 0 30 2 *",
-    # named range / step prefix quirks (no $ anchor in APScheduler 3.11.2)
+    # 命名范围 / step 前缀怪癖（APScheduler 3.11.2 没有 $ 锚点）
     "0 0 * * mon/2", "0 0 1 mar-dec/3 *", "0 0 1 jan-dec/3 *",
     "0 0 * * mon-fri/2", "0 0 1 jan-mar/2 *", "0 0 1 jan/2 *",
     "0 0 1 jan-dec-extra *", "0 0 1 jan-foo/2 *",
     "0 0 * * mon-foo/2", "0 0 * * mon2", "0 0 * * fri-mon",
     "0 0 1 january *", "0 0 1 jan-feb-mar *", "0 0 1 dec-jan *",
     "0 0 * * jan/2", "0 0 * * SAT/3", "0 0 1 JAN-DEC/3 *",
-    # step > range / signed numbers / malformed tokens
+    # step > range / 有符号数字 / 畸形 token
     "*/60 * * * *", "5/55 * * * *", "1-10/20 * * * *", "0 */24 * * *",
     "0 0 * */13 *", "0 0 * * */7", "0 0 1-31/31 * *", "0 0 * * 0-6/7",
     "*/59 * * * *", "0 */23 * * *", "0 0 1 */12 *", "0 0 1 */11 *",
@@ -45,13 +45,13 @@ EXPRS = [
     " 0 4 * * * extra ", "0 0 59/1 * *", "0 0 * * 59/1",
     "0 0 * * 0-0/6", "0 0 * * 0-0/7", "0 0 * * 0/6", "0 0 * * 0/7",
     "0 0 1/30 * *", "0 0 1/31 * *", "0 0 2/31 * *", "0 0 31/31 * *",
-    # day last prefix quirk + field validation order
+    # day 的 last 前缀怪癖 + 字段校验顺序
     "0 0 last/2 * *", "0 0 lastxyz * *", "0 0 LAST * *",
     "0 0 last,15 * *", "0 0 15,last * *",
     "60 24 32 13 7", "0 0 32 13 7", "0 24 32 * 7", "60 24 * * 7",
     "0 24 32 * *", "0 0 * * 7", "60 0 * * 7", "0 0 0 1 *",
     "0 0 * 0 *", "0 0 * 13 *", "* * 0 * *", "* * * * 8",
-    # whitespace / tabs / extra comma edge
+    # 空白 / 制表符 / 多余逗号边界
     "\t0\t0\t*\t*\t*", "0 0 * * mon,wed,fri", "0 0 1-31/2 * *",
     " 0 4 * * * ", "*/1 * * * *", "0 0 * * *",
 ]
@@ -79,7 +79,7 @@ def main() -> int:
         entry = {"expr": expr}
         try:
             trigger = CronTrigger.from_crontab(expr, timezone=timezone.utc)
-        except Exception as exc:  # ValueError expected; freeze exact text
+        except Exception as exc:  # 预期抛出 ValueError；冻结精确文本
             entry["accepted"] = False
             entry["error"] = str(exc)
         else:

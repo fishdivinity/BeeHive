@@ -35,76 +35,6 @@ type Access interface {
 	LedgersForUserTx(ctx context.Context, tx *sql.Tx, userID string) ([]LedgerRef, error)
 }
 
-type ownerAccess struct{}
-
-func (ownerAccess) LedgerByExternalIDTx(ctx context.Context, tx *sql.Tx, userID, externalID string) (*LedgerRef, error) {
-	var (
-		ref      LedgerRef
-		name     sql.NullString
-		currency sql.NullString
-		month    sql.NullInt64
-	)
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, user_id, external_id, name, currency, month_start_day
-		FROM ledgers WHERE user_id = ? AND external_id = ?`, userID, externalID).Scan(
-		&ref.ID, &ref.UserID, &ref.ExternalID, &name, &currency, &month)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("按 external_id 读账本：%w", err)
-	}
-	ref.Name = name.String
-	if currency.Valid && currency.String != "" {
-		ref.Currency = currency.String
-	} else {
-		ref.Currency = "CNY"
-	}
-	if month.Valid && month.Int64 > 0 {
-		ref.MonthStartDay = int(month.Int64)
-	} else {
-		ref.MonthStartDay = 1
-	}
-	ref.Role = "owner"
-	return &ref, nil
-}
-
-func (ownerAccess) LedgersForUserTx(ctx context.Context, tx *sql.Tx, userID string) ([]LedgerRef, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, user_id, external_id, name, currency, month_start_day
-		FROM ledgers WHERE user_id = ? ORDER BY external_id ASC`, userID)
-	if err != nil {
-		return nil, fmt.Errorf("列举账本：%w", err)
-	}
-	defer rows.Close()
-	var out []LedgerRef
-	for rows.Next() {
-		var (
-			ref      LedgerRef
-			name     sql.NullString
-			currency sql.NullString
-			month    sql.NullInt64
-		)
-		if err := rows.Scan(&ref.ID, &ref.UserID, &ref.ExternalID, &name, &currency, &month); err != nil {
-			return nil, err
-		}
-		ref.Name = name.String
-		if currency.Valid && currency.String != "" {
-			ref.Currency = currency.String
-		} else {
-			ref.Currency = "CNY"
-		}
-		if month.Valid && month.Int64 > 0 {
-			ref.MonthStartDay = int(month.Int64)
-		} else {
-			ref.MonthStartDay = 1
-		}
-		ref.Role = "owner"
-		out = append(out, ref)
-	}
-	return out, rows.Err()
-}
-
 // Receipt 是 operation_id 的幂等回执。LedgerID 是内部账本 ID，user-global 为 nil。
 type Receipt struct {
 	DeviceID     string
@@ -129,12 +59,14 @@ type MemoryReceiptStore struct {
 	m  map[string]Receipt
 }
 
+// NewMemoryReceiptStore 创建进程内幂等回执存储。
 func NewMemoryReceiptStore() *MemoryReceiptStore {
 	return &MemoryReceiptStore{m: map[string]Receipt{}}
 }
 
 func receiptKey(deviceID, operationID string) string { return deviceID + "\x00" + operationID }
 
+// GetReceipt 按设备与操作 ID 读取回执；不存在时返回 nil。
 func (s *MemoryReceiptStore) GetReceipt(_ context.Context, _ *sql.Tx, deviceID, operationID string) (*Receipt, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -150,6 +82,7 @@ func (s *MemoryReceiptStore) GetReceipt(_ context.Context, _ *sql.Tx, deviceID, 
 	return &cp, nil
 }
 
+// PutReceipt 写入或覆盖一条回执。
 func (s *MemoryReceiptStore) PutReceipt(_ context.Context, _ *sql.Tx, r *Receipt) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,8 +98,10 @@ func (s *MemoryReceiptStore) PutReceipt(_ context.Context, _ *sql.Tx, r *Receipt
 	return nil
 }
 
+// EngineOption 配置 Engine 的可选依赖。
 type EngineOption func(*Engine)
 
+// WithClock 设置引擎使用的时钟。
 func WithClock(clock func() time.Time) EngineOption {
 	return func(e *Engine) {
 		if clock != nil {
@@ -175,6 +110,7 @@ func WithClock(clock func() time.Time) EngineOption {
 	}
 }
 
+// WithReceiptStore 设置幂等回执存储。
 func WithReceiptStore(rs ReceiptStore) EngineOption {
 	return func(e *Engine) { e.receipts = rs }
 }
@@ -184,6 +120,7 @@ func WithAttachmentStorageRoot(root string) EngineOption {
 	return func(e *Engine) { e.attachmentStorageRoot = root }
 }
 
+// WithAccess 设置账本可见性访问策略。
 func WithAccess(a Access) EngineOption {
 	return func(e *Engine) {
 		if a != nil {
@@ -229,6 +166,7 @@ type Engine struct {
 	attachmentStorageRoot string
 }
 
+// New 构造同步引擎并应用可选配置。
 func New(st *store.Store, opts ...EngineOption) (*Engine, error) {
 	if st == nil {
 		return nil, fmt.Errorf("sync: nil store")
@@ -248,8 +186,8 @@ func New(st *store.Store, opts ...EngineOption) (*Engine, error) {
 		opt(e)
 	}
 	if e.attachmentStorageRoot == "" {
-		// Empty configured root resolves to the attachment default; only the
-		// low-level collector API without a root keeps test-only legacy behavior.
+		// 配置为空时解析为 attachment 默认目录；只有不带 root 的
+		// 低层 collector API 保留仅测试用的旧行为。
 		e.attachmentStorageRoot = attach.ResolveStorageRoot("")
 	}
 	return e, nil

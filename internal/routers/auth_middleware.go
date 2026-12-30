@@ -221,6 +221,8 @@ func (a *Auth) protectedScope(expr contract.ScopeExpr, next fiber.Handler) fiber
 					break
 				}
 			}
+		case contract.ScopeIdentity:
+			scopesSatisfied = true
 		default:
 			scopesSatisfied = true
 		}

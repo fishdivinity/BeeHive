@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -824,13 +823,6 @@ func rescaleNativeAmount(oldAmount, oldNative, newAmount float64) float64 {
 		return newAmount
 	}
 	return oldNative / oldAmount * newAmount
-}
-
-func finiteFloat(f float64) float64 {
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0
-	}
-	return f
 }
 
 func encodeWirePayload(payload map[string]any) ([]byte, error) {

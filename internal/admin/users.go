@@ -50,7 +50,7 @@ func (s *Service) ListUsers(ctx context.Context, q, status string, limit, offset
 	if err != nil {
 		return nil, s.internalErr("list users", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type row struct {
 		id, email, createdRaw string
 		admin, enabled        int
@@ -101,7 +101,7 @@ func (s *Service) loadProfileMap(ctx context.Context, ids []string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var uid string
 		var displayName, avatarFileID *string
@@ -393,12 +393,8 @@ func boolToInt(v bool) int {
 	return 0
 }
 
-func (s *Service) logAdminInfo(msg string, args ...any) {
-	if s.logger != nil {
-		s.logger.Info(msg, args...)
-	}
-}
-
-var _ = fmt.Sprintf
-var _ = time.Now
-var _ = httpx.FormatTime
+var (
+	_ = fmt.Sprintf
+	_ = time.Now
+	_ = httpx.FormatTime
+)

@@ -12,11 +12,11 @@ import (
 
 // 写核心的稳定错误。handler 据此映射 HTTP 状态码与错误码。
 var (
-	ErrLedgerNotFound    = errors.New("Ledger not found")
-	ErrEntityNotFound    = errors.New("Entity not found")
+	ErrLedgerNotFound    = errors.New("Ledger not found") //nolint:staticcheck // 错误文案与上游/契约保持一致
+	ErrEntityNotFound    = errors.New("Entity not found") //nolint:staticcheck // 错误文案与上游/契约保持一致
 	ErrForbidden         = errors.New("write role forbidden")
-	ErrIdempotencyReused = errors.New("Idempotency key reused with different payload")
-	ErrWriteConflict     = errors.New("Write conflict")
+	ErrIdempotencyReused = errors.New("Idempotency key reused with different payload") //nolint:staticcheck // 错误文案与上游/契约保持一致
+	ErrWriteConflict     = errors.New("Write conflict")                                //nolint:staticcheck // 错误文案与上游/契约保持一致
 )
 
 // NotFoundError 是带实体文案的 404；errors.Is(err, ErrEntityNotFound) 为真。
@@ -49,7 +49,7 @@ type ConflictError struct{ Message string }
 
 func (e *ConflictError) Error() string { return e.Message }
 
-// BatchItemError pins a batch create failure to its item index.
+// BatchItemError 把批量创建失败定位到对应的条目索引。
 type BatchItemError struct {
 	Index int
 	Err   error

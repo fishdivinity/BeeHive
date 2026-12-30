@@ -25,18 +25,18 @@ const (
 	thumbnailMaxSide         = 640
 	thumbnailJPEGQuality     = 78
 	maxThumbnailSourcePixels = 20_000_000
-	// maxThumbnailSourceBytes matches the attachment upload cap, so every
-	// stored attachment that is otherwise decodable can still be previewed.
+	// maxThumbnailSourceBytes 与附件上传上限一致，因此每个
+	// 已存储且本身可解码的附件仍然可以生成预览。
 	maxThumbnailSourceBytes = int64(64 << 20)
-	// maxThumbnailConcurrentRenders bounds simultaneous decodes. At the pixel
-	// cap a decoded RGBA source is about 80 MB; with the 64 MiB source buffer
-	// and small encoder scratch, two renders stay well under a 512 MiB slice of
-	// a 1 GiB process budget.
+	// maxThumbnailConcurrentRenders 限制同时解码的数量。在像素
+	// 上限下，解码后的 RGBA 源图约 80 MB；加上 64 MiB 的源缓冲
+	// 与少量编码临时空间，两次渲染远低于 1 GiB 进程预算中
+	// 512 MiB 的份额。
 	maxThumbnailConcurrentRenders = 2
 )
 
-// thumbnailLimits bounds the source accepted by one render. Tests pass smaller
-// values to exercise the boundary without allocating large images.
+// thumbnailLimits 限制单次渲染接受的源图。测试会传入更小的
+// 值来验证边界，而无需分配大图。
 type thumbnailLimits struct {
 	MaxSourcePixels int64
 }
@@ -51,8 +51,8 @@ type thumbnailCall struct {
 	err  error
 }
 
-// thumbnailRenderer coalesces renders by cache key and limits how many render
-// at once. Cache hits never touch its mutex or semaphore.
+// thumbnailRenderer 按缓存 key 合并渲染，并限制同时渲染的数量。
+// 缓存命中不会触碰它的互斥锁或信号量。
 type thumbnailRenderer struct {
 	mu     sync.Mutex
 	calls  map[string]*thumbnailCall
@@ -68,8 +68,8 @@ func newThumbnailRenderer() *thumbnailRenderer {
 	}
 }
 
-// do runs fn once per key while concurrent callers wait for the leader's
-// result. Global concurrency across keys is bounded by the semaphore.
+// do 对每个 key 只运行一次 fn，其余并发调用方等待首个调用方的
+// 结果。跨 key 的全局并发由信号量限制。
 func (r *thumbnailRenderer) do(ctx context.Context, key string, fn func() ([]byte, error)) ([]byte, error) {
 	r.mu.Lock()
 	if call, ok := r.calls[key]; ok {
@@ -128,8 +128,8 @@ func (s *Service) Thumbnail(ctx context.Context, caller *store.User, fileID stri
 	if err != nil {
 		return nil, err
 	}
-	// Fast path: a valid cache file needs neither the renderer lock nor the
-	// global concurrency semaphore.
+	// 快速路径：有效的缓存文件既不需要渲染器锁，
+	// 也不需要全局并发信号量。
 	if data, readErr := os.ReadFile(target); readErr == nil {
 		return data, nil
 	} else if !errors.Is(readErr, os.ErrNotExist) {
@@ -140,7 +140,7 @@ func (s *Service) Thumbnail(ctx context.Context, caller *store.User, fileID stri
 		renderer = newThumbnailRenderer()
 	}
 	return renderer.do(ctx, target, func() ([]byte, error) {
-		// Another process may have filled the cache between the miss and here.
+		// 在缓存未命中与此时之间，另一个进程可能已填好缓存。
 		if data, readErr := os.ReadFile(target); readErr == nil {
 			return data, nil
 		} else if !errors.Is(readErr, os.ErrNotExist) {
@@ -182,8 +182,8 @@ func (s *Service) Thumbnail(ctx context.Context, caller *store.User, fileID stri
 	})
 }
 
-// readThumbnailSource reads the original with a byte budget instead of
-// pulling an unbounded file into memory.
+// readThumbnailSource 按字节预算读取原件，而不是把
+// 无大小限制的文件整体读入内存。
 func readThumbnailSource(path string, maxBytes int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -192,7 +192,7 @@ func readThumbnailSource(path string, maxBytes int64) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("读取缩略图原件：%w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if info, err := f.Stat(); err == nil && maxBytes > 0 && info.Size() > maxBytes {
 		return nil, ErrCannotPreview
 	}
@@ -219,7 +219,7 @@ func renderThumbnailJPEGWithLimits(source []byte, limits thumbnailLimits) ([]byt
 		return nil, ErrCannotPreview
 	}
 	if limits.MaxSourcePixels > 0 && int64(cfg.Width)*int64(cfg.Height) > limits.MaxSourcePixels {
-		// Reject from the header before image.Decode allocates the full frame.
+		// 在 image.Decode 分配完整帧之前，先根据文件头拒绝。
 		return nil, ErrCannotPreview
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(source))
@@ -233,9 +233,9 @@ func renderThumbnailJPEGWithLimits(source []byte, limits thumbnailLimits) ([]byt
 	return renderThumbnailImage(decoded, orientation)
 }
 
-// renderThumbnailImage renders an already decoded source. Orientation and
-// downscaling are applied while sampling into the small destination image, so
-// no full-size orientation or conversion copy is allocated.
+// renderThumbnailImage 渲染已经解码的源图。方向与缩放在
+// 采样到小尺寸目标图时一并应用，因此不会分配
+// 全尺寸的方向旋转或颜色转换副本。
 func renderThumbnailImage(src image.Image, orientation int) ([]byte, error) {
 	view := newOrientedThumbnailView(src, orientation)
 	width, height := view.Bounds().Dx(), view.Bounds().Dy()
@@ -268,16 +268,16 @@ func fitThumbnailSize(width, height int) (int, int) {
 	return max(1, w), thumbnailMaxSide
 }
 
-// orientedThumbnailView exposes the EXIF-oriented image without allocating a
-// rotated copy; At maps destination pixels back to the decoded source.
+// orientedThumbnailView 暴露经 EXIF 方向校正的图片，而不分配
+// 旋转后的副本；At 把目标像素映射回已解码的源图。
 type orientedThumbnailView struct {
 	src         image.Image
 	orientation int
 	bounds      image.Rectangle
 }
 
-// fastThumbnailImage adds a direct NRGBA sampler to avoid per-sample
-// interface color conversion for the common decoded image types.
+// fastThumbnailImage 增加直接的 NRGBA 采样方法，避免对常见
+// 已解码图片类型逐个采样做接口颜色转换。
 type fastThumbnailImage interface {
 	image.Image
 	nrgbaAt(x, y int) color.NRGBA
@@ -299,9 +299,13 @@ func newOrientedThumbnailView(src image.Image, orientation int) fastThumbnailIma
 	}
 }
 
+// ColorModel 返回缩略图旋转视图的颜色模型。
 func (v *orientedThumbnailView) ColorModel() color.Model { return color.NRGBAModel }
+
+// Bounds 返回缩略图旋转视图的像素边界。
 func (v *orientedThumbnailView) Bounds() image.Rectangle { return v.bounds }
 
+// At 返回旋转/翻转后坐标处的颜色。
 func (v *orientedThumbnailView) At(x, y int) color.Color {
 	return v.nrgbaAt(x, y)
 }
@@ -329,19 +333,24 @@ func (v *orientedThumbnailView) nrgbaAt(x, y int) color.NRGBA {
 	}
 	minX, minY := v.src.Bounds().Min.X, v.src.Bounds().Min.Y
 	c := rawNRGBA(v.src, minX+sx, minY+sy)
-	// The upstream thumbnail pipeline flattens every source to opaque output.
+	// 上游缩略图管线会把所有源图压平为不透明输出。
 	return color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}
 }
 
-// thumbnailSourceView normalizes a decoded image to zero-origin bounds without
-// copying pixels.
+// thumbnailSourceView 把已解码图片的边界归一到零起点，
+// 而不复制像素。
 type thumbnailSourceView struct {
 	src    image.Image
 	bounds image.Rectangle
 }
 
+// ColorModel 返回源图缩略图视图的颜色模型。
 func (v *thumbnailSourceView) ColorModel() color.Model { return v.src.ColorModel() }
+
+// Bounds 返回源图缩略图视图的零起点像素边界。
 func (v *thumbnailSourceView) Bounds() image.Rectangle { return v.bounds }
+
+// At 返回源图缩略图视图坐标处的颜色。
 func (v *thumbnailSourceView) At(x, y int) color.Color {
 	return v.src.At(v.src.Bounds().Min.X+x, v.src.Bounds().Min.Y+y)
 }
@@ -358,9 +367,9 @@ func pixelNRGBA(src image.Image, x, y int) color.NRGBA {
 	return color.NRGBAModel.Convert(src.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
 }
 
-// rawNRGBA converts a decoded source pixel to NRGBA, using direct plane/Pix
-// access for the standard decoder outputs. The result matches
-// color.NRGBAModel.Convert(src.At(x, y)) so rendered bytes stay stable.
+// rawNRGBA 把已解码的源像素转为 NRGBA，对标准解码器的输出
+// 直接访问平面/Pix。结果与 color.NRGBAModel.Convert(src.At(x, y))
+// 一致，从而保证渲染字节稳定。
 func rawNRGBA(src image.Image, x, y int) color.NRGBA {
 	switch img := src.(type) {
 	case *image.NRGBA:
@@ -403,8 +412,8 @@ func copyOpaqueThumbnail(dst *image.RGBA, src fastThumbnailImage) {
 	}
 }
 
-// resizeThumbnailBilinearInto bilinearly samples src into dst. Only the
-// destination-sized result and small coordinate tables are allocated.
+// resizeThumbnailBilinearInto 把 src 双线性采样到 dst。
+// 只分配目标尺寸的结果与小坐标表。
 func resizeThumbnailBilinearInto(dst *image.RGBA, src fastThumbnailImage) {
 	srcBounds := src.Bounds()
 	srcWidth, srcHeight := srcBounds.Dx(), srcBounds.Dy()

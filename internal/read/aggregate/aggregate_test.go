@@ -136,8 +136,10 @@ func TestComputeAnomalyMonths(t *testing.T) {
 		t.Fatal("fewer than 3 occurred months must return empty")
 	}
 	uniqueSeries := []WorkspaceAnalyticsSeriesItemOut{
-		{Bucket: "2026-01", Expense: 500}, {Bucket: "2026-02", Expense: 500},
-		{Bucket: "2026-03", Expense: 500}, {Bucket: "2026-04", Expense: 1500},
+		{Bucket: "2026-01", Expense: 500},
+		{Bucket: "2026-02", Expense: 500},
+		{Bucket: "2026-03", Expense: 500},
+		{Bucket: "2026-04", Expense: 1500},
 	}
 	uniqueCats := map[string]map[string]float64{
 		"2026-01": {"餐饮": 500}, "2026-02": {"餐饮": 500},

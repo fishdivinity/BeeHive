@@ -48,6 +48,7 @@ type AccountStatsAccumulator struct {
 	transferNet map[string]float64
 }
 
+// NewAccountStatsAccumulator 创建账户统计累加器。
 func NewAccountStatsAccumulator() *AccountStatsAccumulator {
 	return &AccountStatsAccumulator{
 		out:         make(map[string]AccountStats),
@@ -55,6 +56,7 @@ func NewAccountStatsAccumulator() *AccountStatsAccumulator {
 	}
 }
 
+// Add 累加交易对账户统计与转账净额的影响。
 func (a *AccountStatsAccumulator) Add(tx Transaction) {
 	if a == nil {
 		return
@@ -88,6 +90,7 @@ func (a *AccountStatsAccumulator) Add(tx Transaction) {
 	}
 }
 
+// Finish 返回每个账户的统计结果。
 func (a *AccountStatsAccumulator) Finish() map[string]AccountStats {
 	if a == nil {
 		return map[string]AccountStats{}
@@ -99,6 +102,7 @@ func (a *AccountStatsAccumulator) Finish() map[string]AccountStats {
 	return a.out
 }
 
+// TagRef 是标签统计所需的标签标识与名称。
 type TagRef struct {
 	ID   string
 	Name string
@@ -136,6 +140,7 @@ type TagStatsAccumulator struct {
 	nameToID map[string]string
 }
 
+// NewTagStatsAccumulator 用已知标签初始化统计累加器。
 func NewTagStatsAccumulator(tags []TagRef) *TagStatsAccumulator {
 	acc := &TagStatsAccumulator{
 		byID:     make(map[string]TagStats, len(tags)),
@@ -154,6 +159,7 @@ func NewTagStatsAccumulator(tags []TagRef) *TagStatsAccumulator {
 	return acc
 }
 
+// Add 根据交易标签匹配并累计统计。
 func (a *TagStatsAccumulator) Add(tx Transaction) {
 	if a == nil || tx.ExcludeFromStats {
 		return
@@ -185,15 +191,17 @@ func (a *TagStatsAccumulator) Add(tx Transaction) {
 	for id := range matched {
 		stat := a.byID[id]
 		stat.Count++
-		if tx.TxType == "expense" {
+		switch tx.TxType {
+		case "expense":
 			stat.ExpenseTotal += amount
-		} else if tx.TxType == "income" {
+		case "income":
 			stat.IncomeTotal += amount
 		}
 		a.byID[id] = stat
 	}
 }
 
+// Finish 返回按标签标识索引的统计结果。
 func (a *TagStatsAccumulator) Finish() map[string]TagStats {
 	if a == nil {
 		return map[string]TagStats{}

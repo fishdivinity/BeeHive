@@ -164,7 +164,7 @@ func doRaw(t *testing.T, client *http.Client, baseURL, method, path, token strin
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, baseURL+path, body)
+	req, err := http.NewRequestWithContext(context.Background(), method, baseURL+path, body)
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
@@ -184,7 +184,7 @@ func doRaw(t *testing.T, client *http.Client, baseURL, method, path, token strin
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
@@ -209,47 +209,6 @@ func initializeRaw(t *testing.T, client *http.Client, baseURL, token, protocolVe
 			"capabilities":    map[string]any{},
 			"clientInfo":      map[string]any{"name": "test", "version": "1.0"},
 		}), nil)
-}
-
-// jsonDeepEqual 记录带时间的测试辅助。
-func jsonDeepEqualJSON(t *testing.T, a, b any) bool {
-	t.Helper()
-	ra, _ := json.Marshal(a)
-	rb, _ := json.Marshal(b)
-	var x, y any
-	_ = json.Unmarshal(ra, &x)
-	_ = json.Unmarshal(rb, &y)
-	return jsonEqual(x, y)
-}
-
-func jsonEqual(a, b any) bool {
-	switch av := a.(type) {
-	case map[string]any:
-		bv, ok := b.(map[string]any)
-		if !ok || len(av) != len(bv) {
-			return false
-		}
-		for k, v := range av {
-			other, ok := bv[k]
-			if !ok || !jsonEqual(v, other) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		bv, ok := b.([]any)
-		if !ok || len(av) != len(bv) {
-			return false
-		}
-		for i := range av {
-			if !jsonEqual(av[i], bv[i]) {
-				return false
-			}
-		}
-		return true
-	default:
-		return a == b
-	}
 }
 
 func readGoldenToolsDoc() ([]json.RawMessage, error) {

@@ -124,7 +124,7 @@ func ParseDecimal(raw string) (Decimal, error) {
 	return Decimal{neg: neg, coeff: coeff, exp: exp}, nil
 }
 
-// Zero 返回 Decimal("0")。
+// ZeroDecimal 返回 Decimal("0")。
 func ZeroDecimal() Decimal {
 	return Decimal{coeff: big.NewInt(0)}
 }

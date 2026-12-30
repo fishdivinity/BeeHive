@@ -13,8 +13,8 @@ import (
 
 const maxAnalysisGroups = 10000
 
-// tagArraySQL mirrors the decoded tag-id view: only a JSON array contributes
-// tag IDs, and malformed or non-array values are treated as empty.
+// tagArraySQL 对应解码后的 tag-id 视图：只有 JSON 数组才会贡献
+// tag ID，格式错误或非数组的值都视为空。
 const tagArraySQL = `(CASE WHEN json_valid(tag_sync_ids_json)
 	THEN CASE WHEN json_type(tag_sync_ids_json) = 'array' THEN tag_sync_ids_json ELSE '[]' END
 	ELSE '[]' END)`
@@ -252,7 +252,7 @@ func (s *Service) toolAnalyzeTransactions(ctx context.Context, call *ToolCall) (
 		if err != nil {
 			return nil, err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		totals := map[string]any{
 			"income": 0.0, "expense": 0.0, "transfer": 0.0,
 			"transaction_count": 0, "transfer_by_currency": map[string]any{},

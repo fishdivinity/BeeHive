@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -25,7 +26,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
-// ---- shared ledger integration test harness ----
+// ---- 共享账本集成测试脚手架 ----
 
 type sharedTestEnv struct {
 	t             *testing.T
@@ -427,7 +428,7 @@ func sharedValidInviteCode(code string) bool {
 
 func startSharedListener(t *testing.T, app *fiber.App) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -472,8 +473,11 @@ func expectNoSharedFrame(t *testing.T, client *wsTestClient, what string) {
 	t.Helper()
 	if _, _, err := client.readFrame(150 * time.Millisecond); err == nil {
 		t.Fatalf("%s: unexpected ws frame", what)
-	} else if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
-		t.Fatalf("%s: unexpected ws close/error: %v", what, err)
+	} else {
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			t.Fatalf("%s: unexpected ws close/error: %v", what, err)
+		}
 	}
 }
 
@@ -732,7 +736,7 @@ func TestSharedInvitesLifecycleHTTPWSAndErrors(t *testing.T) {
 	if err != nil || usedAt.Valid || !expiresAt.Equal(env.now) {
 		t.Fatalf("revoke persisted state used=%v expires=%v err=%v", usedAt, expiresAt, err)
 	}
-	status, _, raw = env.send(ownerToken, http.MethodGet, base+"/invites", nil)
+	_, _, raw = env.send(ownerToken, http.MethodGet, base+"/invites", nil)
 	var listed []map[string]any
 	_ = json.Unmarshal(raw, &listed)
 	for _, item := range listed {
@@ -761,7 +765,7 @@ func TestSharedInvitesLifecycleHTTPWSAndErrors(t *testing.T) {
 	u7, _ := env.register("u7@example.com", "app")
 	status, body, raw = env.send(u7, http.MethodPost, "/api/v1/invites/"+code5+"/accept", nil)
 	sharedWantError(t, status, body, raw, http.StatusNotFound, "Invalid or expired invite", "accept expired")
-	status, _, raw = env.send(ownerToken, http.MethodGet, base+"/invites", nil)
+	_, _, raw = env.send(ownerToken, http.MethodGet, base+"/invites", nil)
 	listed = nil
 	_ = json.Unmarshal(raw, &listed)
 	for _, item := range listed {
@@ -906,13 +910,13 @@ func TestSharedMembersPatchDeleteHTTPAndWS(t *testing.T) {
 	// WS：PATCH 成功推 role_changed 给全部成员，非成员收不到。
 	addr := startSharedListener(t, env.app)
 	ownerWS := dialSharedWS(t, addr, ownerToken)
-	defer ownerWS.conn.Close()
+	defer func() { _ = ownerWS.conn.Close() }()
 	e1WS := dialSharedWS(t, addr, e1Token)
-	defer e1WS.conn.Close()
+	defer func() { _ = e1WS.conn.Close() }()
 	e2WS := dialSharedWS(t, addr, e2Token)
-	defer e2WS.conn.Close()
+	defer func() { _ = e2WS.conn.Close() }()
 	e3WS := dialSharedWS(t, addr, e3Token)
-	defer e3WS.conn.Close()
+	defer func() { _ = e3WS.conn.Close() }()
 
 	status, patched, raw := env.send(ownerToken, http.MethodPatch, base+"/members/"+e1ID, map[string]any{"role": "editor"})
 	if status != http.StatusOK {
@@ -1035,22 +1039,32 @@ func TestSharedTransferOwnershipHTTPWSAndErrors(t *testing.T) {
 			q    string
 			args []any
 		}{
-			{`INSERT INTO user_category_projection(user_id, sync_id, name, kind, level, sort_order, icon, icon_type, icon_cloud_file_id, icon_cloud_sha256, parent_name, parent_sync_id)
+			{
+				`INSERT INTO user_category_projection(user_id, sync_id, name, kind, level, sort_order, icon, icon_type, icon_cloud_file_id, icon_cloud_sha256, parent_name, parent_sync_id)
 			  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-				[]any{e1ID, "new-a", "NewFood", "expense", 1, 1, "icon-new", "emoji", "cloud-new", "sha-new", "NewParent", "parent-new"}},
+				[]any{e1ID, "new-a", "NewFood", "expense", 1, 1, "icon-new", "emoji", "cloud-new", "sha-new", "NewParent", "parent-new"},
+			},
 			{`INSERT INTO user_category_projection(user_id, sync_id, name, kind, level, sort_order)
 			  VALUES (?,?,?,?,?,?)`, []any{e1ID, "new-b", "NewTransport", "expense", 2, 2}},
 			{`INSERT INTO user_category_projection(user_id, sync_id) VALUES (?,?)`, []any{e1ID, "new-c"}},
-			{`INSERT INTO user_category_projection(user_id, sync_id, name, sort_order) VALUES (?,?,?,?)`,
-				[]any{ownerID, "old-a", "OldCat", 0}},
+			{
+				`INSERT INTO user_category_projection(user_id, sync_id, name, sort_order) VALUES (?,?,?,?)`,
+				[]any{ownerID, "old-a", "OldCat", 0},
+			},
 			{`INSERT INTO user_account_projection(user_id, sync_id, name, account_type, currency, initial_balance, hidden)
 			  VALUES (?,?,?,?,?,?,?)`, []any{e1ID, "new-acc", "NewWallet", "cash", "USD", 12.5, 1}},
-			{`INSERT INTO user_account_projection(user_id, sync_id, name, hidden) VALUES (?,?,?,?)`,
-				[]any{ownerID, "old-acc", "OldWallet", 0}},
-			{`INSERT INTO user_tag_projection(user_id, sync_id, name, color) VALUES (?,?,?,?)`,
-				[]any{e1ID, "new-tag", "NewTag", "#00ff00"}},
-			{`INSERT INTO user_tag_projection(user_id, sync_id, name) VALUES (?,?,?)`,
-				[]any{ownerID, "old-tag", "OldTag"}},
+			{
+				`INSERT INTO user_account_projection(user_id, sync_id, name, hidden) VALUES (?,?,?,?)`,
+				[]any{ownerID, "old-acc", "OldWallet", 0},
+			},
+			{
+				`INSERT INTO user_tag_projection(user_id, sync_id, name, color) VALUES (?,?,?,?)`,
+				[]any{e1ID, "new-tag", "NewTag", "#00ff00"},
+			},
+			{
+				`INSERT INTO user_tag_projection(user_id, sync_id, name) VALUES (?,?,?)`,
+				[]any{ownerID, "old-tag", "OldTag"},
+			},
 		}
 		for _, s := range stmts {
 			if _, err := tx.ExecContext(context.Background(), s.q, s.args...); err != nil {
@@ -1089,13 +1103,13 @@ func TestSharedTransferOwnershipHTTPWSAndErrors(t *testing.T) {
 	// WS：成功转让推两次 role_changed（先新 owner 再旧 owner）。
 	addr := startSharedListener(t, env.app)
 	ownerWS := dialSharedWS(t, addr, ownerToken)
-	defer ownerWS.conn.Close()
+	defer func() { _ = ownerWS.conn.Close() }()
 	e1WS := dialSharedWS(t, addr, e1Token)
-	defer e1WS.conn.Close()
+	defer func() { _ = e1WS.conn.Close() }()
 	e2WS := dialSharedWS(t, addr, e2Token)
-	defer e2WS.conn.Close()
+	defer func() { _ = e2WS.conn.Close() }()
 	outsiderWS := dialSharedWS(t, addr, outsiderToken)
-	defer outsiderWS.conn.Close()
+	defer func() { _ = outsiderWS.conn.Close() }()
 	expectNoSharedFrame(t, ownerWS, "failed transfer broadcast")
 
 	status, _, raw = env.send(ownerToken, http.MethodPost, base+"/transfer", map[string]any{"new_owner_user_id": e1ID})
@@ -1281,7 +1295,7 @@ func TestSharedTransferOwnershipHTTPWSAndErrors(t *testing.T) {
 	}
 }
 
-// ---- shared-resources ----
+// ---- 共享资源 ----
 
 func TestSharedResourcesHTTP(t *testing.T) {
 	env := newSharedTestEnv(t, nil)
@@ -1296,26 +1310,38 @@ func TestSharedResourcesHTTP(t *testing.T) {
 			q    string
 			args []any
 		}{
-			{`INSERT INTO user_category_projection(user_id, sync_id, name, kind, level, sort_order, icon, icon_type, icon_cloud_file_id, icon_cloud_sha256, parent_name, parent_sync_id)
+			{
+				`INSERT INTO user_category_projection(user_id, sync_id, name, kind, level, sort_order, icon, icon_type, icon_cloud_file_id, icon_cloud_sha256, parent_name, parent_sync_id)
 			  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-				[]any{ownerID, "catA", "Food", "expense", 1, 1, "icon-a", "emoji", "cloud-1", "sha-1", "Parent", "parent-x"}},
+				[]any{ownerID, "catA", "Food", "expense", 1, 1, "icon-a", "emoji", "cloud-1", "sha-1", "Parent", "parent-x"},
+			},
 			{`INSERT INTO user_category_projection(user_id, sync_id, name, kind, level, sort_order)
 			  VALUES (?,?,?,?,?,?)`, []any{ownerID, "catB", "Transport", "expense", 2, 2}},
 			{`INSERT INTO user_category_projection(user_id, sync_id) VALUES (?,?)`, []any{ownerID, "catC"}},
-			{`INSERT INTO user_category_projection(user_id, sync_id, name, kind, sort_order) VALUES (?,?,?,?,?)`,
-				[]any{memberID, "memcat", "MemberOwn", "expense", 0}},
-			{`INSERT INTO user_account_projection(user_id, sync_id, name, account_type, currency, initial_balance, note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden)
+			{
+				`INSERT INTO user_category_projection(user_id, sync_id, name, kind, sort_order) VALUES (?,?,?,?,?)`,
+				[]any{memberID, "memcat", "MemberOwn", "expense", 0},
+			},
+			{
+				`INSERT INTO user_account_projection(user_id, sync_id, name, account_type, currency, initial_balance, note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden)
 			  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				[]any{ownerID, "acc1", "Wallet", "cash", "CNY", 100.5, "note-1", 5000.0, 10, 20, "current_cycle", "Bank", "1234", 1}},
+				[]any{ownerID, "acc1", "Wallet", "cash", "CNY", 100.5, "note-1", 5000.0, 10, 20, "current_cycle", "Bank", "1234", 1},
+			},
 			{`INSERT INTO user_account_projection(user_id, sync_id, name, account_type, currency, hidden)
 			  VALUES (?,?,?,?,?,?)`, []any{ownerID, "acc2", "Card", "credit", "USD", 0}},
-			{`INSERT INTO user_account_projection(user_id, sync_id, name, hidden) VALUES (?,?,?,?)`,
-				[]any{memberID, "macc", "MemberAccount", 0}},
-			{`INSERT INTO user_tag_projection(user_id, sync_id, name, color) VALUES (?,?,?,?)`,
-				[]any{ownerID, "tag1", "Food", "#ff0000"}},
+			{
+				`INSERT INTO user_account_projection(user_id, sync_id, name, hidden) VALUES (?,?,?,?)`,
+				[]any{memberID, "macc", "MemberAccount", 0},
+			},
+			{
+				`INSERT INTO user_tag_projection(user_id, sync_id, name, color) VALUES (?,?,?,?)`,
+				[]any{ownerID, "tag1", "Food", "#ff0000"},
+			},
 			{`INSERT INTO user_tag_projection(user_id, sync_id) VALUES (?,?)`, []any{ownerID, "tag2"}},
-			{`INSERT INTO user_tag_projection(user_id, sync_id, name) VALUES (?,?,?)`,
-				[]any{memberID, "mtag", "MemberTag"}},
+			{
+				`INSERT INTO user_tag_projection(user_id, sync_id, name) VALUES (?,?,?)`,
+				[]any{memberID, "mtag", "MemberTag"},
+			},
 		}
 		for _, s := range stmts {
 			if _, err := tx.ExecContext(ctx, s.q, s.args...); err != nil {
@@ -1422,7 +1448,7 @@ func TestSharedResourcesHTTP(t *testing.T) {
 	_ = memberID
 }
 
-// ---- member-stats ----
+// ---- 成员统计 ----
 
 func TestSharedMemberStatsHTTP(t *testing.T) {
 	env := newSharedTestEnv(t, nil)
@@ -1819,7 +1845,7 @@ func TestSharedScopeMatrixPATAndCrossUser404(t *testing.T) {
 		method string
 		path   string
 		body   any
-		class  string // write / auth / read
+		class  string // 端点类别：write / auth / read
 	}
 	eps := []epCase{
 		{http.MethodPost, "/api/v1/ledgers/L01/invites", map[string]any{}, "write"},

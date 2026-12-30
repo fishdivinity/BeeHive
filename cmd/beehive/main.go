@@ -28,9 +28,10 @@ import (
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
-// 构建期注入，见 Makefile 与 Dockerfile 的 -ldflags。
+// 构建期注入，见 Makefile 与 Dockerfile 的 -ldflags；未注入时使用
+// internal/buildinfo/VERSION 中的默认版本。
 var (
-	version   = "dev"
+	version   = ""
 	commit    = "none"
 	buildTime = ""
 )
@@ -44,6 +45,9 @@ func main() {
 	showVersionJSON := flag.Bool("version-json", false, "以 JSON 打印版本与构建信息后退出")
 	flag.Parse()
 
+	if version == "" {
+		version = buildinfo.DefaultVersion()
+	}
 	info := buildinfo.Collect(version, commit, buildTime)
 	if *showVersion || *showVersionJSON {
 		var err error
@@ -73,6 +77,13 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 	cfg, err := config.Load(".")
 	if err != nil {
 		return fmt.Errorf("加载配置：%w", err)
+	}
+	generated, err := config.EnsureJWTSecret(cfg, config.DataDir())
+	if err != nil {
+		return fmt.Errorf("初始化 JWT_SECRET：%w", err)
+	}
+	if generated {
+		logger.Warn("JWT 密钥文件已初始化并写入数据目录 .jwt_secret；请随数据卷一并备份，勿手动编辑")
 	}
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("配置不安全：%w", err)

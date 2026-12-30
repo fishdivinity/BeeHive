@@ -218,6 +218,7 @@ type optionalJSONString struct {
 	Value string
 }
 
+// UnmarshalJSON 解析 JSON 字符串或 null，并记录 Set/Null 状态以区分字段缺省与显式 null。
 func (o *optionalJSONString) UnmarshalJSON(data []byte) error {
 	o.Set = true
 	trimmed := bytes.TrimSpace(data)

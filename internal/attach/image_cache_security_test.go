@@ -25,19 +25,19 @@ func TestImageCacheByteBudgetLRUAndOversize(t *testing.T) {
 	defer cache.Close()
 	owner := e.users["owner"]
 
-	idA := cache.StoreImage(owner, "image/png", []byte("aaaa")) // 4 bytes
-	idB := cache.StoreImage(owner, "image/png", []byte("bbbb")) // 4 bytes
+	idA := cache.StoreImage(owner, "image/png", []byte("aaaa")) // 4 字节
+	idB := cache.StoreImage(owner, "image/png", []byte("bbbb")) // 4 字节
 	if idA == "" || idB == "" {
 		t.Fatal("store returned empty id")
 	}
 	if entries, total := imageCacheStats(cache); entries != 2 || total != 8 {
 		t.Fatalf("after two stores entries=%d total=%d, want 2/8", entries, total)
 	}
-	// Peek touches A, making B the least recently used entry.
+	// Peek 访问 A，使 B 成为最久未使用的条目。
 	if _, _, ok := cache.PeekImage(owner, idA); !ok {
 		t.Fatal("peek A failed")
 	}
-	idC := cache.StoreImage(owner, "image/png", []byte("cccc")) // 4 bytes → evict B
+	idC := cache.StoreImage(owner, "image/png", []byte("cccc")) // 4 字节 → 淘汰 B
 	if idC == "" {
 		t.Fatal("store C failed")
 	}
@@ -54,8 +54,8 @@ func TestImageCacheByteBudgetLRUAndOversize(t *testing.T) {
 		t.Fatalf("after LRU eviction entries=%d total=%d, want 2/8", entries, total)
 	}
 
-	// A single image larger than the whole budget is not cached and does not
-	// evict existing entries.
+	// 单张图片大于整个预算时不会被缓存，也不会
+	// 淘汰已有条目。
 	if id := cache.StoreImage(owner, "image/png", []byte("0123456789X")); id != "" {
 		t.Fatalf("oversize image stored as %q", id)
 	}
@@ -69,7 +69,7 @@ func TestImageCacheByteBudgetLRUAndOversize(t *testing.T) {
 	if entries, total := imageCacheStats(cache); entries != 1 || total != 4 {
 		t.Fatalf("after consume entries=%d total=%d, want 1/4", entries, total)
 	}
-	// TTL expires the remaining entry even without access to Consume.
+	// TTL 会淘汰剩余条目，即使不调用 Consume。
 	clockNanos.Store(e.now.Add(2 * time.Hour).UnixNano())
 	if _, _, ok := cache.PeekImage(owner, idC); ok {
 		t.Fatal("expired entry still visible")
@@ -102,7 +102,7 @@ func TestImageCacheBackgroundSweepExpiresEntries(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	// Peek must not resurrect an expired entry.
+	// Peek 不得让过期条目复活。
 	if _, _, ok := cache.PeekImage(e.users["owner"], id); ok {
 		t.Fatal("expired entry visible after background sweep")
 	}
@@ -127,13 +127,13 @@ func TestImageCacheConcurrentBounded(t *testing.T) {
 	for worker := range 8 {
 		wg.Go(func() {
 			for i := range 50 {
-				payload := []byte(fmt.Sprintf("%08d", worker*50+i)) // 8 bytes
+				payload := []byte(fmt.Sprintf("%08d", worker*50+i)) // 8 字节
 				id := cache.StoreImage(owner, "image/png", payload)
 				if id != "" {
 					mu.Lock()
 					ids = append(ids, id)
 					mu.Unlock()
-					// Another user's consume must never remove the entry.
+					// 其他用户的 consume 绝不能删除该条目。
 					_, _, _ = cache.ConsumeImage(ctx, e.users["editor"], id)
 					_, _, _ = cache.PeekImage(owner, id)
 				}
@@ -156,7 +156,7 @@ func TestImageCacheConcurrentBounded(t *testing.T) {
 		})
 	}
 	consumeWG.Wait()
-	// Entries may remain (evicted ones); total must stay within budget.
+	// 条目可能有剩余（部分已被淘汰）；总量必须保持在预算内。
 	if entries, total := imageCacheStats(cache); total > maxBytes || entries > 8 {
 		t.Fatalf("cache exceeded budget after consume: entries=%d total=%d", entries, total)
 	}
@@ -182,8 +182,8 @@ func TestImageCacheReserveCommitRelease(t *testing.T) {
 	if !ok || string(data) != "12345678" || mime != "image/png" || lease == "" {
 		t.Fatalf("reserve = %q %q %q %v", data, mime, lease, ok)
 	}
-	// A reservation is exclusive: neither a second reserve nor a consume may
-	// take the same image while the lease is outstanding.
+	// 保留是排他的：租约未结清期间，第二次保留或消费都
+	// 不能取得同一张图片。
 	if _, _, _, ok := cache.ReserveImage(owner, id); ok {
 		t.Fatal("double reserve succeeded")
 	}
@@ -199,7 +199,7 @@ func TestImageCacheReserveCommitRelease(t *testing.T) {
 	if cache.ReleaseImage(lease) {
 		t.Fatal("second release succeeded")
 	}
-	// Release returns the image for a retry with the same bytes.
+	// Release 会把图片交还，可用相同字节重试。
 	data, _, lease, ok = cache.ReserveImage(owner, id)
 	if !ok || string(data) != "12345678" {
 		t.Fatalf("released image not reservable: %q ok=%v", data, ok)
@@ -269,15 +269,15 @@ func TestImageCacheReserveBudgetAndLeaseExpiry(t *testing.T) {
 	if !ok {
 		t.Fatal("reserve A failed")
 	}
-	// A reserved entry cannot be evicted to make room for a new image.
+	// 被保留的条目不能为了给新图片腾出空间而被淘汰。
 	if idB := cache.StoreImage(owner, "image/png", []byte("BBBBBBBB")); idB != "" {
 		t.Fatalf("store B evicted a reserved entry: %q", idB)
 	}
 	if entries, total := imageCacheStats(cache); entries != 1 || total != 8 {
 		t.Fatalf("reserved budget entries=%d total=%d, want 1/8", entries, total)
 	}
-	// Abandoned reservations expire after the normal TTL instead of leaking
-	// cache capacity forever.
+	// 被放弃的保留在正常 TTL 后过期，而不会永久
+	// 泄漏缓存容量。
 	clockNanos.Store(e.now.Add(2 * time.Hour).UnixNano())
 	if _, _, _, ok := cache.ReserveImage(owner, idA); ok {
 		t.Fatal("expired reservation still reservable")
@@ -285,7 +285,7 @@ func TestImageCacheReserveBudgetAndLeaseExpiry(t *testing.T) {
 	if entries, total := imageCacheStats(cache); entries != 0 || total != 0 {
 		t.Fatalf("after lease expiry entries=%d total=%d, want 0/0", entries, total)
 	}
-	// Releasing an already expired lease is a no-op.
+	// 释放已过期的租约是无操作。
 	if cache.ReleaseImage(lease) || cache.CommitImage(lease) {
 		t.Fatal("expired lease still accepted commit/release")
 	}

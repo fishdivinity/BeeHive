@@ -7,14 +7,14 @@ import (
 	"testing"
 )
 
-func parseCSVMemory(t *testing.T, raw string) (*ImportData, error, uint64) {
+func parseCSVMemory(t *testing.T, raw string) (*ImportData, uint64, error) {
 	t.Helper()
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	data, err := ParseCSVTextChecked(raw)
 	runtime.ReadMemStats(&after)
-	return data, err, after.TotalAlloc - before.TotalAlloc
+	return data, after.TotalAlloc - before.TotalAlloc, err
 }
 
 func TestCSVAcceptsMaxDataRows(t *testing.T) {
@@ -47,7 +47,7 @@ func TestCSVRejectsRowsBeyondMaxDuringParse(t *testing.T) {
 
 func TestCSVRowLimitBoundsAllocation(t *testing.T) {
 	raw := "类型,金额\n" + strings.Repeat("支出,1\n", 300_000)
-	data, err, alloc := parseCSVMemory(t, raw)
+	data, alloc, err := parseCSVMemory(t, raw)
 	if !errors.Is(err, ErrCSVTooManyRows) {
 		t.Fatalf("err = %v want ErrCSVTooManyRows", err)
 	}
@@ -70,10 +70,10 @@ func TestCSVRejectsWideRowBeforeBuildingRow(t *testing.T) {
 		t.Fatalf("limit error = %#v ok=%v", limitErr, ok)
 	}
 
-	// A line of commas must hit the column bound after MaxCSVColumns fields,
-	// not materialize a million fields.
+	// 一行逗号必须在 MaxCSVColumns 个字段后触发列数上限，
+	// 而不能物化出一百万个字段。
 	commas := strings.Repeat(",", 2_000_000)
-	_, err, alloc := parseCSVMemory(t, commas)
+	_, alloc, err := parseCSVMemory(t, commas)
 	if !errors.Is(err, ErrCSVTooManyColumns) {
 		t.Fatalf("comma line err = %v want ErrCSVTooManyColumns", err)
 	}
@@ -89,7 +89,7 @@ func TestCSVRejectsOversizedFieldBeforeMaterializing(t *testing.T) {
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err, alloc := parseCSVMemory(t, raw)
+			_, alloc, err := parseCSVMemory(t, raw)
 			if !errors.Is(err, ErrCSVFieldTooLarge) {
 				t.Fatalf("err = %v want ErrCSVFieldTooLarge", err)
 			}
@@ -107,7 +107,7 @@ func TestCSVRejectsOversizedFieldBeforeMaterializing(t *testing.T) {
 func TestCSVRejectsOversizedRowBeforeMaterializing(t *testing.T) {
 	field := strings.Repeat("b", MaxCSVFieldBytes)
 	raw := strings.Repeat(field+",", 20) + "\n"
-	_, err, alloc := parseCSVMemory(t, raw)
+	_, alloc, err := parseCSVMemory(t, raw)
 	if !errors.Is(err, ErrCSVRecordTooLarge) {
 		t.Fatalf("err = %v want ErrCSVRecordTooLarge", err)
 	}
@@ -122,7 +122,7 @@ func TestCSVRejectsOversizedRowBeforeMaterializing(t *testing.T) {
 
 func TestCSVRejectsUnterminatedQuoteAtLimit(t *testing.T) {
 	raw := `"` + strings.Repeat("line\n", MaxCSVFieldBytes/5+100)
-	_, err, alloc := parseCSVMemory(t, raw)
+	_, alloc, err := parseCSVMemory(t, raw)
 	if !errors.Is(err, ErrCSVFieldTooLarge) {
 		t.Fatalf("err = %v want ErrCSVFieldTooLarge", err)
 	}

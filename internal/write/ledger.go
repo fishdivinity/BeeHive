@@ -52,8 +52,8 @@ func NormalizeLedgerName(raw any) (string, error) { return normalizeLedgerName(r
 // NormalizeLedgerCurrency 供 HTTP handler 在幂等查找前共享同一归一化规则。
 func NormalizeLedgerCurrency(raw any) string { return normalizeLedgerCurrency(raw) }
 
-// CreateLedger handles POST /write/ledgers. Creates the ledger owner membership
-// and emits one ledger entity change in the same transaction.
+// CreateLedger 处理 POST /write/ledgers。在同一事务中创建账本 owner
+// 成员关系，并发出一次 ledger 实体的变更。
 func (e *Engine) CreateLedger(ctx context.Context, sc Scope, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -160,7 +160,7 @@ func (e *Engine) CreateLedger(ctx context.Context, sc Scope, payload map[string]
 	return res.(*CommitMeta), nil
 }
 
-// UpdateLedgerMeta handles PATCH /write/ledgers/{id}/meta.
+// UpdateLedgerMeta 处理 PATCH /write/ledgers/{id}/meta。
 func (e *Engine) UpdateLedgerMeta(ctx context.Context, sc Scope, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -365,7 +365,7 @@ func recalcLedgerTransactionsTx(
 				&catID, &catName, &catKind, &accID, &accName, &fromID, &fromName,
 				&toID, &toName, &tagsCSV, &tagIDs, &attachments, &txIndex,
 				&createdBy, &editedBy, &exStats, &exBudget, &currencyCode, &nativeAmount); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return 0, &UnexpectedError{Err: err}
 			}
 			row := map[string]any{
@@ -407,10 +407,10 @@ func recalcLedgerTransactionsTx(
 			batchLastID = syncID
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return 0, &UnexpectedError{Err: err}
 		}
-		rows.Close()
+		_ = rows.Close()
 		for _, row := range batch {
 			item := txItemFromProjection(row)
 			oldCCItem, _ := item["currencyCode"].(string)
@@ -510,11 +510,8 @@ func (e *Engine) currentLedgerCurrency(ctx context.Context, userID, ledgerExtern
 	return value, true
 }
 
-// nameOrRaw lets Scan accept NULL into a NullString pointer.
-func nameOrRaw(dst *sql.NullString) any { return dst }
-
-// DeleteLedger handles DELETE /write/ledgers/{id}: tombstone + projection
-// truncate + member/attachment/history cleanup while retaining the ledger row.
+// DeleteLedger 处理 DELETE /write/ledgers/{id}：写入墓碑并清空投影，
+// 清理成员/附件/历史，同时保留 ledger 行。
 func (e *Engine) DeleteLedger(ctx context.Context, sc Scope) (*CommitMeta, error) {
 	var unlinkPaths []string
 	res, err := e.execute(ctx, execRequest{
@@ -533,7 +530,7 @@ func (e *Engine) DeleteLedger(ctx context.Context, sc Scope) (*CommitMeta, error
 			for rows.Next() {
 				var p sql.NullString
 				if err := rows.Scan(&p); err != nil {
-					rows.Close()
+					_ = rows.Close()
 					return nil, &UnexpectedError{Err: err}
 				}
 				if p.Valid && strings.TrimSpace(p.String) != "" {
@@ -541,10 +538,10 @@ func (e *Engine) DeleteLedger(ctx context.Context, sc Scope) (*CommitMeta, error
 				}
 			}
 			if err := rows.Err(); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, &UnexpectedError{Err: err}
 			}
-			rows.Close()
+			_ = rows.Close()
 			raw, err := emptyWirePayload()
 			if err != nil {
 				return nil, &UnexpectedError{Err: err}

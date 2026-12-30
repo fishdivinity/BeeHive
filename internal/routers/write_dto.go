@@ -20,7 +20,7 @@ import (
 
 type fieldSpec struct {
 	name       string
-	typ        string // str,int,float,bool,literal,tags,strlist,attachlist,batchitems,datetime
+	typ        string // 类型取值：str,int,float,bool,literal,tags,strlist,attachlist,batchitems,datetime
 	required   bool
 	hasDefault bool
 	def        any
@@ -365,9 +365,9 @@ func parseDTOBatchItems(raw json.RawMessage, field string, spec fieldSpec, allow
 	return out, nil
 }
 
-// decodeDTOSchema validates input against spec. mode "full" mirrors
-// model_dump(mode="json") (all defaults included); mode "unset" mirrors
-// model_dump(mode="json", exclude_unset=True) (only supplied keys).
+// decodeDTOSchema 按 spec 校验输入。mode "full" 镜像
+// model_dump(mode="json")（包含所有默认值）；mode "unset" 镜像
+// model_dump(mode="json", exclude_unset=True)（仅包含已提供的键）。
 func decodeDTOSchema(body map[string]json.RawMessage, fields []fieldSpec, mode string) (map[string]any, *httpx.APIError) {
 	full := mode == "full"
 	out := make(map[string]any, len(fields))

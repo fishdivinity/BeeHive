@@ -65,7 +65,7 @@ func scheduleNextRunAt(t *testing.T, env *backupTestEnv, id int64) *time.Time {
 func countScheduleRuns(t *testing.T, env *backupTestEnv, scheduleID int64) int {
 	t.Helper()
 	var n int
-	if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM backup_runs WHERE schedule_id = ?`, scheduleID).Scan(&n); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM backup_runs WHERE schedule_id = ?`, scheduleID).Scan(&n); err != nil {
 		t.Fatalf("count runs: %v", err)
 	}
 	return n

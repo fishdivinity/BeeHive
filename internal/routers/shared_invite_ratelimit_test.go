@@ -2,6 +2,7 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,7 +20,7 @@ func sharedInviteRequest(
 	t *testing.T, env *sharedTestEnv, token, remoteIP, method, path string,
 ) (int, http.Header, map[string]any, []byte) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
 	req.RemoteAddr = remoteIP + ":43210"
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -28,7 +29,7 @@ func sharedInviteRequest(
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)

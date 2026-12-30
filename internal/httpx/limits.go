@@ -24,17 +24,28 @@ const (
 	// DefaultMaxHeaderCount 是单个请求的头部条数上限。
 	DefaultMaxHeaderCount = 100
 
-	DefaultReadTimeout         = 60 * time.Second
-	DefaultWriteTimeout        = 120 * time.Second
-	DefaultIdleTimeout         = 60 * time.Second
-	DefaultUploadReadTimeout   = 10 * time.Minute
-	DefaultStreamWriteTimeout  = 30 * time.Minute
+	// DefaultReadTimeout 是普通请求的默认读超时。
+	DefaultReadTimeout = 60 * time.Second
+	// DefaultWriteTimeout 是普通响应的默认写超时。
+	DefaultWriteTimeout = 120 * time.Second
+	// DefaultIdleTimeout 是空闲连接的默认超时。
+	DefaultIdleTimeout = 60 * time.Second
+	// DefaultUploadReadTimeout 是上传请求的默认读超时。
+	DefaultUploadReadTimeout = 10 * time.Minute
+	// DefaultStreamWriteTimeout 是流式响应的默认写超时。
+	DefaultStreamWriteTimeout = 30 * time.Minute
+	// DefaultAttachmentUploadMax 是附件上传的默认字节上限。
 	DefaultAttachmentUploadMax = 64 << 20
-	DefaultBackupUploadMax     = 64 << 20
-	DefaultImportUploadMax     = 10 << 20
-	DefaultAvatarUploadMax     = 1 << 20
-	DefaultAIImageUploadMax    = 5 << 20
-	DefaultMCPServiceMax       = 96 << 20
+	// DefaultBackupUploadMax 是备份上传的默认字节上限。
+	DefaultBackupUploadMax = 64 << 20
+	// DefaultImportUploadMax 是导入上传的默认字节上限。
+	DefaultImportUploadMax = 10 << 20
+	// DefaultAvatarUploadMax 是头像上传的默认字节上限。
+	DefaultAvatarUploadMax = 1 << 20
+	// DefaultAIImageUploadMax 是 AI 图片上传的默认字节上限。
+	DefaultAIImageUploadMax = 5 << 20
+	// DefaultMCPServiceMax 是 MCP 服务请求体的默认字节上限。
+	DefaultMCPServiceMax = 96 << 20
 	// SyncPushBodyLimit 是 legacy 兼容窗口结束后 POST /sync/push 的目标请求体
 	// 预算基线：4.1.0+ App 按 500 条分批，含 note、tags、附件元数据的富载荷
 	// 批次会超过默认 1MiB；8MiB 约为每条变更 16KiB。

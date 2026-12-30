@@ -17,11 +17,11 @@ import (
 
 func (e *backupTestEnv) auditRows(action string) []map[string]any {
 	e.t.Helper()
-	rows, err := e.st.DB().Query(`SELECT user_id, action, metadata_json FROM audit_logs WHERE action = ? ORDER BY id ASC`, action)
+	rows, err := e.st.DB().QueryContext(context.Background(), `SELECT user_id, action, metadata_json FROM audit_logs WHERE action = ? ORDER BY id ASC`, action)
 	if err != nil {
 		e.t.Fatalf("audit rows: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []map[string]any{}
 	for rows.Next() {
 		var userID, act, meta string
@@ -49,7 +49,7 @@ func TestServiceRemoteLifecycle(t *testing.T) {
 	_, err = env.svc.CreateRemote(ctx, "u1", RemoteCreateInput{Name: "x", BackendType: "s3", Config: map[string]string{"bucket": "b"}, Encrypted: true})
 	mustAPIStatus(t, err, 400, "age_passphrase is required when encrypted=True")
 	var rowCount int
-	if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM backup_remotes`).Scan(&rowCount); err != nil || rowCount != 0 {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM backup_remotes`).Scan(&rowCount); err != nil || rowCount != 0 {
 		t.Fatalf("invalid attempts inserted rows: count=%d err=%v", rowCount, err)
 	}
 	env.fake.rewrites = 0
@@ -85,7 +85,7 @@ func TestServiceRemoteLifecycle(t *testing.T) {
 	}
 	// DB 明文存储 secrets，含 age passphrase（trim 后）。
 	var storedSummary string
-	if err := env.st.DB().QueryRow(`SELECT config_summary FROM backup_remotes WHERE id=?`, firstRemote.ID).Scan(&storedSummary); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT config_summary FROM backup_remotes WHERE id=?`, firstRemote.ID).Scan(&storedSummary); err != nil {
 		t.Fatal(err)
 	}
 	var stored map[string]any
@@ -157,7 +157,7 @@ func TestServiceRemoteLifecycle(t *testing.T) {
 	}
 
 	// reveal：敏感字段回填明文；age_passphrase 单列；混淆历史值 reveal 后返回明文。
-	if _, err := env.st.DB().Exec(`UPDATE backup_remotes SET encrypted=1, config_summary=? WHERE id=?`,
+	if _, err := env.st.DB().ExecContext(context.Background(), `UPDATE backup_remotes SET encrypted=1, config_summary=? WHERE id=?`,
 		`{"provider":"Cloudflare","bucket":"bkt","secret_access_key":"******","_secrets":{"secret_access_key":"SECRET","age_passphrase":"new age"}}`, firstRemote.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestServiceRemoteLifecycle(t *testing.T) {
 	}
 	var lastOK sql.NullInt64
 	var lastErr, lastAt sql.NullString
-	if err := env.st.DB().QueryRow(`SELECT last_test_at, last_test_ok, last_test_error FROM backup_remotes WHERE id=?`, firstRemote.ID).
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT last_test_at, last_test_ok, last_test_error FROM backup_remotes WHERE id=?`, firstRemote.ID).
 		Scan(&lastAt, &lastOK, &lastErr); err != nil {
 		t.Fatal(err)
 	}

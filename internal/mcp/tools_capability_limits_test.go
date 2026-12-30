@@ -46,8 +46,8 @@ func capabilityAvatarURL(t *testing.T, env *testEnv) string {
 	return url
 }
 
-// TestListLedgerMembersAvatarUsesConfiguredPrefix verifies the member avatar URL
-// follows API_PREFIX and falls back to /api/v1 when no config is injected.
+// TestListLedgerMembersAvatarUsesConfiguredPrefix 验证成员头像 URL
+// 跟随 API_PREFIX，并在未注入配置时回退到 /api/v1。
 func TestListLedgerMembersAvatarUsesConfiguredPrefix(t *testing.T) {
 	custom := stateRetentionRegisterHandlers(t, newProtocolEnv(t, func(opts *Options) {
 		opts.Config = &config.Config{APIPrefix: "/custom"}

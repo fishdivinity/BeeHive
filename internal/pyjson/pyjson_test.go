@@ -710,7 +710,7 @@ func TestStructEncoding(t *testing.T) {
 
 	type tags struct {
 		Skip      string          `json:"-"`
-		Dash      string          `json:"-,"`
+		Dash      string          `json:"-,"` //nolint:staticcheck // "-," 是 encoding/json 指定字段名 "-" 的合法写法，保留该兼容性用例
 		OmitEmpty string          `json:"empty,omitempty"`
 		OmitZero  int             `json:"zero,omitzero"`
 		NilSlice  []string        `json:"nilSlice"`

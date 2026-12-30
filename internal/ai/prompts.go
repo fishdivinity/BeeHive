@@ -188,11 +188,11 @@ func pythonFormat(tmpl string, values map[string]string) (string, error) {
 				j++
 			}
 			if j >= len(runes) {
-				return "", fmt.Errorf("Single '{' encountered in format string")
+				return "", fmt.Errorf("single '{' encountered in format string")
 			}
 			field := string(runes[i+1 : j])
 			if field == "" {
-				return "", fmt.Errorf("Replacement index 0 out of range for positional args tuple")
+				return "", fmt.Errorf("replacement index 0 out of range for positional args tuple")
 			}
 			val, ok := values[field]
 			if !ok {
@@ -206,7 +206,7 @@ func pythonFormat(tmpl string, values map[string]string) (string, error) {
 				i++
 				continue
 			}
-			return "", fmt.Errorf("Single '}' encountered in format string")
+			return "", fmt.Errorf("single '}' encountered in format string")
 		default:
 			b.WriteRune(runes[i])
 		}

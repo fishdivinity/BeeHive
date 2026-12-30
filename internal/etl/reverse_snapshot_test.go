@@ -67,7 +67,7 @@ func TestReverseExportUsesSingleSourceSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pyDB.Close()
+	defer func() { _ = pyDB.Close() }()
 	var exportedUsers int
 	if err := pyDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&exportedUsers); err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestReverseExportUsesSingleSourceSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer check.Close()
+	defer func() { _ = check.Close() }()
 	var sourceUsers int
 	if err := check.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&sourceUsers); err != nil {
 		t.Fatal(err)

@@ -44,7 +44,7 @@ func TestPasslibBase64(t *testing.T) {
 }
 
 func TestVerifyPasswordPasslibVectors(t *testing.T) {
-	// Generated with Python 3.13 + passlib 1.7.4:
+	// 由 Python 3.13 + passlib 1.7.4 生成：
 	// pbkdf2_sha256.using(rounds=..., salt=...).hash(password)
 	vectors := []struct {
 		name     string
@@ -167,7 +167,7 @@ func TestHashPassword(t *testing.T) {
 }
 
 func TestPBKDF2SHA256Vectors(t *testing.T) {
-	// Python 3.13 hashlib.pbkdf2_hmac('sha256', b'password', b'salt', rounds, 32).
+	// 由 Python 3.13 的 hashlib.pbkdf2_hmac('sha256', b'password', b'salt', rounds, 32) 计算。
 	tests := []struct {
 		rounds int
 		want   string

@@ -61,7 +61,7 @@ func ListUnusedRecoveryCodesTx(ctx context.Context, tx *sql.Tx, userID string) (
 	if err != nil {
 		return nil, fmt.Errorf("读取恢复码：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []RecoveryCode
 	for rows.Next() {
 		var (
@@ -177,7 +177,7 @@ func (s *Store) ListPATs(ctx context.Context, userID string) ([]PersonalAccessTo
 	if err != nil {
 		return nil, fmt.Errorf("列 PAT：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []PersonalAccessToken
 	for rows.Next() {
 		pat, err := scanPAT(rows)

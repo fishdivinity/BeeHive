@@ -28,6 +28,7 @@ type itemOutcome struct {
 	sharedEvent   *SharedResourceEvent
 }
 
+// Push 校验并顺序应用一批同步变更，按 scope 写入账本或用户投影。
 func (e *Engine) Push(ctx context.Context, userID string, req PushRequest) (*PushResponse, error) {
 	if err := validatePushRequest(req); err != nil {
 		return nil, err

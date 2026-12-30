@@ -39,7 +39,7 @@ func writeIndex(t *testing.T, path string, spec indexSpec) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE chunks (
+	if _, err := db.ExecContext(context.Background(), `CREATE TABLE chunks (
 		id INTEGER PRIMARY KEY, content TEXT NOT NULL, doc_path TEXT NOT NULL,
 		doc_title TEXT, section TEXT, url TEXT, vector BLOB NOT NULL);
 		CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);`); err != nil {
@@ -64,7 +64,7 @@ func writeIndex(t *testing.T, path string, spec indexSpec) []byte {
 		binary.LittleEndian.PutUint32(vec[i*4:], math.Float32bits(1.0))
 	}
 	for i := 1; i <= chunks; i++ {
-		if _, err := db.Exec(`INSERT INTO chunks VALUES (?, ?, 'doc/path.md', 'title', 'section', 'https://example.test', ?)`,
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks VALUES (?, ?, 'doc/path.md', 'title', 'section', 'https://example.test', ?)`,
 			i, fmt.Sprintf("%s chunk %d", spec.content, i), vec); err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func writeIndex(t *testing.T, path string, spec indexSpec) []byte {
 			if row[1] == "" && row[0] == "embedding_model" {
 				continue
 			}
-			if _, err := db.Exec(`INSERT INTO meta VALUES (?, ?)`, row[0], row[1]); err != nil {
+			if _, err := db.ExecContext(context.Background(), `INSERT INTO meta VALUES (?, ?)`, row[0], row[1]); err != nil {
 				t.Fatal(err)
 			}
 		}

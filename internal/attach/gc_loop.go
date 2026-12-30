@@ -96,8 +96,8 @@ func WithGCLoopRunner(run func(ctx context.Context, st *store.Store, now time.Ti
 // WithGCLoopStorageRoot 注入到期 GC 的附件存储根；到期行的物理 unlink 只允许落在根内。
 func WithGCLoopStorageRoot(root string) GCLoopOption {
 	return func(g *GCLoop) {
-		// An explicitly supplied option opts into root containment; an empty
-		// configured directory resolves to the same default as attachment storage.
+		// 显式传入该选项即启用根包含性检查；配置目录为空时
+		// 解析为与附件存储相同的默认目录。
 		g.storageRoot = ResolveStorageRoot(root)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
+// Pull 按游标增量返回调用方可访问的变更、账本信息与冲突样本。
 func (e *Engine) Pull(ctx context.Context, req PullRequest) (*PullResponse, error) {
 	limit := req.Limit
 	if limit == 0 {
@@ -96,16 +97,16 @@ func (e *Engine) Pull(ctx context.Context, req PullRequest) (*PullResponse, erro
 			if err := rows.Scan(
 				&r.seq, &r.scope, &r.scopeKey, &r.ledgerID, &r.userID, &r.entityType,
 				&r.entitySyncID, &r.action, &r.payload, &r.updatedAt, &r.device, &r.externalID); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return fmt.Errorf("扫描变更：%w", err)
 			}
 			collected = append(collected, r)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
-		rows.Close()
+		_ = rows.Close()
 		hasMore := len(collected) > limit
 		if hasMore {
 			collected = collected[:limit]

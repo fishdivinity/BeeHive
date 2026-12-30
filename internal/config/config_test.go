@@ -2,9 +2,18 @@ package config
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestAssignRejectsUnsupportedKind(t *testing.T) {
+	var target complex128
+	err := assign(reflect.ValueOf(&target).Elem(), "1+2i")
+	if err == nil || !strings.Contains(err.Error(), "不支持的类型 complex128") {
+		t.Fatalf("assign(complex128) error = %v, want 不支持的类型 complex128", err)
+	}
+}
 
 func TestValidateRejectsForbiddenExchangeRateUpstream(t *testing.T) {
 	for _, appEnv := range []string{"development", "production"} {

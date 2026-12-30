@@ -46,8 +46,8 @@ func makeAIIndexBytes(t *testing.T, chunks []aiIndexChunk) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE chunks (
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(context.Background(), `CREATE TABLE chunks (
 		id INTEGER PRIMARY KEY, content TEXT NOT NULL, doc_path TEXT NOT NULL,
 		doc_title TEXT, section TEXT, url TEXT, vector BLOB NOT NULL);
 		CREATE VIRTUAL TABLE chunks_fts USING fts5(content, doc_title, section, tokenize='trigram');
@@ -59,16 +59,16 @@ func makeAIIndexBytes(t *testing.T, chunks []aiIndexChunk) []byte {
 		for i, f := range c.vector {
 			binary.LittleEndian.PutUint32(vec[i*4:], math.Float32bits(f))
 		}
-		if _, err := db.Exec(`INSERT INTO chunks (id, content, doc_path, doc_title, section, url, vector) VALUES (?,?,?,?,?,?,?)`,
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks (id, content, doc_path, doc_title, section, url, vector) VALUES (?,?,?,?,?,?,?)`,
 			c.id, c.content, c.path, c.title, c.section, c.url, vec); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(`INSERT INTO chunks_fts(rowid, content, doc_title, section) VALUES (?,?,?,?)`,
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks_fts(rowid, content, doc_title, section) VALUES (?,?,?,?)`,
 			c.id, c.content, c.title, c.section); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO meta VALUES ('dim','2'),('embedding_model','test-model'),('build_time','2026-01-01T00:00:00Z')`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO meta VALUES ('dim','2'),('embedding_model','test-model'),('build_time','2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -248,7 +248,7 @@ func (e *aiTestEnv) setAIConfig(userID string, content map[string]any) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if _, err := e.store.DB().Exec(`INSERT INTO user_profiles (user_id, ai_config_json, updated_at)
+	if _, err := e.store.DB().ExecContext(context.Background(), `INSERT INTO user_profiles (user_id, ai_config_json, updated_at)
 		VALUES (?, ?, '2026-01-01 00:00:00.000000')
 		ON CONFLICT(user_id) DO UPDATE SET ai_config_json = excluded.ai_config_json`, userID, string(raw)); err != nil {
 		e.t.Fatalf("set ai config: %v", err)
@@ -277,7 +277,7 @@ func aiConfigFor(baseURL string, extra map[string]any) map[string]any {
 	return cfg
 }
 
-// ---- fake AI upstream ----
+// ---- 模拟 AI 上游 ----
 
 type fakeAIRecord struct {
 	Method      string
@@ -477,7 +477,7 @@ func TestAIStatusScopeMatrixAndSharedRAG(t *testing.T) {
 		t.Fatalf("bad bool = %d %s", bad.status, bad.body)
 	}
 	// Admin 共享同一 ragdocs 实例：状态一致；admin refresh 后 AI 状态同步变化。
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, userID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_admin = 1 WHERE id = ?`, userID); err != nil {
 		t.Fatal(err)
 	}
 	opsToken := env.tokenFor(userID, []string{"ops_write"}, "web")
@@ -562,8 +562,7 @@ func TestAIStatusScopeMatrixAndSharedRAG(t *testing.T) {
 }
 
 func TestAIAskFlowAndValidation(t *testing.T) {
-	var fake *fakeAIServer
-	fake = newFakeAIServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+	fake := newFakeAIServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
 		switch r.URL.Path {
 		case "/embeddings":
 			var payload map[string]any
@@ -753,11 +752,11 @@ func TestAIParseTxImageFlow(t *testing.T) {
 	token, userID := env.register("ai-image@example.com", "web")
 	env.createLedger(token, "AI_IMG", "AI Image", "USD")
 	// 种子分类/账户：ParentOnly 有子 Lunch（父类不可选），Cash USD 可见，HiddenAcct 隐藏。
-	if _, err := env.store.DB().Exec(`INSERT INTO user_category_projection (user_id, sync_id, name, kind, parent_name) VALUES
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO user_category_projection (user_id, sync_id, name, kind, parent_name) VALUES
 		(?, 'cat_p', 'ParentOnly', 'expense', NULL), (?, 'cat_c', 'Lunch', 'expense', 'ParentOnly')`, userID, userID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.DB().Exec(`INSERT INTO user_account_projection (user_id, sync_id, name, currency, initial_balance, hidden) VALUES
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO user_account_projection (user_id, sync_id, name, currency, initial_balance, hidden) VALUES
 		(?, 'acc_1', 'Cash', 'usd', 0, 0), (?, 'acc_2', 'HiddenAcct', 'CNY', 0, 1)`, userID, userID); err != nil {
 		t.Fatal(err)
 	}
@@ -934,7 +933,7 @@ func TestAIParseTxImageFlow(t *testing.T) {
 		parseBody["raw"] != strings.Repeat("x", 1000) {
 		t.Fatalf("parse failed body rawlen=%d detail=%v", len(parseBody["raw"].(string)), parseBody["detail"])
 	}
-	// 502 AI_PROVIDER_ERROR。
+	// 期望 502 与 AI_PROVIDER_ERROR。
 	fake.setHandler(func(w http.ResponseWriter, r *http.Request, body []byte) {
 		http.Error(w, "provider down", http.StatusInternalServerError)
 	})
@@ -1381,7 +1380,7 @@ func TestAIAskHoldsCallLeaseUntilStreamCompletes(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask",
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/ai/ask",
 			strings.NewReader(`{"query":"编辑交易","locale":"zh"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)

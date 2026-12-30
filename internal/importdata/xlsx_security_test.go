@@ -121,9 +121,9 @@ func buildZipWithBigEntries(t *testing.T, files map[string]string, big map[strin
 }
 
 func TestXLSXRejectsHugeSparseCoordinates(t *testing.T) {
-	// A single far-away cell must be rejected during parsing, before any dense
-	// sheet materialization. A1 + XFD1048576 would otherwise describe
-	// 16384 x 1048576 cells.
+	// 单个远离起点的单元格必须在解析阶段被拒绝，
+	// 不能先做稠密 sheet 物化；否则 A1 + XFD1048576 会描述
+	// 16384 x 1048576 个单元格。
 	sheet := xlsxSheet(`<row r="1"><c r="A1" t="inlineStr"><is><t>header</t></is></c></row>` +
 		`<row r="1048576"><c r="XFD1048576" t="inlineStr"><is><t>far</t></is></c></row>`)
 	if _, err := ParseExcelBytes(buildZipWithSizedEntries(t, minimalXLSXFiles(sheet), nil)); err == nil {
@@ -144,8 +144,8 @@ func TestXLSXRejectsHugeSparseCoordinates(t *testing.T) {
 }
 
 func TestXLSXRejectsDenseSheetOverCellBudget(t *testing.T) {
-	// Both coordinates are individually valid, but spanning them would
-	// materialize more cells than the sheet budget allows.
+	// 两个坐标各自合法，但把它们之间的范围展开后
+	// 会物化出超过 sheet 预算的单元格。
 	overRow := MaxXLSXCells/MaxXLSXColumns + 2
 	farCol := excelColumnName(MaxXLSXColumns - 1)
 	rows := `<row r="1"><c r="A1"><v>1</v></c></row>` +
@@ -156,8 +156,8 @@ func TestXLSXRejectsDenseSheetOverCellBudget(t *testing.T) {
 }
 
 func TestXLSXRejectsOversizedEntryBeforeReading(t *testing.T) {
-	// A valid sheet with one huge inline string: without the entry bound the
-	// parser would materialize the whole value.
+	// 一个合法 sheet 内有一个巨大的内联字符串；没有条目上限时，
+	// 解析器会物化整个值。
 	payload := buildZipWithBigEntries(t, minimalXLSXFiles(""), map[string]bigZipEntry{
 		"xl/worksheets/sheet1.xml": {
 			prefix:   `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>`,
@@ -180,8 +180,8 @@ func TestXLSXRejectsOversizedEntryBeforeReading(t *testing.T) {
 }
 
 func TestXLSXRejectsTotalExpansionBeforeReading(t *testing.T) {
-	// Three individually valid entries under the per-entry bound, but together
-	// above the total bound (45 MiB each, 128 MiB total).
+	// 三个各自合法且未超单条目上限的条目，合计后
+	// 超出总量上限（每个 45 MiB，总计 128 MiB）。
 	const perEntry = 45 << 20
 	if perEntry >= MaxXLSXEntryBytes || 3*perEntry <= MaxXLSXTotalBytes {
 		t.Fatal("test fixture sizes must respect the per-entry bound and exceed the total bound")

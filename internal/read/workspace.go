@@ -43,6 +43,7 @@ func loadUserEmailTx(ctx context.Context, tx *sql.Tx, userID string) (*string, e
 	return nullableString(email), nil
 }
 
+// WorkspaceAnalytics 聚合当前用户可见账本的分析数据。
 func (s *Service) WorkspaceAnalytics(
 	ctx context.Context, userID string, filter AnalyticsFilter,
 ) (WorkspaceAnalyticsOut, error) {
@@ -151,6 +152,7 @@ func (s *Service) WorkspaceAnalytics(
 	return out, nil
 }
 
+// WorkspaceAccounts 返回可见账本中的账户及交易统计。
 func (s *Service) WorkspaceAccounts(
 	ctx context.Context, userID string, filter WorkspaceListFilter,
 ) ([]WorkspaceAccountOut, error) {
@@ -333,6 +335,7 @@ func normalizeCategoryKind(kind string) string {
 	}
 }
 
+// WorkspaceCategories 返回可见账本中的分类及交易数。
 func (s *Service) WorkspaceCategories(
 	ctx context.Context, userID string, filter WorkspaceListFilter,
 ) ([]WorkspaceCategoryOut, error) {
@@ -485,6 +488,7 @@ func (s *Service) WorkspaceCategories(
 	return out, nil
 }
 
+// WorkspaceTags 返回可见账本中的标签及交易统计。
 func (s *Service) WorkspaceTags(
 	ctx context.Context, userID string, filter WorkspaceListFilter,
 ) ([]WorkspaceTagOut, error) {
@@ -620,6 +624,7 @@ func (s *Service) WorkspaceTags(
 	return out, nil
 }
 
+// WorkspaceLedgerCounts 返回可见账本的交易数量与活跃天数。
 func (s *Service) WorkspaceLedgerCounts(
 	ctx context.Context, userID string, filter LedgerCountsFilter,
 ) (WorkspaceLedgerCountsOut, error) {
@@ -700,6 +705,7 @@ func (s *Service) WorkspaceLedgerCounts(
 	return out, nil
 }
 
+// NetWorthHistory 返回可见账本中账户的净值历史。
 func (s *Service) NetWorthHistory(
 	ctx context.Context, userID string, filter NetWorthFilter,
 ) (NetWorthHistoryOut, error) {

@@ -10,19 +10,28 @@ import (
 )
 
 const (
+	// ScopeMonth 表示按月范围聚合。
 	ScopeMonth = "month"
-	ScopeYear  = "year"
-	ScopeAll   = "all"
+	// ScopeYear 表示按年范围聚合。
+	ScopeYear = "year"
+	// ScopeAll 表示全部时间范围。
+	ScopeAll = "all"
 
+	// MetricExpense 表示支出指标。
 	MetricExpense = "expense"
-	MetricIncome  = "income"
+	// MetricIncome 表示收入指标。
+	MetricIncome = "income"
+	// MetricBalance 表示收支结余指标。
 	MetricBalance = "balance"
 )
 
 var (
-	ErrInvalidAnalyticsPeriod = errors.New("Invalid analytics period")
-	ErrInvalidAnalyticsScope  = errors.New("Invalid analytics scope")
-	ErrInvalidAnalyticsMetric = errors.New("Invalid analytics metric")
+	// ErrInvalidAnalyticsPeriod 表示分析查询的周期不合法。
+	ErrInvalidAnalyticsPeriod = errors.New("Invalid analytics period") //nolint:staticcheck // 错误文案与上游/契约保持一致
+	// ErrInvalidAnalyticsScope 表示分析查询的范围不合法。
+	ErrInvalidAnalyticsScope = errors.New("Invalid analytics scope") //nolint:staticcheck // 错误文案与上游/契约保持一致
+	// ErrInvalidAnalyticsMetric 表示分析查询的指标不合法。
+	ErrInvalidAnalyticsMetric = errors.New("Invalid analytics metric") //nolint:staticcheck // 错误文案与上游/契约保持一致
 )
 
 // Transaction 是聚合层需要的交易投影切片。Amount 是账本内原始金额，
@@ -44,6 +53,7 @@ type Transaction struct {
 	CurrencyCode      string
 }
 
+// EffectiveAmount 返回统计金额：优先原始币种金额，否则使用账本金额。
 func (t Transaction) EffectiveAmount() float64 {
 	if t.NativeAmount != nil {
 		return *t.NativeAmount
@@ -51,6 +61,7 @@ func (t Transaction) EffectiveAmount() float64 {
 	return t.Amount
 }
 
+// WorkspaceAnalyticsOut 是工作区分析的聚合结果。
 type WorkspaceAnalyticsOut struct {
 	Summary       WorkspaceAnalyticsSummaryOut        `json:"summary"`
 	Series        []WorkspaceAnalyticsSeriesItemOut   `json:"series"`
@@ -59,6 +70,7 @@ type WorkspaceAnalyticsOut struct {
 	Range         WorkspaceAnalyticsRangeOut          `json:"range"`
 }
 
+// WorkspaceAnalyticsSummaryOut 是工作区分析的区间汇总。
 type WorkspaceAnalyticsSummaryOut struct {
 	TransactionCount int     `json:"transaction_count"`
 	IncomeTotal      float64 `json:"income_total"`
@@ -69,6 +81,7 @@ type WorkspaceAnalyticsSummaryOut struct {
 	LastTxAt         *string `json:"last_tx_at"`
 }
 
+// WorkspaceAnalyticsSeriesItemOut 是分析时间序列的一个分桶。
 type WorkspaceAnalyticsSeriesItemOut struct {
 	Bucket  string  `json:"bucket"`
 	Expense float64 `json:"expense"`
@@ -76,12 +89,14 @@ type WorkspaceAnalyticsSeriesItemOut struct {
 	Balance float64 `json:"balance"`
 }
 
+// WorkspaceAnalyticsCategoryRankOut 是分类排行项。
 type WorkspaceAnalyticsCategoryRankOut struct {
 	CategoryName string  `json:"category_name"`
 	Total        float64 `json:"total"`
 	TxCount      int     `json:"tx_count"`
 }
 
+// WorkspaceAnalyticsAnomalyAttributionOut 是异常月份中单个分类的偏离贡献。
 type WorkspaceAnalyticsAnomalyAttributionOut struct {
 	CategoryName string   `json:"category_name"`
 	Amount       float64  `json:"amount"`
@@ -89,6 +104,7 @@ type WorkspaceAnalyticsAnomalyAttributionOut struct {
 	Multiplier   *float64 `json:"multiplier"`
 }
 
+// WorkspaceAnalyticsAnomalyMonthOut 是支出异常月份及其基线偏差。
 type WorkspaceAnalyticsAnomalyMonthOut struct {
 	Bucket          string                                    `json:"bucket"`
 	Expense         float64                                   `json:"expense"`
@@ -97,6 +113,7 @@ type WorkspaceAnalyticsAnomalyMonthOut struct {
 	TopAttributions []WorkspaceAnalyticsAnomalyAttributionOut `json:"top_attributions"`
 }
 
+// WorkspaceAnalyticsRangeOut 是分析查询实际采用的参数范围。
 type WorkspaceAnalyticsRangeOut struct {
 	Scope   string  `json:"scope"`
 	Metric  string  `json:"metric"`
@@ -105,11 +122,13 @@ type WorkspaceAnalyticsRangeOut struct {
 	EndAt   *string `json:"end_at"`
 }
 
+// NetWorthHistoryOut 是净值历史聚合结果。
 type NetWorthHistoryOut struct {
 	Series        []NetWorthHistorySeriesItemOut `json:"series"`
 	MultiCurrency bool                           `json:"multi_currency"`
 }
 
+// NetWorthHistorySeriesItemOut 是净值历史中的一个月份。
 type NetWorthHistorySeriesItemOut struct {
 	Bucket      string  `json:"bucket"`
 	NetWorth    float64 `json:"net_worth"`
@@ -117,11 +136,13 @@ type NetWorthHistorySeriesItemOut struct {
 	Liabilities float64 `json:"liabilities"`
 }
 
+// BudgetUsageItem 是单个预算的已用金额。
 type BudgetUsageItem struct {
 	BudgetID string  `json:"budget_id"`
 	Used     float64 `json:"used"`
 }
 
+// LedgerTotals 是账本级的交易汇总。
 type LedgerTotals struct {
 	TransactionCount int
 	IncomeTotal      float64
@@ -130,6 +151,7 @@ type LedgerTotals struct {
 	LatestHappenedAt *time.Time
 }
 
+// AccountStats 是单个账户的交易统计。
 type AccountStats struct {
 	Count   int
 	Income  float64
@@ -137,6 +159,7 @@ type AccountStats struct {
 	Balance float64
 }
 
+// TagStats 是单个标签的交易统计。
 type TagStats struct {
 	Count        int
 	ExpenseTotal float64

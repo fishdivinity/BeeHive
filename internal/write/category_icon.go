@@ -5,22 +5,6 @@ import (
 	"strings"
 )
 
-// flutterRenames 对齐上游 category_icon.FLUTTER_RENAMES。
-// resolve_icon_by_name 直接返回 Material Symbols ligature 名；该表保留用于与
-// Flutter 侧 Icons 名称对照，避免以后补映射时重新翻源码。
-var flutterRenames = map[string]string{
-	"boat":                "directions_boat",
-	"compass":             "explore",
-	"energy_savings_leaf": "eco",
-	"euro":                "euro_symbol",
-	"face_retouching":     "face",
-	"money":               "attach_money",
-	"oil_barrel":          "propane_tank",
-	"part_time":           "schedule",
-	"real_estate_agent":   "home_work",
-	"yen":                 "currency_yen",
-}
-
 // ResolveIconByName 按分类名字模糊匹配推导 Material 图标（上游
 // resolve_icon_by_name 的 1:1 移植）。顺序敏感：先匹配的关键词会抢先命中，
 // 不要按"更合理"重排（例如"家庭"先于"家"、"房贷"先于"住房"、"退款"归 savings）。

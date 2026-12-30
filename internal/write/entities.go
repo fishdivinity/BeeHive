@@ -30,7 +30,7 @@ func accountProjectionSpec() contract.MergeSpec  { return userEntitySpec("accoun
 func categoryProjectionSpec() contract.MergeSpec { return userEntitySpec("category") }
 func budgetProjectionSpec() contract.MergeSpec   { return ledgerEntitySpec("budget") }
 
-// loadSpecRows reads every projection row for a user- or ledger-scoped table.
+// loadSpecRows 读取用户级或账本级表的全部投影行。
 func loadSpecRows(ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, scopeKey string) ([]map[string]any, error) {
 	var out []map[string]any
 	err := querySpecRows(ctx, tx, spec, scopeKey, "", nil, func(row map[string]any) error {
@@ -64,7 +64,7 @@ func querySpecRows(
 	if err != nil {
 		return &UnexpectedError{Err: fmt.Errorf("读投影 %s：%w", spec.Table, err)}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -614,7 +614,7 @@ func snapshotOptionalBool(v any) bool {
 }
 
 // ============================================================================
-// Accounts
+// 账户
 // ============================================================================
 
 func applyAccountOptionalFields(account, payload map[string]any) {
@@ -721,8 +721,8 @@ func isLiabilityAccountType(accountType string) bool {
 	return accountType == "credit_card" || accountType == "loan"
 }
 
-// renameCascadeAccount refreshes denormalized names across all ledgers of the
-// user and returns affected transaction refs of the current ledger for re-emission.
+// renameCascadeAccount 刷新该用户所有账本中冗余存储的名称，并返回当前账本
+// 受影响的交易引用，供重新发射事件使用。
 func renameCascadeAccount(ctx context.Context, tx *sql.Tx, userID, ledgerID, accountID, oldName, newName string) ([]txRef, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT ledger_id, sync_id, user_id FROM read_tx_projection
@@ -738,16 +738,16 @@ func renameCascadeAccount(ctx context.Context, tx *sql.Tx, userID, ledgerID, acc
 	for rows.Next() {
 		var ref txRef
 		if err := rows.Scan(&ref.ledgerID, &ref.syncID, &ref.userID); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, &UnexpectedError{Err: err}
 		}
 		refs = append(refs, ref)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, &UnexpectedError{Err: err}
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, stmt := range []string{
 		`UPDATE read_tx_projection SET account_name = ?
 		 WHERE user_id = ? AND (account_sync_id = ? OR account_name = ?)`,
@@ -763,6 +763,7 @@ func renameCascadeAccount(ctx context.Context, tx *sql.Tx, userID, ledgerID, acc
 	return refs, nil
 }
 
+// CreateAccount 创建账户并返回提交元数据。
 func (e *Engine) CreateAccount(ctx context.Context, sc Scope, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -814,6 +815,7 @@ func (e *Engine) CreateAccount(ctx context.Context, sc Scope, payload map[string
 	return res.(*CommitMeta), nil
 }
 
+// UpdateAccount 更新账户并返回提交元数据。
 func (e *Engine) UpdateAccount(ctx context.Context, sc Scope, accountID string, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -888,6 +890,7 @@ func (e *Engine) UpdateAccount(ctx context.Context, sc Scope, accountID string, 
 	return res.(*CommitMeta), nil
 }
 
+// DeleteAccount 以墓碑记录删除账户并返回提交元数据。
 func (e *Engine) DeleteAccount(ctx context.Context, sc Scope, accountID string) (*CommitMeta, error) {
 	res, err := e.execute(ctx, execRequest{
 		scope:            sc,
@@ -946,7 +949,7 @@ func (e *Engine) DeleteAccount(ctx context.Context, sc Scope, accountID string) 
 }
 
 // ============================================================================
-// Categories
+// 分类
 // ============================================================================
 
 func categoryRowName(row map[string]any) string {
@@ -1113,16 +1116,16 @@ func renameCascadeCategoryTx(ctx context.Context, tx *sql.Tx, userID, ledgerID, 
 	for rows.Next() {
 		var ref txRef
 		if err := rows.Scan(&ref.ledgerID, &ref.syncID, &ref.userID); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, &UnexpectedError{Err: err}
 		}
 		refs = append(refs, ref)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, &UnexpectedError{Err: err}
 	}
-	rows.Close()
+	_ = rows.Close()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE read_tx_projection SET category_name = ?, category_kind = ?
 		WHERE user_id = ? AND (category_sync_id = ? OR (category_name = ? AND category_kind = ?))`,
@@ -1132,6 +1135,7 @@ func renameCascadeCategoryTx(ctx context.Context, tx *sql.Tx, userID, ledgerID, 
 	return refs, nil
 }
 
+// CreateCategory 创建分类并返回提交元数据。
 func (e *Engine) CreateCategory(ctx context.Context, sc Scope, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -1206,6 +1210,7 @@ func (e *Engine) CreateCategory(ctx context.Context, sc Scope, payload map[strin
 	return res.(*CommitMeta), nil
 }
 
+// UpdateCategory 更新分类并返回提交元数据。
 func (e *Engine) UpdateCategory(ctx context.Context, sc Scope, categoryID string, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -1353,6 +1358,7 @@ func (e *Engine) UpdateCategory(ctx context.Context, sc Scope, categoryID string
 	return res.(*CommitMeta), nil
 }
 
+// DeleteCategory 以墓碑记录删除分类并返回提交元数据。
 func (e *Engine) DeleteCategory(ctx context.Context, sc Scope, categoryID string) (*CommitMeta, error) {
 	res, err := e.execute(ctx, execRequest{
 		scope:            sc,
@@ -1411,7 +1417,7 @@ func (e *Engine) DeleteCategory(ctx context.Context, sc Scope, categoryID string
 }
 
 // ============================================================================
-// Budgets
+// 预算
 // ============================================================================
 
 func normalizeBudgetPeriod(v any) string {
@@ -1432,6 +1438,7 @@ func normalizeBudgetType(v any) string {
 	return "total"
 }
 
+// CreateBudget 创建预算并返回提交元数据。
 func (e *Engine) CreateBudget(ctx context.Context, sc Scope, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -1534,6 +1541,7 @@ func (e *Engine) CreateBudget(ctx context.Context, sc Scope, payload map[string]
 	return res.(*CommitMeta), nil
 }
 
+// UpdateBudget 更新预算并返回提交元数据。
 func (e *Engine) UpdateBudget(ctx context.Context, sc Scope, budgetID string, payload map[string]any) (*CommitMeta, error) {
 	if payload == nil {
 		payload = map[string]any{}
@@ -1606,6 +1614,7 @@ func (e *Engine) UpdateBudget(ctx context.Context, sc Scope, budgetID string, pa
 	return res.(*CommitMeta), nil
 }
 
+// DeleteBudget 以墓碑记录删除预算并返回提交元数据。
 func (e *Engine) DeleteBudget(ctx context.Context, sc Scope, budgetID string) (*CommitMeta, error) {
 	res, err := e.execute(ctx, execRequest{
 		scope:            sc,

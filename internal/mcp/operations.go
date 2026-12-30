@@ -226,7 +226,7 @@ func (s *Service) callWriteStep(ctx context.Context, userID string, step writeSt
 		formerMembers []string
 	)
 	if len(parts) == 2 && method == "POST" {
-		// POST /write/ledgers
+		// 处理 POST /write/ledgers
 		meta, err = engine.CreateLedger(ctx, scope, body)
 		entity, action = "ledger", "upsert"
 		if err == nil {
@@ -613,7 +613,7 @@ func (s *Service) executeOperation(ctx context.Context, row *storeMCPWriteOperat
 				status = "failed"
 			}
 			statusCode := 503
-			code := "Error"
+			var code string
 			if reqErr, ok := errors.AsType[*MCPRequestError](callErr); ok {
 				statusCode = reqErr.StatusCode
 				code = reqErr.ErrorCode
@@ -646,7 +646,7 @@ func (s *Service) executeOperation(ctx context.Context, row *storeMCPWriteOperat
 			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("Operation execution lease lost; query its status before retrying")
+			return nil, fmt.Errorf("operation execution lease lost; query its status before retrying")
 		}
 		current = &updated
 	}

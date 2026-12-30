@@ -23,6 +23,7 @@ type optionalInt struct {
 	Value int64
 }
 
+// UnmarshalJSON 解析可为 null 的 JSON 整数，并记录 Set/Null 状态。
 func (o *optionalInt) UnmarshalJSON(data []byte) error {
 	o.Set = true
 	trimmed := bytes.TrimSpace(data)

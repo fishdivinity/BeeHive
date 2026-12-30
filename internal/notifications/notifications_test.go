@@ -135,18 +135,30 @@ func TestNoticeIDMatchesPythonCompactJSON(t *testing.T) {
 		want string
 		args []any
 	}{
-		{"category_missing_parent:0c03f7bceb4845fd458a425e54bfb61e96c45d41c16e5b0eb61ce0a182a36da5",
-			[]any{"category_missing_parent", "u1", []any{[]any{"child", "用户的子分类", nil, "旧分类", nil}}}},
-		{"backup_schedule_issue:1f5fc8d11d7efef56bacb674c1c7ebcfb18e6796e2d625b202f225328243fb9f",
-			[]any{"backup_schedule_issue", "u1", int64(1), "2026-01-02T03:04:05+00:00"}},
-		{"device_sync_failure:9de1544d9c2574d9d48db43246ce487dee5b3d6369f57bc5786f532bbfd11817",
-			[]any{"device_sync_failure", "u1", "dev-1", []string{"inc-1", "inc-2"}}},
-		{"device_sync_failure:a07949446d360a9b902a1c8ed417d17bb14ec4b603799a297bb117269c037557",
-			[]any{"device_sync_failure", "inc-1"}},
-		{"category_missing_parent:8982add6469d9623af68faa42c18bbae63ce56865be1cd9ec853a30bed06c052",
-			[]any{"category_missing_parent", "u1", []any{[]any{"child", "含\"引号\\反斜杠\n换行", "parent", "父名", int64(7)}}}},
-		{"backup_schedule_issue:cca9990896a4df2f9f2be97e2ad2368168acc14f44eecd5b1a5a52dedff8e984",
-			[]any{"backup_schedule_issue", "u1", int64(1), "2026-01-02T03:04:05.120000+00:00"}},
+		{
+			"category_missing_parent:0c03f7bceb4845fd458a425e54bfb61e96c45d41c16e5b0eb61ce0a182a36da5",
+			[]any{"category_missing_parent", "u1", []any{[]any{"child", "用户的子分类", nil, "旧分类", nil}}},
+		},
+		{
+			"backup_schedule_issue:1f5fc8d11d7efef56bacb674c1c7ebcfb18e6796e2d625b202f225328243fb9f",
+			[]any{"backup_schedule_issue", "u1", int64(1), "2026-01-02T03:04:05+00:00"},
+		},
+		{
+			"device_sync_failure:9de1544d9c2574d9d48db43246ce487dee5b3d6369f57bc5786f532bbfd11817",
+			[]any{"device_sync_failure", "u1", "dev-1", []string{"inc-1", "inc-2"}},
+		},
+		{
+			"device_sync_failure:a07949446d360a9b902a1c8ed417d17bb14ec4b603799a297bb117269c037557",
+			[]any{"device_sync_failure", "inc-1"},
+		},
+		{
+			"category_missing_parent:8982add6469d9623af68faa42c18bbae63ce56865be1cd9ec853a30bed06c052",
+			[]any{"category_missing_parent", "u1", []any{[]any{"child", "含\"引号\\反斜杠\n换行", "parent", "父名", int64(7)}}},
+		},
+		{
+			"backup_schedule_issue:cca9990896a4df2f9f2be97e2ad2368168acc14f44eecd5b1a5a52dedff8e984",
+			[]any{"backup_schedule_issue", "u1", int64(1), "2026-01-02T03:04:05.120000+00:00"},
+		},
 	}
 	for _, tc := range cases {
 		got, err := noticeID(tc.args[0].(string), tc.args[1:]...)

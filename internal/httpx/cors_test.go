@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,13 +19,13 @@ func TestWriteErrorSetsHeadersAndCORSExposesRetryAfter(t *testing.T) {
 			WithHeader("Retry-After", "37")
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "/limited", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/limited", nil)
 	req.Header.Set("Origin", "https://web.example")
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("status = %d body=%s", resp.StatusCode, raw)
@@ -56,13 +57,13 @@ func TestCORSExposesRetryAfterOnlyForAllowedOrigin(t *testing.T) {
 	app.Use(CORS(CORSConfig{AllowedOrigins: []string{"https://web.example"}}))
 	app.Get("/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
 
-	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ping", nil)
 	req.Header.Set("Origin", "https://evil.example")
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if got := resp.Header.Get(HeaderExposeHeaders); got != "" {
 		t.Fatalf("disallowed origin got Expose-Headers %q", got)
 	}

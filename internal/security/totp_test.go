@@ -29,7 +29,7 @@ func TestGenerateTOTPSecret(t *testing.T) {
 }
 
 func TestTOTPCrossLanguageVectors(t *testing.T) {
-	// pyotp 2.12.5: pyotp.TOTP(secret).at(timestamp).
+	// pyotp 2.12.5 中对应：pyotp.TOTP(secret).at(timestamp)。
 	vectors := []struct {
 		secret string
 		unix   int64
@@ -40,7 +40,7 @@ func TestTOTPCrossLanguageVectors(t *testing.T) {
 		{"JBSWY3DPEHPK3PXP", 1111111109, "071271"},
 		{"JBSWY3DPEHPK3PXP", 1234567890, "742275"},
 		{"JBSWY3DPEHPK3PXP", 1600000000, "368941"},
-		// RFC 6238 SHA-1 secret (base32 of "12345678901234567890").
+		// RFC 6238 SHA-1 密钥（"12345678901234567890" 的 base32）。
 		{"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59, "287082"},
 		{"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 1111111109, "081804"},
 	}
@@ -94,7 +94,7 @@ func TestVerifyTOTPWindowAndNormalization(t *testing.T) {
 	if _, err := GenerateTOTPCodeAt("!!!", at); err == nil {
 		t.Error("GenerateTOTPCodeAt accepted invalid secret")
 	}
-	// Lowercase base32 is accepted by pyotp's casefold decoding.
+	// pyotp 的 casefold 解码接受小写 base32。
 	if got, err := GenerateTOTPCodeAt("jbswy3dpehpk3pxp", at); err != nil || got != code {
 		t.Errorf("lowercase secret code = (%q, %v), want %q", got, err, code)
 	}

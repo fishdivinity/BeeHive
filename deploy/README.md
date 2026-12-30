@@ -15,20 +15,17 @@
 
 ## 密钥与环境文件
 
-镜像默认 `APP_ENV=production`，必须提供至少 32 字节的 `JWT_SECRET`，否则拒绝启动。生成一次并在各部署方式间复用同一个值（文件权限 0600，不入仓库、不打进镜像）：
+镜像默认 `APP_ENV=production`。JWT 密钥只保存在数据目录的 `.jwt_secret` 文件（容器内 `/data/.jwt_secret`，权限 `0600`）：首次启动由程序生成 32 字节随机密钥并写入，之后直接读取该文件，不通过环境变量传入，也无需用户手工生成或记忆。文件头部带有“请勿手动编辑”的说明；请连同数据卷一起备份，重启或重建容器只要复用同一个 `/data` 卷就会继续使用原密钥。删除或替换该文件会使已签发会话以及已保存的 2FA 密钥失效。
 
-```bash
-printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > .beehive.env
-chmod 600 .beehive.env
-```
+从 BeeCount-Cloud 迁移时，如果源服务只通过强 `JWT_SECRET` 环境变量提供密钥、没有 `.jwt_secret`，可在首次启动 BeeHive 时临时传入该旧值：只有在 `.jwt_secret` 不存在或没有值时，程序才会把它一次性写入文件；文件存在后环境变量不再覆盖文件。BeeHive 自身的新部署不需要配置 `JWT_SECRET`。
+
+需要配置首个管理员或其他变量时，可另建 `.beehive.env`（权限 0600，不入仓库、不打进镜像）并通过 `--env-file` 传入；其中不需要也不建议写 `JWT_SECRET`。
 
 首个管理员可在同一份 `.beehive.env` 里加 `BOOTSTRAP_ADMIN_EMAIL` 与 `BOOTSTRAP_ADMIN_PASSWORD`（至少 6 个字符，建议强随机密码，权限 0600，勿提交）：服务仅在数据库没有任何用户时创建一次该管理员，已有任意账号时忽略且不改密码，完成首次登录改密后可从 env 移除。两者都不设置时，空库首次启动会自动创建 `owner@example.com`，随机 16 位密码写入容器 `/data/.initial_admin_password`（0600，日志不打印密码）；读取后请立即改密并删除该文件。只设置其中一个或值不合法（邮箱格式/密码长度按注册规则）时不会创建管理员，服务记录错误后继续启动。`docker run --env-file`、systemd `EnvironmentFile` 与 Quadlet `EnvironmentFile` 直接透传这些变量；Compose 样例已声明这两个可选变量。
 
-- Compose：`docker build -t beehive:latest .` 后执行 `docker compose --env-file .beehive.env -f deploy/docker-compose.yml up -d`。`--env-file` 提供 compose 里的 `${JWT_SECRET}`，`../web/dist` 相对 compose 文件解析。**版本库不包含 `web/dist`**：`docker compose config` 能通过（它不检查 bind 源是否存在），但 `up` 会因挂载源不存在而失败。二选一：
-  - 只 API：注释掉 `deploy/docker-compose.yml` 中 `type: bind` 开头的整个静态挂载项，再执行 `up`；不挂载时 `/app/static` 不存在，Go 关闭 SPA、仅提供 API。
-  - 有 Web 产物：先把通过 `check_web_artifact.py` 的产物放进仓库根 `web/dist`（含 `index.html` 与可见 AGPL §13 源码链接），再执行原命令。
-- 裸二进制 `beehive.service`：把文件放到 `~/.config/beehive/env`，取消单元里 `EnvironmentFile=%h/.config/beehive/env` 的注释；对外部署同时写入 `APP_ENV=production`。不设置 `APP_ENV` 时原生二进制的默认值是 `development`（允许占位密钥与通配来源），只适合本机开发。
-- Quadlet `beehive.container`：固定读取 `%h/.config/beehive/env`，文件必须存在；旧版 Podman（#17906 修复前）会把 `%h` 当相对路径并拼上单元目录，届时把该行改为绝对路径。
+- Compose：`docker build -t beehive:latest .` 后执行 `docker compose -f deploy/docker-compose.yml up -d`；命名卷 `beehive-data:/data` 必须保留，数据库、附件与 `.jwt_secret` 都在其中。镜像已内置 Web 控制台，无需挂载 `web/dist`；若配置引导管理员或其他可选变量，可加 `--env-file .beehive.env`。
+- 裸二进制 `beehive.service`：JWT 密钥自动保存在 `StateDirectory` 的 `.jwt_secret`，无需配置；需要设置 `APP_ENV=production`、`BOOTSTRAP_ADMIN_*` 等环境变量时，把文件放到 `~/.config/beehive/env`，取消单元里 `EnvironmentFile=%h/.config/beehive/env` 的注释（不要写 `JWT_SECRET`）。不设置 `APP_ENV` 时原生二进制的默认值是 `development`（允许占位密钥与通配来源），只适合本机开发。
+- Quadlet `beehive.container`：固定读取 `%h/.config/beehive/env`，文件必须存在，但可以留空；JWT 密钥自动保存在 `beehive-data.volume` 的 `.jwt_secret`，不走环境变量。旧版 Podman（#17906 修复前）会把 `%h` 当相对路径并拼上单元目录，届时把该行改为绝对路径。
 
 镜像的 `ENV` 已把 `DATA_DIR`、`DATABASE_URL`、附件/备份/恢复/RAG 缓存/rclone 配置与 `TMPDIR` 指到 `/data` 下；`/data` 一个卷即可全量备份。
 
@@ -54,7 +51,7 @@ podman build -t localhost/beehive:latest .
 
 mkdir -p ~/.config/containers/systemd ~/.config/beehive ~/.local/share/beehive/web
 cp deploy/beehive.container deploy/beehive-data.volume ~/.config/containers/systemd/
-# 写 ~/.config/beehive/env（0600，至少 JWT_SECRET）；按「Web 静态产物」准备目录，或注释掉单元里的静态挂载行
+# 写 ~/.config/beehive/env（0600，仅其他可选变量；JWT 密钥自动保存在数据卷）；按「Web 静态产物」准备目录，或注释掉单元里的静态挂载行
 systemctl --user daemon-reload
 systemctl --user start beehive.service
 systemctl --user status beehive.service
@@ -88,7 +85,9 @@ docker build \
 
 ## Web 控制台静态产物（`/app/static`）
 
-镜像不构建也不内置 Web 控制台。前端源码在 `third_party/BeeCount-Cloud/frontend/apps/web`（React + Vite + pnpm），版本库不包含 `web/dist`；部署前需另行构建或取得含 `index.html` 的产物目录。Compose 样例挂载仓库根的 `web/dist`（相对 compose 文件写作 `../web/dist`）；Quadlet 样例挂载 `~/.local/share/beehive/web`；裸二进制样例读取 `%h/.local/share/beehive/web`。挂载目录存在但缺少 `index.html` 时服务启动失败；compose 样例用 `create_host_path: false` 让源不存在时直接报错，而不是创建空目录。若完全不挂载（`WEB_STATIC_DIR` 路径不存在），Go 会关闭 SPA 回退路由、服务仍可启动，但不提供 Web 页面。
+Docker 镜像会拉取上游 BeeCount-Cloud 的固定 commit（`WEB_REPO` / `WEB_COMMIT` 构建参数），应用 `scripts/frontend/agpl-footer.patch` 后在构建阶段生成上游 Web 静态产物，并复制到 `/app/static`；镜像同时包含 `UPSTREAM-LICENSE`、`UPSTREAM-THIRD-PARTY-NOTICES.md`、`UPSTREAM-REVISION.txt` 与 `UPSTREAM-BUILD-PATCH.diff`。上游前端仍单独按 AGPL-3.0-only 声明，不纳入 BeeHive 自有/商业授权。版本库不包含 `web/dist`；`docker compose` 与 Quadlet 样例都不需要再挂载 `web/dist`。
+
+如需使用自备前端覆盖镜像内产物，设置 `WEB_STATIC_DIR` 并把它只读挂载到该目录（目录必须存在且含 `index.html`）；不覆盖时直接使用镜像内置产物。裸二进制样例仍读取 `%h/.local/share/beehive/web`，没有该目录时 Go 会关闭 SPA 回退路由、仅提供 API。
 
 部署给用户的 Web 控制台必须带可见的 AGPL §13 对应源码入口（页脚或关于页指向 BeeHive 源码仓库）；交付前运行：
 
@@ -96,4 +95,4 @@ docker build \
 python scripts/qa/check_web_artifact.py --dir web/dist
 ```
 
-该脚本只做文本级预检（`index.html`、本地资源引用按目录项大小写精确匹配、源码 URL 文本存在；`//host/...` 协议相对地址按外部链接处理），不检查页面渲染。**在 Windows 等大小写不敏感文件系统上运行通过不能证明 Linux 容器内资源大小写匹配**：最终必须在 Linux/大小写敏感存储上对实际部署的产物再跑预检，并在浏览器确认页脚可见。版本库当前不包含 Web 前端构建产物，镜像里也不包含，发布前需要另行交付并验证。
+该脚本只做文本级预检（`index.html`、本地资源引用按目录项大小写精确匹配、源码 URL 文本存在；`//host/...` 协议相对地址按外部链接处理），不检查页面渲染。**在 Windows 等大小写不敏感文件系统上运行通过不能证明 Linux 容器内资源大小写匹配**：最终必须在 Linux/大小写敏感存储上对实际部署的产物再跑预检，并在浏览器确认页脚可见。版本库当前不包含 Web 前端构建产物；镜像构建时按固定上游 commit 生成，发布前需在容器内验证 `/app/static` 与页脚。

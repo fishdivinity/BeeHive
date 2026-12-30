@@ -153,8 +153,8 @@ func pyMarshalNoEscape(v any) ([]byte, error) {
 	return pyjson.Marshal(v, opts)
 }
 
-// BackupMaxUploadBytes returns the maximum serialized size accepted by the
-// backup upload endpoints.
+// BackupMaxUploadBytes 返回备份上传端点接受的
+// 最大序列化数据大小。
 func (s *Service) BackupMaxUploadBytes() int64 { return s.backupMaxUpload() }
 
 // BackupUploadBodyBudget 返回当前配置下的备份上传请求体预算。
@@ -421,7 +421,6 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 		_ = os.Remove(targetPath)
 		return nil, s.internalErr("upload snapshot json", err)
 	}
-	normalized = nil
 	snapshotID := uuid.NewString()
 	err = s.st.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO backup_artifacts(
@@ -432,8 +431,8 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 			artifact.Checksum, artifact.Size, string(metadataJSON), store.FormatTime(now)); err != nil {
 			return err
 		}
-		// Bind the JSON bytes directly and let SQLite convert to TEXT, avoiding
-		// another full-size Go string copy of snapshot_json.
+		// 直接把 JSON 字节作为绑定参数，让 SQLite 转换为 TEXT，避免
+		// 再复制一份等大的 Go 字符串 snapshot_json。
 		if _, err := tx.ExecContext(ctx, `INSERT INTO backup_snapshots(id, user_id, ledger_id, snapshot_json, note, created_at)
 			VALUES (?, ?, ?, CAST(? AS TEXT), ?, ?)`, snapshotID, actor.ID, ledger.ID, snapshotJSONBytes,
 			nullableText(note), store.FormatTime(now)); err != nil {
@@ -483,7 +482,7 @@ func (s *Service) ListArtifacts(ctx context.Context, actor *store.User, ledgerID
 	if err != nil {
 		return nil, s.internalErr("list artifacts", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]BackupArtifactOut, 0)
 	for rows.Next() {
 		var (
@@ -580,9 +579,7 @@ func (s *Service) RestoreBackup(ctx context.Context, actor *store.User, snapshot
 		}
 		return nil, s.internalErr("restore snapshot lookup", err)
 	}
-	var (
-		ledgerID, ledgerOwner, externalID string
-	)
+	var ledgerID, ledgerOwner, externalID string
 	err = db.QueryRowContext(ctx, `SELECT id, user_id, external_id FROM ledgers WHERE id = ?`, backupLedgerID).
 		Scan(&ledgerID, &ledgerOwner, &externalID)
 	if err != nil {

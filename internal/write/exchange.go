@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// ExchangeRateOverrideOut is the response shape of PUT/DELETE
-// /write/exchange-rate-overrides (upstream ExchangeRateOverrideWriteOut).
+// ExchangeRateOverrideOut 是 PUT/DELETE /write/exchange-rate-overrides
+// 的响应结构（对应上游 ExchangeRateOverrideWriteOut）。
 type ExchangeRateOverrideOut struct {
 	SyncID        string  `json:"sync_id"`
 	BaseCurrency  string  `json:"base_currency"`
@@ -37,7 +37,7 @@ func findExchangeRateOverrideTx(ctx context.Context, tx *sql.Tx, userID, base, q
 	return syncID, nil
 }
 
-// PutExchangeRateOverride handles PUT /write/exchange-rate-overrides.
+// PutExchangeRateOverride 处理 PUT /write/exchange-rate-overrides。
 func (e *Engine) PutExchangeRateOverride(ctx context.Context, sc Scope, base, quote, rate string) (*ExchangeRateOverrideOut, error) {
 	base = strings.ToUpper(strings.TrimSpace(base))
 	quote = strings.ToUpper(strings.TrimSpace(quote))
@@ -103,14 +103,14 @@ func parseRateFloat(raw string) (float64, error) {
 	return f, nil
 }
 
-// commitMetaWrapper lets execute's replayable interface carry a custom response.
+// commitMetaWrapper 让 execute 的 replayable 接口可以携带自定义响应。
 type commitMetaWrapper struct {
 	value any
 }
 
 func (w *commitMetaWrapper) setReplayed(bool) {}
 
-// DeleteExchangeRateOverride handles DELETE /write/exchange-rate-overrides.
+// DeleteExchangeRateOverride 处理 DELETE /write/exchange-rate-overrides。
 func (e *Engine) DeleteExchangeRateOverride(ctx context.Context, sc Scope, base, quote string) (*ExchangeRateOverrideOut, error) {
 	base = strings.ToUpper(strings.TrimSpace(base))
 	quote = strings.ToUpper(strings.TrimSpace(quote))

@@ -98,12 +98,6 @@ func (s *Service) writeRestoreStatus(runID int64, st *RestoreStatus) {
 	written = true
 }
 
-func (s *Service) restoreIsRunning(runID int64) bool {
-	s.restoreMu.Lock()
-	defer s.restoreMu.Unlock()
-	return s.restoreIsRunningLocked(runID)
-}
-
 func (s *Service) restoreIsRunningLocked(runID int64) bool {
 	if s.restoreInFlight[runID] {
 		return true

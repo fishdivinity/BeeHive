@@ -237,7 +237,8 @@ func (s *Service) readCachedHash() (string, error) {
 }
 
 func (s *Service) statusForIndexes(indexes map[string]IndexInfo, corpusHash *string, source string,
-	checkedAt, updatedAt, remoteHash *string, isLatest *bool) Status {
+	checkedAt, updatedAt, remoteHash *string, isLatest *bool,
+) Status {
 	langs := Languages{}
 	if info, ok := indexes["zh"]; ok {
 		langs.Zh = LanguageStatus{BuildTime: cloneString(info.BuildTime), ChunkCount: info.ChunkCount, Dim: info.Dim}
@@ -356,7 +357,7 @@ func (s *Service) fetch(ctx context.Context, filename string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d while fetching %s", resp.StatusCode, filename)
 	}
@@ -423,7 +424,7 @@ func approxLoadedIndexBytes(index *LoadedIndex) int64 {
 	if index == nil {
 		return 0
 	}
-	var total int64 = int64(len(index.matrix)*4) + int64(len(index.Chunks))*160
+	total := int64(len(index.matrix)*4) + int64(len(index.Chunks))*160
 	for _, chunk := range index.Chunks {
 		total += int64(len(chunk.Content) + len(chunk.DocPath) + len(chunk.DocTitle) + len(chunk.Section) + len(chunk.URL))
 	}

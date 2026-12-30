@@ -22,8 +22,8 @@ func execDBArgs(t *testing.T, dbPath, query string, args ...any) {
 	if err != nil {
 		t.Fatalf("open %s: %v", dbPath, err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(query, args...); err != nil {
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(context.Background(), query, args...); err != nil {
 		t.Fatalf("exec %q: %v", query, err)
 	}
 }
@@ -57,9 +57,9 @@ func queryDBString(t *testing.T, dbPath, query string, args ...any) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var s sql.NullString
-	if err := db.QueryRow(query, args...).Scan(&s); err != nil {
+	if err := db.QueryRowContext(context.Background(), query, args...).Scan(&s); err != nil {
 		t.Fatalf("query %q: %v", query, err)
 	}
 	return s.String
@@ -96,9 +96,11 @@ func TestCopyTableBatchExactMultipleMarksDone(t *testing.T) {
 		t.Run(fmt.Sprintf("batch_%d", batch), func(t *testing.T) {
 			src := copyFixture(t)
 			to := filepath.Join(t.TempDir(), fmt.Sprintf("go-%d.db", batch))
-			res, err := Run(ctx, Options{From: src, To: to, BatchSize: batch, Verify: true,
+			res, err := Run(ctx, Options{
+				From: src, To: to, BatchSize: batch, Verify: true,
 				AttachmentDir: assetsDir, BackupDir: backupsDir,
-				BackupOut: filepath.Join(t.TempDir(), "backup.db")})
+				BackupOut: filepath.Join(t.TempDir(), "backup.db"),
+			})
 			if err != nil || res == nil || !res.OK {
 				t.Fatalf("batch %d migrate: err=%v res=%+v", batch, err, res)
 			}
@@ -106,12 +108,12 @@ func TestCopyTableBatchExactMultipleMarksDone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dst.Close()
+			defer func() { _ = dst.Close() }()
 			rows, err := dst.DB().QueryContext(ctx, `SELECT table_name, done, rows_done FROM etl_progress`)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer rows.Close()
+			defer func() { _ = rows.Close() }()
 			seen := map[string]bool{}
 			for rows.Next() {
 				var name string
@@ -190,34 +192,34 @@ func TestHalfBatchCrashResume(t *testing.T) {
 	var done int
 	var rowsDone int64
 	var lastKey, checksum sql.NullString
-	if err := tdb.QueryRow(`SELECT done, rows_done, last_key, checksum FROM etl_progress WHERE table_name='sync_changes'`).
+	if err := tdb.QueryRowContext(context.Background(), `SELECT done, rows_done, last_key, checksum FROM etl_progress WHERE table_name='sync_changes'`).
 		Scan(&done, &rowsDone, &lastKey, &checksum); err != nil {
-		tdb.Close()
+		_ = tdb.Close()
 		t.Fatalf("read sync_changes progress: %v", err)
 	}
 	if done != 0 || rowsDone != 2 || !lastKey.Valid || lastKey.String == "" || !checksum.Valid || checksum.String == "" {
-		tdb.Close()
+		_ = tdb.Close()
 		t.Fatalf("unexpected partial progress done=%d rows=%d last_key=%v checksum=%v", done, rowsDone, lastKey, checksum)
 	}
 	var usersDone, invitesDone int
-	if err := tdb.QueryRow(`SELECT done FROM etl_progress WHERE table_name='users'`).Scan(&usersDone); err != nil {
-		tdb.Close()
+	if err := tdb.QueryRowContext(context.Background(), `SELECT done FROM etl_progress WHERE table_name='users'`).Scan(&usersDone); err != nil {
+		_ = tdb.Close()
 		t.Fatal(err)
 	}
-	if err := tdb.QueryRow(`SELECT done FROM etl_progress WHERE table_name='ledger_invites'`).Scan(&invitesDone); err != nil {
-		tdb.Close()
+	if err := tdb.QueryRowContext(context.Background(), `SELECT done FROM etl_progress WHERE table_name='ledger_invites'`).Scan(&invitesDone); err != nil {
+		_ = tdb.Close()
 		t.Fatal(err)
 	}
 	if usersDone != 1 || invitesDone != 1 {
-		tdb.Close()
+		_ = tdb.Close()
 		t.Fatalf("completed earlier tables should be done=1: users=%d ledger_invites=%d", usersDone, invitesDone)
 	}
 	var runStatus string
-	if err := tdb.QueryRow(`SELECT status FROM etl_run WHERE id=1`).Scan(&runStatus); err != nil {
-		tdb.Close()
+	if err := tdb.QueryRowContext(context.Background(), `SELECT status FROM etl_run WHERE id=1`).Scan(&runStatus); err != nil {
+		_ = tdb.Close()
 		t.Fatal(err)
 	}
-	tdb.Close()
+	_ = tdb.Close()
 	if runStatus != "running" {
 		t.Fatalf("etl_run status=%q want running", runStatus)
 	}
@@ -251,19 +253,19 @@ func TestHalfBatchCrashResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer final.Close()
+	defer func() { _ = final.Close() }()
 	for q, want := range map[string]int{
 		`SELECT COUNT(*) FROM users`:      3,
 		`SELECT COUNT(*) FROM change_log`: 8,
 		`SELECT COUNT(*) FROM entity`:     8,
 	} {
 		var n int
-		if err := final.DB().QueryRow(q).Scan(&n); err != nil || n != want {
+		if err := final.DB().QueryRowContext(context.Background(), q).Scan(&n); err != nil || n != want {
 			t.Fatalf("%s=%d want %d err=%v", q, n, want, err)
 		}
 	}
 	var notDone int
-	if err := final.DB().QueryRow(`SELECT COUNT(*) FROM etl_progress WHERE done != 1`).Scan(&notDone); err != nil || notDone != 0 {
+	if err := final.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM etl_progress WHERE done != 1`).Scan(&notDone); err != nil || notDone != 0 {
 		t.Fatalf("etl_progress not all done: %d err=%v", notDone, err)
 	}
 }
@@ -286,15 +288,15 @@ func TestRealWALSourcePositive(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var mode string
-	if err := db.QueryRow(`PRAGMA journal_mode=WAL`).Scan(&mode); err != nil || !strings.EqualFold(mode, "wal") {
+	if err := db.QueryRowContext(context.Background(), `PRAGMA journal_mode=WAL`).Scan(&mode); err != nil || !strings.EqualFold(mode, "wal") {
 		t.Fatalf("set WAL mode: mode=%q err=%v", mode, err)
 	}
-	if _, err := db.Exec(`PRAGMA wal_autocheckpoint=0`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `PRAGMA wal_autocheckpoint=0`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO audit_logs(id,user_id,ledger_id,action,metadata_json,created_at)
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO audit_logs(id,user_id,ledger_id,action,metadata_json,created_at)
 		VALUES (99,'u1','l1','wal_probe','{"wal":true}','2026-02-02 00:00:00.000000')`); err != nil {
 		t.Fatal(err)
 	}
@@ -308,16 +310,20 @@ func TestRealWALSourcePositive(t *testing.T) {
 	assetsDir, backupsDir := fixtureAssets(t)
 
 	// 默认（无 --source-running-ok）仍拒绝非空 WAL。
-	if _, err := Run(ctx, Options{From: src, To: filepath.Join(root, "reject.db"),
+	if _, err := Run(ctx, Options{
+		From: src, To: filepath.Join(root, "reject.db"),
 		BackupOut:     filepath.Join(root, "reject-backup.db"),
-		AttachmentDir: assetsDir, BackupDir: backupsDir}); err == nil || !strings.Contains(err.Error(), "WAL") {
+		AttachmentDir: assetsDir, BackupDir: backupsDir,
+	}); err == nil || !strings.Contains(err.Error(), "WAL") {
 		t.Fatalf("non-empty WAL without --source-running-ok should be rejected: %v", err)
 	}
 	// 显式允许：迁移成功、WAL 中提交行进入目标与备份，源主库/WAL 字节未被改写。
 	to := filepath.Join(root, "go.db")
 	backupOut := filepath.Join(root, "src-backup.db")
-	res, err := Run(ctx, Options{From: src, To: to, Verify: true, SourceRunningOK: true,
-		AttachmentDir: assetsDir, BackupDir: backupsDir, BackupOut: backupOut})
+	res, err := Run(ctx, Options{
+		From: src, To: to, Verify: true, SourceRunningOK: true,
+		AttachmentDir: assetsDir, BackupDir: backupsDir, BackupOut: backupOut,
+	})
 	if err != nil || res == nil || !res.OK || res.Verify == nil || !res.Verify.OK {
 		t.Fatalf("WAL migration with --source-running-ok failed: err=%v res=%+v", err, res)
 	}
@@ -333,11 +339,11 @@ func TestRealWALSourcePositive(t *testing.T) {
 			t.Fatal(err)
 		}
 		var n int
-		if err := odb.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE id=99 AND metadata_json='{"wal":true}'`).Scan(&n); err != nil || n != 1 {
-			odb.Close()
+		if err := odb.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM audit_logs WHERE id=99 AND metadata_json='{"wal":true}'`).Scan(&n); err != nil || n != 1 {
+			_ = odb.Close()
 			t.Fatalf("WAL committed row missing in %s: n=%d err=%v", p, n, err)
 		}
-		odb.Close()
+		_ = odb.Close()
 	}
 }
 
@@ -349,7 +355,7 @@ func TestBackupExclusionETLTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -378,25 +384,25 @@ func TestBackupExclusionETLTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sdb.Close()
+	defer func() { _ = sdb.Close() }()
 	for _, table := range []string{"etl_run", "etl_progress"} {
 		var exists, n int
-		if err := sdb.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&exists); err != nil || exists != 1 {
+		if err := sdb.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&exists); err != nil || exists != 1 {
 			t.Fatalf("backup snapshot missing schema for %s: exists=%d err=%v", table, exists, err)
 		}
-		if err := sdb.QueryRow(`SELECT COUNT(*) FROM ` + quoteIdent(table)).Scan(&n); err != nil || n != 0 {
+		if err := sdb.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM `+quoteIdent(table)).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("backup snapshot should clear %s rows: n=%d err=%v", table, n, err)
 		}
 	}
 	for _, table := range []string{"transaction_move_receipts", "transaction_move_retirements", "user_notification_reads"} {
 		var n int
-		if err := sdb.QueryRow(`SELECT COUNT(*) FROM ` + quoteIdent(table)).Scan(&n); err != nil || n != 1 {
+		if err := sdb.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM `+quoteIdent(table)).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("backup snapshot must retain state table %s rows: n=%d err=%v", table, n, err)
 		}
 	}
 	for _, table := range []string{"users", "ledgers"} {
 		var n int
-		if err := sdb.QueryRow(`SELECT COUNT(*) FROM ` + quoteIdent(table)).Scan(&n); err != nil || n != 1 {
+		if err := sdb.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM `+quoteIdent(table)).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("backup snapshot must retain business table %s rows: n=%d err=%v", table, n, err)
 		}
 	}
@@ -585,8 +591,10 @@ func TestCopyAssetsCopiesRewritesAndIsIdempotent(t *testing.T) {
 			}
 
 			// 已有目标只读 verify（--copy-assets 时自动使用目标根）。
-			vres, err := Run(ctx, Options{From: srcDB, To: to, Verify: true, CopyAssets: true,
-				AttachmentDir: srcAssets, BackupDir: srcBackups, TargetAssetRoot: targetRoot})
+			vres, err := Run(ctx, Options{
+				From: srcDB, To: to, Verify: true, CopyAssets: true,
+				AttachmentDir: srcAssets, BackupDir: srcBackups, TargetAssetRoot: targetRoot,
+			})
 			if err != nil || vres == nil || !vres.OK || vres.Mode != "verify" || vres.Verify == nil || !vres.Verify.OK {
 				t.Fatalf("verify-only with copy-assets target roots: err=%v res=%+v", err, vres)
 			}
@@ -744,8 +752,10 @@ func TestNoCopyAssetsInPlaceMode(t *testing.T) {
 			work := t.TempDir()
 			to := filepath.Join(work, "go.db")
 			backupOut := filepath.Join(work, "src-backup.db")
-			res, err := Run(ctx, Options{From: srcDB, To: to, Verify: true,
-				AttachmentDir: srcAssets, BackupDir: srcBackups, BackupOut: backupOut})
+			res, err := Run(ctx, Options{
+				From: srcDB, To: to, Verify: true,
+				AttachmentDir: srcAssets, BackupDir: srcBackups, BackupOut: backupOut,
+			})
 			if err != nil || res == nil || !res.OK || res.Verify == nil || !res.Verify.OK {
 				t.Fatalf("in-place migrate failed: err=%v res=%+v", err, res)
 			}
@@ -784,8 +794,10 @@ func TestCopyRunAssetsIdempotentOnRewrittenDB(t *testing.T) {
 	work := t.TempDir()
 	goDB := filepath.Join(work, "go.db")
 	targetRoot := filepath.Join(work, "out-assets")
-	if res, err := Run(ctx, Options{From: srcDB, To: goDB, BackupOut: filepath.Join(work, "bak.db"),
-		AttachmentDir: srcAssets, BackupDir: srcBackups}); err != nil || !res.OK {
+	if res, err := Run(ctx, Options{
+		From: srcDB, To: goDB, BackupOut: filepath.Join(work, "bak.db"),
+		AttachmentDir: srcAssets, BackupDir: srcBackups,
+	}); err != nil || !res.OK {
 		t.Fatalf("prepare absolute go db: %v %+v", err, res)
 	}
 	before := hashTree(t, root)
@@ -800,7 +812,7 @@ func TestCopyRunAssetsIdempotentOnRewrittenDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	rep1, err := copyRunAssets(ctx, st.DB(), Options{}, layout)
 	if err != nil || rep1 == nil || rep1.FilesCopied != 5 || len(rep1.Rewrites) != 4 {
 		t.Fatalf("first copyRunAssets: err=%v rep=%+v", err, rep1)

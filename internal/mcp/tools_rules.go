@@ -12,7 +12,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
-// ---------- review / classification ----------
+// ---------- 核对 / 分类 ----------
 
 func (s *Service) toolSaveReviewItem(ctx context.Context, call *ToolCall) (any, error) {
 	args := call.Arguments
@@ -252,7 +252,7 @@ func (s *Service) toolExecuteClassificationPreview(ctx context.Context, call *To
 	return s.runWrite(ctx, userID, ledger, "classify", map[string]any{"preview_id": previewID}, steps, "classify:"+previewID)
 }
 
-// ---------- recurring rules ----------
+// ---------- 周期规则 ----------
 
 func daysInMonth(year int, month time.Month) int {
 	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
@@ -484,7 +484,7 @@ func (s *Service) toolManageRecurringRule(ctx context.Context, call *ToolCall) (
 	var due *time.Time
 	var state string
 	var index int
-	ruleForPreview := map[string]any{}
+	var ruleForPreview map[string]any
 	if action == "create" || action == "update" {
 		rawData, _ := args["data"].(map[string]any)
 		if rawData == nil {
@@ -673,9 +673,7 @@ func (s *Service) toolRunDueRecurringRules(ctx context.Context, call *ToolCall) 
 	outcomes := make([]any, 0)
 	for _, id := range ids {
 		results := s.executeDueRules(ctx, now, id, 20)
-		for _, r := range results {
-			outcomes = append(outcomes, r)
-		}
+		outcomes = append(outcomes, results...)
 	}
 	return map[string]any{"results": outcomes}, nil
 }

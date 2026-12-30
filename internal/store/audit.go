@@ -67,7 +67,7 @@ func (s *Store) ListAuditLogsByUserActions(ctx context.Context, userID string, a
 	if err != nil {
 		return nil, fmt.Errorf("读取审计日志：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]AuditLog, 0)
 	for rows.Next() {
 		var (

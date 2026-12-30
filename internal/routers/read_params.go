@@ -36,11 +36,11 @@ func readQueryStringList(c fiber.Ctx, key string) []string {
 		return nil
 	}
 	out := make([]string, 0, 2)
-	c.Request().URI().QueryArgs().VisitAll(func(k, v []byte) {
+	for k, v := range c.Request().URI().QueryArgs().All() {
 		if string(k) == key {
 			out = append(out, string(v))
 		}
-	})
+	}
 	if len(out) == 0 {
 		out = append(out, "")
 	}

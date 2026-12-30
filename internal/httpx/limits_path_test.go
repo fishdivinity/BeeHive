@@ -3,6 +3,7 @@ package httpx
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -126,11 +127,11 @@ func TestNormalizedLimitPolicyMatchesFiberRouteMatching(t *testing.T) {
 
 func rawHTTPPost(t *testing.T, addr, target string, body []byte) (int, []byte) {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	head := "POST " + target + " HTTP/1.1\r\nHost: " + addr +
 		"\r\nContent-Type: application/octet-stream\r\nContent-Length: " + strconv.Itoa(len(body)) +
@@ -143,7 +144,7 @@ func rawHTTPPost(t *testing.T, addr, target string, body []byte) (int, []byte) {
 	if err != nil {
 		t.Fatalf("read response for %s: %v (body write error: %v)", target, err, writeErr)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body for %s: %v", target, err)
@@ -164,8 +165,8 @@ func TestTransportLimitsFollowNormalizedFiberPaths(t *testing.T) {
 	baseURL := startTestServer(t, app)
 	addr := strings.TrimPrefix(baseURL, "http://")
 
-	// Auth 64KiB limit applies after Fiber normalizes dot segments and
-	// percent-encoded unreserved characters.
+	// Auth 的 64KiB 上限在 Fiber 归一化点段与
+	// 百分号编码的未保留字符之后生效。
 	authPaths := []string{
 		"/api/v1/auth/login",
 		"/api/v1/./auth/login",
@@ -181,8 +182,8 @@ func TestTransportLimitsFollowNormalizedFiberPaths(t *testing.T) {
 		}
 	}
 
-	// Large upload/MCP budgets must still be found through non-canonical
-	// targets; a 1MiB+ body exceeds the default route budget.
+	// 大上传/MCP 预算必须能通过非规范路径命中；
+	// 超过 1MiB 的 body 会超出默认路由预算。
 	bigBody := bytes.Repeat([]byte("b"), (1<<20)+512)
 	wantBody := strconv.Itoa(len(bigBody))
 	largeTargets := []string{
@@ -208,7 +209,7 @@ func TestTransportLimitsFollowNormalizedFiberPaths(t *testing.T) {
 		}
 	}
 
-	// A non-route non-canonical path keeps the default small budget.
+	// 非路由的非规范路径仍保持默认的小预算。
 	status, raw := rawPostHeadersOnly(t, baseURL, "/api/v1/./nope", DefaultBodyLimit+1)
 	if status != http.StatusRequestEntityTooLarge {
 		t.Errorf("non-route normalized path = %d %s, want 413 at default body limit", status, raw)

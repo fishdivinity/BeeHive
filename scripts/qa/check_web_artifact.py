@@ -47,10 +47,10 @@ class RefCollector(HTMLParser):
 def local_ref_ok(ref: str) -> bool:
     trimmed = ref.strip()
     if trimmed.startswith("//"):
-        return True  # protocol-relative external URL
+        return True  # 协议相对的外部 URL
     parsed = urlsplit(trimmed)
     if parsed.scheme or parsed.netloc:
-        return True  # http(s), data:, mailto:, blob:, ... are external/non-file refs
+        return True  # http(s)、data:、mailto:、blob: 等是外部或非文件引用
     if not parsed.path or trimmed.startswith("#"):
         return True
     return False
@@ -136,6 +136,29 @@ def main(argv: list[str] | None = None) -> int:
             f"source URL {source_url!r} not found in index.html or {scanned} built asset(s): "
             "add the AGPL §13 footer/About source link to the Web build and rebuild"
         )
+
+    # 上游派生产物会携带 UPSTREAM-* 文件：许可、第三方声明、修订与本地构建补丁
+    # 必须齐备，并同时提供上游源码入口。
+    upstream_license = root / "UPSTREAM-LICENSE"
+    if upstream_license.is_file():
+        for name in (
+            "UPSTREAM-THIRD-PARTY-NOTICES.md",
+            "UPSTREAM-REVISION.txt",
+            "UPSTREAM-BUILD-PATCH.diff",
+        ):
+            if not (root / name).is_file() or (root / name).stat().st_size == 0:
+                errors.append(f"missing or empty upstream metadata file: {name}")
+        upstream_url = "https://github.com/TNT-Likely/BeeCount-Cloud"
+        upstream_found = any(
+            upstream_url in p.read_text(encoding="utf-8", errors="replace")
+            for p in files
+            if p.stat().st_size <= MAX_SCAN_BYTES
+        )
+        if not upstream_found:
+            errors.append(
+                f"upstream source URL {upstream_url!r} not found in upstream-derived artifact; "
+                "add the upstream source link alongside the BeeHive entry"
+            )
 
     if errors:
         for error in errors:

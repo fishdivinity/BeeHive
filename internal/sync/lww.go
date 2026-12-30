@@ -27,6 +27,7 @@ func ClampIncoming(raw, now time.Time) time.Time {
 // LWWOutcome 是纯判定结果，不触碰数据库。
 type LWWOutcome string
 
+// OutcomeAccept、OutcomeReplay、OutcomeConflict 是 LWW 判定的三种结果。
 const (
 	OutcomeAccept   LWWOutcome = "accept"
 	OutcomeReplay   LWWOutcome = "replay"

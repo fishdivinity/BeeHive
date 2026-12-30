@@ -101,12 +101,12 @@ func Verify(ctx context.Context, fromPython, toGo string, opts VerifyOptions) (*
 	if err != nil {
 		return rep, err
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	dst, err := OpenReadOnly(toGo)
 	if err != nil {
 		return rep, err
 	}
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 
 	// 1) 结构。
 	rev, err := querySingleString(ctx, src, `SELECT version_num FROM alembic_version LIMIT 1`)
@@ -255,7 +255,7 @@ func missingColumns(ctx context.Context, db *sql.DB, table string, want []string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	have := map[string]bool{}
 	for rows.Next() {
 		var name string
@@ -320,6 +320,9 @@ func comparePK(a, b []any, kinds []FieldKind) (int, error) {
 				continue
 			}
 			less, greater = af.(float64) < bf.(float64), af.(float64) > bf.(float64)
+		case KText, KTime, KJSON, KJSONText, KJSONRaw:
+			as, bs := asStringValue(a[i]), asStringValue(b[i])
+			less, greater = as < bs, as > bs
 		default:
 			as, bs := asStringValue(a[i]), asStringValue(b[i])
 			less, greater = as < bs, as > bs
@@ -373,12 +376,12 @@ func compareTable(ctx context.Context, src, dst *sql.DB, spec *TableSpec, sample
 	if err != nil {
 		return tv, err
 	}
-	defer srcRows.Close()
+	defer func() { _ = srcRows.Close() }()
 	tgtRows, err := dst.QueryContext(ctx, q(spec.Target, tgtCols, tgtPK))
 	if err != nil {
 		return tv, err
 	}
-	defer tgtRows.Close()
+	defer func() { _ = tgtRows.Close() }()
 
 	readRow := func(rows *sql.Rows, cols []string) (map[string]any, error) {
 		raw := make([]any, len(cols))
@@ -552,7 +555,7 @@ func queryGroupCounts(ctx context.Context, db *sql.DB, query string) (map[string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]int64{}
 	for rows.Next() {
 		var k string
@@ -677,7 +680,7 @@ func queryTxStats(ctx context.Context, db *sql.DB) ([]statRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []statRow
 	for rows.Next() {
 		var ledger, cur string
@@ -686,8 +689,10 @@ func queryTxStats(ctx context.Context, db *sql.DB) ([]statRow, error) {
 		if err := rows.Scan(&ledger, &cur, &n, &amountSum, &nativeAmountSum); err != nil {
 			return nil, err
 		}
-		out = append(out, statRow{Key: ledger + "|" + cur, Count: n,
-			AmountSum: strconv.FormatFloat(amountSum, 'g', -1, 64), NativeAmountSum: strconv.FormatFloat(nativeAmountSum, 'g', -1, 64)})
+		out = append(out, statRow{
+			Key: ledger + "|" + cur, Count: n,
+			AmountSum: strconv.FormatFloat(amountSum, 'g', -1, 64), NativeAmountSum: strconv.FormatFloat(nativeAmountSum, 'g', -1, 64),
+		})
 	}
 	return out, rows.Err()
 }
@@ -775,7 +780,7 @@ func verifyForeignKeys(ctx context.Context, src, dst *sql.DB, rep *VerifyReport)
 			}
 			violations++
 		}
-		rows.Close()
+		_ = rows.Close()
 		rep.check("foreign_keys."+side.name, violations == 0,
 			fmt.Sprintf("violations=%d %s", violations, sample))
 	}
@@ -973,7 +978,7 @@ func verifyAssets(ctx context.Context, dst *sql.DB, opts VerifyOptions, rep *Ver
 			rep.check(checkName, false, "查询失败："+err.Error())
 			return
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		checked, missing, badSHA, badSize, symlinks, unchecked, badPath := 0, 0, 0, 0, 0, 0, 0
 		var samples []string
 		addSample := func(s string) {
@@ -1026,6 +1031,7 @@ func verifyAssets(ctx context.Context, dst *sql.DB, opts VerifyOptions, rep *Ver
 				badSize++
 				addSample("路径不是普通文件：" + resolved)
 				continue
+			case assetInspectOK:
 			}
 			checked++
 			if info.Size() != size {
@@ -1130,7 +1136,7 @@ func verifyProfileAvatars(ctx context.Context, dst *sql.DB, attachRoot *verifyAs
 		rep.check(checkName, false, "查询失败："+err.Error())
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	rowsTotal, checked, missing, symlinks, badPath, nonRegular, unchecked := 0, 0, 0, 0, 0, 0, 0
 	var samples []string
 	addSample := func(s string) {
@@ -1180,6 +1186,7 @@ func verifyProfileAvatars(ctx context.Context, dst *sql.DB, attachRoot *verifyAs
 			nonRegular++
 			addSample("非普通文件：" + resolved)
 			continue
+		case assetInspectOK:
 		}
 		checked++
 		if len(samples) < 5 {
@@ -1224,7 +1231,7 @@ func verifyCategoryIcons(ctx context.Context, dst *sql.DB, attachRoot *verifyAss
 			var userID, syncID, raw string
 			if err := rows.Scan(&userID, &syncID, &raw); err != nil {
 				rep.check(customCheck, false, "扫描失败："+err.Error())
-				rows.Close()
+				_ = rows.Close()
 				return
 			}
 			rowsTotal++
@@ -1259,14 +1266,15 @@ func verifyCategoryIcons(ctx context.Context, dst *sql.DB, attachRoot *verifyAss
 				nonRegular++
 				addSample("非普通文件：" + resolved)
 				continue
+			case assetInspectOK:
 			}
 			checked++
 		}
 		if err := rows.Err(); err != nil {
 			rep.check(customCheck, false, err.Error())
-			rows.Close()
+			_ = rows.Close()
 		} else {
-			rows.Close()
+			_ = rows.Close()
 			ok := missing == 0 && symlinks == 0 && badPath == 0 && nonRegular == 0 && (unchecked == 0 || allowUnchecked)
 			detail := fmt.Sprintf("rows=%d checked=%d missing=%d symlink=%d bad_path=%d non_regular=%d unchecked=%d",
 				rowsTotal, checked, missing, symlinks, badPath, nonRegular, unchecked)
@@ -1306,7 +1314,7 @@ func verifyCategoryIcons(ctx context.Context, dst *sql.DB, attachRoot *verifyAss
 					ids = append(ids, id)
 				}
 			}
-			sr.Close()
+			_ = sr.Close()
 			if len(ids) > 0 {
 				detail += "；" + strings.Join(ids, "，")
 			}
@@ -1352,7 +1360,7 @@ func verifyAuthCompat(ctx context.Context, dst *sql.DB, rep *VerifyReport) {
 				}
 			}
 		}
-		rows.Close()
+		_ = rows.Close()
 		rep.check("auth.pat_hashes_and_expiry", badPAT == 0, fmt.Sprintf("invalid=%d", badPAT))
 	}
 	badRefresh := 0
@@ -1376,7 +1384,7 @@ func verifyAuthCompat(ctx context.Context, dst *sql.DB, rep *VerifyReport) {
 				}
 			}
 		}
-		rows.Close()
+		_ = rows.Close()
 		rep.check("auth.refresh_token_hashes_and_expiry", badRefresh == 0, fmt.Sprintf("invalid=%d", badRefresh))
 	}
 	var totpCount int64

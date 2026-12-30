@@ -3,13 +3,16 @@ new file mode 100644
 index 0000000..ae6bb63
 --- /dev/null
 +++ b/apps/web/src/components/AgplSourceLink.tsx
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,37 @@
 +/**
 + * AGPL-3.0 §13 对应源码入口（BeeHive 构建补丁新增，不是上游文件）。
 + *
-+ * 全站可见的页脚链接；指向 BeeHive 仓库，由 scripts/frontend/agpl-footer.patch 注入。
++ * 全站可见的页脚链接；同时指向 BeeHive 与上游 BeeCount-Cloud 前端源码，
++ * 由 scripts/frontend/agpl-footer.patch 注入。
 + */
 +export const BEEHIVE_SOURCE_URL = 'https://github.com/fishdivinity/BeeHive'
++export const UPSTREAM_SOURCE_URL =
++  'https://github.com/TNT-Likely/BeeCount-Cloud/tree/3576a9f6654ffe6a98dac506831948c80cf655de/frontend'
 +
 +export function AgplSourceLink({ className = '' }: { className?: string }) {
 +  return (
@@ -25,6 +28,15 @@ index 0000000..ae6bb63
 +        className="font-medium text-primary underline underline-offset-2 hover:text-primary/80"
 +      >
 +        BeeHive 源码 / Source Code
++      </a>
++      <span> · </span>
++      <a
++        href={UPSTREAM_SOURCE_URL}
++        target="_blank"
++        rel="noopener noreferrer"
++        className="font-medium text-primary underline underline-offset-2 hover:text-primary/80"
++      >
++        上游 Web 源码 / Upstream Source
 +      </a>
 +    </footer>
 +  )

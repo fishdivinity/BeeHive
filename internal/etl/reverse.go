@@ -47,7 +47,7 @@ func (o *ReverseOptions) logf(format string, args ...any) {
 
 // LossItem 是反向导出无法由上游 schema 承载的数据项。
 type LossItem struct {
-	Kind   string `json:"kind"` // table | column
+	Kind   string `json:"kind"` // 取值：table | column
 	Table  string `json:"table"`
 	Column string `json:"column,omitempty"`
 	Rows   int64  `json:"rows"`
@@ -132,7 +132,7 @@ func RunReverse(ctx context.Context, opts ReverseOptions) (*Result, error) {
 	if err != nil {
 		return setErr(err)
 	}
-	defer goDB.Close()
+	defer func() { _ = goDB.Close() }()
 	version, err := schemaVersionReadOnly(ctx, goDB)
 	if err != nil {
 		return setErr(fmt.Errorf("--reverse-export 的 --from 必须是 Go 库：%w", err))
@@ -180,7 +180,7 @@ func RunReverse(ctx context.Context, opts ReverseOptions) (*Result, error) {
 	if err != nil {
 		return setErr(err)
 	}
-	defer pyDB.Close()
+	defer func() { _ = pyDB.Close() }()
 	tableStmts, indexStmts := splitReverseSchema(reverseSchemaSQL)
 	if err := execStatements(ctx, pyDB, tableStmts); err != nil {
 		return setErr(err)
@@ -250,7 +250,7 @@ func copyReverseTable(ctx context.Context, goDB reverseQueryer, pyDB *sql.DB, sp
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ph := make([]string, len(pyCols))
 	for i := range ph {
 		ph[i] = "?"
@@ -260,7 +260,7 @@ func copyReverseTable(ctx context.Context, goDB reverseQueryer, pyDB *sql.DB, sp
 	if err != nil {
 		return 0, err
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 	var n int64
 	raw := make([]any, len(goCols))
 	ptrs := make([]any, len(goCols))
@@ -369,14 +369,14 @@ func buildLossReport(ctx context.Context, goDB reverseQueryer, target string) (*
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if !known[name] {
 			unknown = append(unknown, name)
 		}
 	}
-	rows.Close()
+	_ = rows.Close()
 	sort.Strings(unknown)
 	for _, name := range unknown {
 		n, _ := tableRowCount(ctx, goDB, name)
@@ -399,7 +399,7 @@ func verifyReverse(ctx context.Context, goDB reverseQueryer, pyPath string, opts
 	if err != nil {
 		return rep, err
 	}
-	defer pyDB.Close()
+	defer func() { _ = pyDB.Close() }()
 	rev, err := querySingleString(ctx, pyDB, `SELECT version_num FROM alembic_version LIMIT 1`)
 	if err != nil {
 		return rep, fmt.Errorf("读反向目标 alembic_version：%w", err)
@@ -458,7 +458,7 @@ func verifyReverse(ctx context.Context, goDB reverseQueryer, pyPath string, opts
 		for rows.Next() {
 			v++
 		}
-		rows.Close()
+		_ = rows.Close()
 		rep.check("foreign_keys.python_target", v == 0, fmt.Sprintf("violations=%d", v))
 	}
 	verifyAssets(ctx, pyDB, VerifyOptions{
@@ -508,12 +508,12 @@ func compareReverseTable(ctx context.Context, goDB reverseQueryer, pyDB *sql.DB,
 	if err != nil {
 		return tv, err
 	}
-	defer goRows.Close()
+	defer func() { _ = goRows.Close() }()
 	pyRows, err := pyDB.QueryContext(ctx, `SELECT `+quoteList(pyCols)+` FROM `+quoteIdent(spec.Source)+` ORDER BY `+quoteList(pyPK)+limitClause)
 	if err != nil {
 		return tv, err
 	}
-	defer pyRows.Close()
+	defer func() { _ = pyRows.Close() }()
 	read := func(rows *sql.Rows, n int) ([]any, error) {
 		raw := make([]any, n)
 		ptrs := make([]any, n)

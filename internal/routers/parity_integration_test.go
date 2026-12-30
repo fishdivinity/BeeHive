@@ -7,6 +7,7 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -30,7 +31,7 @@ import (
 
 func parityPostRaw(t *testing.T, app *fiber.App, token, method, path, body string, headers map[string]string) (int, []byte) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req := httptest.NewRequestWithContext(context.Background(), method, path, bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -42,7 +43,7 @@ func parityPostRaw(t *testing.T, app *fiber.App, token, method, path, body strin
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read response: %v", err)
@@ -122,7 +123,7 @@ func parityAssertSemanticJSON(t *testing.T, gotRaw, wantRaw, what string) {
 
 func parityAssertToken(t *testing.T, raw, what string, path []string, want string) {
 	t.Helper()
-	var node any = parityDecodeNumber(t, []byte(raw))
+	node := parityDecodeNumber(t, []byte(raw))
 	for _, p := range path {
 		switch cur := node.(type) {
 		case map[string]any:
@@ -150,7 +151,7 @@ func parityAssertToken(t *testing.T, raw, what string, path []string, want strin
 func parityQueryRaw(t *testing.T, db *sql.DB, query string, args ...any) (string, bool) {
 	t.Helper()
 	var s sql.NullString
-	if err := db.QueryRow(query, args...).Scan(&s); err != nil {
+	if err := db.QueryRowContext(context.Background(), query, args...).Scan(&s); err != nil {
 		t.Fatalf("query %q: %v", query, err)
 	}
 	return s.String, s.Valid
@@ -169,7 +170,7 @@ func parityQuoteJSON(t *testing.T, s string) string {
 	return string(b)
 }
 
-// ---- 1) sync push / changed_fields / pull ----
+// ---- 1) 同步 push / changed_fields / pull ----
 
 func TestParitySyncPushNumbersChangedFieldsHTTP(t *testing.T) {
 	env := newSharedTestEnv(t, nil)
@@ -222,7 +223,7 @@ func TestParitySyncPushNumbersChangedFieldsHTTP(t *testing.T) {
 		t.Fatalf("changed_fields push = %d %s", status, raw)
 	}
 	var changeCount int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM change_log WHERE entity_type='transaction' AND entity_sync_id='tx-sync-1'`).Scan(&changeCount); err != nil || changeCount != 2 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM change_log WHERE entity_type='transaction' AND entity_sync_id='tx-sync-1'`).Scan(&changeCount); err != nil || changeCount != 2 {
 		t.Fatalf("changed_fields change rows = %d err=%v want 2", changeCount, err)
 	}
 	gotChanged, _ := parityQueryRaw(t, env.store.DB(), `SELECT payload FROM change_log WHERE entity_type='transaction' AND entity_sync_id='tx-sync-1' ORDER BY seq DESC LIMIT 1`)
@@ -251,7 +252,7 @@ func TestParitySyncPushNumbersChangedFieldsHTTP(t *testing.T) {
 		t.Fatalf("replay response = %s", raw)
 	}
 	var afterCount int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM change_log WHERE entity_type='transaction' AND entity_sync_id='tx-sync-1'`).Scan(&afterCount); err != nil || afterCount != 2 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM change_log WHERE entity_type='transaction' AND entity_sync_id='tx-sync-1'`).Scan(&afterCount); err != nil || afterCount != 2 {
 		t.Fatalf("replay created change rows: %d err=%v", afterCount, err)
 	}
 
@@ -284,7 +285,7 @@ func TestParitySyncPushNumbersChangedFieldsHTTP(t *testing.T) {
 	}
 }
 
-// ---- 2) write create + PATCH untouched attachments + idempotency response ----
+// ---- 2) write 创建 + PATCH 未改动的附件 + 幂等响应 ----
 
 func TestParityWriteAttachmentNumbersHTTP(t *testing.T) {
 	env := newSharedTestEnv(t, nil)
@@ -405,7 +406,7 @@ func TestParitySyncFullContentHTTPOracle(t *testing.T) {
 	}
 }
 
-// ---- 4) admin upload-snapshot / upload-db / restore / audit ----
+// ---- 4) 管理端 upload-snapshot / upload-db / restore / audit ----
 
 func TestParityAdminBackupHTTPOracle(t *testing.T) {
 	env := newAdminTestEnv(t, nil)
@@ -551,7 +552,7 @@ func TestParityAdminBackupHTTPOracle(t *testing.T) {
 	}
 	var txAmount float64
 	var txIndex int64
-	if err := env.store.DB().QueryRow(`SELECT amount, tx_index FROM read_tx_projection WHERE ledger_id='l-r' AND sync_id='tx-r'`).Scan(&txAmount, &txIndex); err != nil || txAmount != 12.5 || txIndex != 2 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT amount, tx_index FROM read_tx_projection WHERE ledger_id='l-r' AND sync_id='tx-r'`).Scan(&txAmount, &txIndex); err != nil || txAmount != 12.5 || txIndex != 2 {
 		t.Fatalf("restore projection numeric columns amount=%v idx=%d err=%v", txAmount, txIndex, err)
 	}
 }
@@ -674,7 +675,7 @@ func TestParityMCPNumbersHTTPAndState(t *testing.T) {
 	}
 	checkState("state create", false)
 	var revision int64
-	if err := env.store.DB().QueryRow(`SELECT revision FROM mcp_state_records WHERE id=?`, recID).Scan(&revision); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT revision FROM mcp_state_records WHERE id=?`, recID).Scan(&revision); err != nil {
 		t.Fatalf("read revision: %v", err)
 	}
 	if _, out, text := mcpTool(t, env, pat, "manage_recurring_rule", map[string]any{

@@ -74,7 +74,7 @@ func isJSONNull(raw json.RawMessage) bool {
 	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
 }
 
-// ---- users ----
+// ---- 用户 ----
 
 func (s *Admin) listUsers(c fiber.Ctx) error {
 	q := readQueryString(c, "q")
@@ -245,7 +245,7 @@ func (s *Admin) overview(c fiber.Ctx) error {
 	return httpx.JSON(c, http.StatusOK, out)
 }
 
-// ---- data cleanup ----
+// ---- 数据清理 ----
 
 func (s *Admin) dataCleanupScan(c fiber.Ctx) error {
 	report, err := s.svc.Scan(c.Context())
@@ -359,7 +359,7 @@ func (s *Admin) dataCleanupClean(c fiber.Ctx) error {
 	return httpx.JSON(c, http.StatusOK, result)
 }
 
-// ---- health / rag / devices / sync errors ----
+// ---- 健康检查 / RAG / 设备 / 同步错误 ----
 
 func (s *Admin) health(c fiber.Ctx) error {
 	online := 0
@@ -453,13 +453,13 @@ func (s *Admin) syncErrors(c fiber.Ctx) error {
 	return httpx.JSON(c, http.StatusOK, out)
 }
 
-// ---- backups ----
+// ---- 备份 ----
 
 // backupSnapshotBodySlack 与路由层/服务层共用同一包装余量口径。
 const backupSnapshotBodySlack int64 = admin.BackupUploadBodySlackBytes
 
-// backupSnapshotUploadSem bounds snapshot upload parsing to one at a time per
-// process so two large decoded object trees cannot coexist.
+// backupSnapshotUploadSem 把快照上传解析限制为每个进程同时一个，
+// 避免两个大型解码对象树同时存在。
 var backupSnapshotUploadSem = make(chan struct{}, 1)
 
 // readBackupSnapshotBodyBounded 在 semaphore 内读取 snapshot 请求体：已缓冲的请求
@@ -669,9 +669,9 @@ func (s *Admin) uploadBackupSnapshot(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	// Reject oversized bodies before decoding JSON or constructing the payload
-	// object tree. Content-Length covers normal clients without reading the
-	// body; chunked requests are checked after the slot is acquired below.
+	// 在解码 JSON 或构造 payload 对象树之前拒绝超大请求体。
+	// Content-Length 覆盖正常客户端且无需读取请求体；
+	// 分块请求在下面取得上传名额后再检查。
 	bodyBudget := s.svc.BackupUploadBodyBudget()
 	if int64(c.Request().Header.ContentLength()) > bodyBudget {
 		return httpx.NewError(http.StatusRequestEntityTooLarge, "Backup upload too large")
@@ -707,11 +707,8 @@ func (s *Admin) uploadBackupSnapshot(c fiber.Ctx) error {
 	}
 	rawNote, hasNote := body["note"]
 	rawMeta, hasMeta := body["metadata"]
-	// 顶层字段切片都指向 rawBody；释放字段 map，只保留当前 payload 切片直到
-	// 有序解码完成，避免其他字段与对象树同时存活。
-	body = nil
+	// 顶层字段切片都指向 rawBody；有序解码期间只保留当前 payload 切片。
 	decodedPayload, payloadErr := pyjson.DecodeOrdered(rawPayload)
-	rawPayload = nil
 	payload, payloadOK := decodedPayload.(pyjson.Object)
 	if payloadErr != nil || !payloadOK {
 		return validationError("payload", "Input should be a valid dictionary")
@@ -812,7 +809,7 @@ func (s *Admin) restoreBackup(c fiber.Ctx) error {
 	return httpx.JSON(c, http.StatusOK, out)
 }
 
-// ---- logs / debug snapshot ----
+// ---- 日志 / 调试快照 ----
 
 func (s *Admin) readLogs(c fiber.Ctx) error {
 	limit, apiErr := adminQueryInt(c, "limit", 200, 1, 1000)

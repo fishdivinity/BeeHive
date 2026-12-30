@@ -16,9 +16,13 @@ import (
 )
 
 var (
-	ErrLedgerNotFound  = errors.New("Ledger not found")
-	ErrInvalidLimit    = errors.New("invalid limit")
-	ErrInvalidOffset   = errors.New("invalid offset")
+	// ErrLedgerNotFound 表示账本不存在或当前用户无权访问。
+	ErrLedgerNotFound = errors.New("Ledger not found") //nolint:staticcheck // 错误文案与上游/契约保持一致
+	// ErrInvalidLimit 表示分页 limit 不合法。
+	ErrInvalidLimit = errors.New("invalid limit")
+	// ErrInvalidOffset 表示分页 offset 不合法。
+	ErrInvalidOffset = errors.New("invalid offset")
+	// ErrInvalidTZOffset 表示时区偏移不合法。
 	ErrInvalidTZOffset = errors.New("invalid tz_offset_minutes")
 )
 
@@ -30,8 +34,10 @@ type DBTX interface {
 // RateCacheLoader 读取汇率代理缓存；默认实现直接查正式迁移后的 exchange_rate_cache。
 type RateCacheLoader func(ctx context.Context, tx *sql.Tx, baseCurrency string) (map[string]any, error)
 
+// Option 配置读服务。
 type Option func(*Service)
 
+// WithClock 注入读服务使用的时钟。
 func WithClock(clock func() time.Time) Option {
 	return func(s *Service) {
 		if clock != nil {
@@ -40,6 +46,7 @@ func WithClock(clock func() time.Time) Option {
 	}
 }
 
+// WithRateCache 注入汇率缓存读取函数。
 func WithRateCache(loader RateCacheLoader) Option {
 	return func(s *Service) {
 		if loader != nil {
@@ -67,6 +74,7 @@ func WithAPIPrefix(prefix string) Option {
 	}
 }
 
+// Service 是读路径服务，只通过只读事务访问投影数据。
 type Service struct {
 	db           DBTX
 	clock        func() time.Time
@@ -75,6 +83,7 @@ type Service struct {
 	apiPrefix    string
 }
 
+// New 创建读服务并应用选项。
 func New(db DBTX, opts ...Option) *Service {
 	s := &Service{
 		db:           db,
@@ -446,7 +455,7 @@ func loadUserInfoMapTx(ctx context.Context, tx *sql.Tx, ids map[string]struct{})
 	if err != nil {
 		return nil, fmt.Errorf("读用户身份映射：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
 			id, email, displayName, avatarFileID sql.NullString

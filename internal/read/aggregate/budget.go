@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// Budget 是计算预算使用情况所需的预算定义。
 type Budget struct {
 	SyncID         string
 	Type           string
@@ -16,6 +17,7 @@ type Budget struct {
 	Enabled        bool
 }
 
+// Category 是计算预算使用情况所需的分类定义。
 type Category struct {
 	SyncID       string
 	Name         string
@@ -26,6 +28,7 @@ type Category struct {
 	ParentName   string
 }
 
+// BudgetUsageInput 是预算使用聚合的输入。
 type BudgetUsageInput struct {
 	Budgets       []Budget
 	Categories    []Category
@@ -104,6 +107,7 @@ type BudgetUsageAccumulator struct {
 	used         []float64
 }
 
+// NewBudgetUsageAccumulator 去重预算并初始化当前周期的累加器。
 func NewBudgetUsageAccumulator(budgets []Budget, categories []Category, monthStartDay int, now time.Time) *BudgetUsageAccumulator {
 	deduped := DedupeBudgets(budgets)
 	start, end := CurrentPeriodRange(monthStartDay, now)
@@ -132,6 +136,7 @@ func NewBudgetUsageAccumulator(budgets []Budget, categories []Category, monthSta
 	}
 }
 
+// Add 将一条有效支出累计到匹配的预算。
 func (a *BudgetUsageAccumulator) Add(tx Transaction) {
 	if a == nil || tx.TxType != "expense" || tx.ExcludeFromBudget {
 		return
@@ -151,6 +156,7 @@ func (a *BudgetUsageAccumulator) Add(tx Transaction) {
 	}
 }
 
+// Finish 返回每个预算在当前周期的已用金额。
 func (a *BudgetUsageAccumulator) Finish() []BudgetUsageItem {
 	if a == nil {
 		return []BudgetUsageItem{}

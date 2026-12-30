@@ -30,6 +30,7 @@ func buildReadLedgerOut(view ledgerView, totals aggregate.LedgerTotals, nowText 
 	}
 }
 
+// ListLedgers 返回当前用户可见的账本及汇总信息。
 func (s *Service) ListLedgers(ctx context.Context, userID string) ([]ReadLedgerOut, error) {
 	if err := s.requireServerAggregation(); err != nil {
 		return nil, err
@@ -60,6 +61,7 @@ func (s *Service) ListLedgers(ctx context.Context, userID string) ([]ReadLedgerO
 	return out, nil
 }
 
+// GetLedger 返回单个账本详情。
 func (s *Service) GetLedger(ctx context.Context, userID, ledgerExternalID string) (*ReadLedgerDetailOut, error) {
 	if err := s.requireServerAggregation(); err != nil {
 		return nil, err
@@ -86,6 +88,7 @@ func (s *Service) GetLedger(ctx context.Context, userID, ledgerExternalID string
 	return out, nil
 }
 
+// GetLedgerStats 返回账本及用户可见范围的投影计数。
 func (s *Service) GetLedgerStats(ctx context.Context, userID, ledgerExternalID string) (LedgerStatsOut, error) {
 	if err := s.requireServerAggregation(); err != nil {
 		return LedgerStatsOut{}, err
@@ -161,6 +164,7 @@ func (s *Service) GetLedgerStats(ctx context.Context, userID, ledgerExternalID s
 	return out, nil
 }
 
+// GetSummary 返回单个账本当前收支汇总。
 func (s *Service) GetSummary(ctx context.Context, userID, ledgerExternalID string) (ReadSummaryOut, error) {
 	if err := s.requireServerAggregation(); err != nil {
 		return ReadSummaryOut{}, err
@@ -258,7 +262,7 @@ func ledgerTotalsByIDsTx(ctx context.Context, tx *sql.Tx, ledgerIDs []string) (m
 	if err != nil {
 		return nil, fmt.Errorf("批量汇总账本交易投影：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
 			ledgerID             string
@@ -285,6 +289,7 @@ func likePattern(raw string) string {
 	return "%" + raw + "%"
 }
 
+// ListTransactions 分页查询账本交易，支持筛选与排序。
 func (s *Service) ListTransactions(
 	ctx context.Context, userID, ledgerExternalID string, filter LedgerTransactionFilter,
 ) ([]ReadTransactionOut, error) {
@@ -378,6 +383,7 @@ func storeFormatTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05.000000")
 }
 
+// ListAccounts 返回账本归属用户的账户列表。
 func (s *Service) ListAccounts(ctx context.Context, userID, ledgerExternalID string) ([]ReadAccountOut, error) {
 	out := make([]ReadAccountOut, 0)
 	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -396,7 +402,7 @@ func (s *Service) ListAccounts(ctx context.Context, userID, ledgerExternalID str
 			return fmt.Errorf("查询账户：%w", err)
 		}
 		records, err := func() ([]ReadAccountOut, error) {
-			defer rows.Close()
+			defer func() { _ = rows.Close() }()
 			list := make([]ReadAccountOut, 0)
 			for rows.Next() {
 				var (
@@ -467,6 +473,7 @@ func (s *Service) ListAccounts(ctx context.Context, userID, ledgerExternalID str
 	return out, nil
 }
 
+// ListCategories 返回账本归属用户的分类列表。
 func (s *Service) ListCategories(ctx context.Context, userID, ledgerExternalID string) ([]ReadCategoryOut, error) {
 	out := make([]ReadCategoryOut, 0)
 	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -484,7 +491,7 @@ func (s *Service) ListCategories(ctx context.Context, userID, ledgerExternalID s
 			return fmt.Errorf("查询分类：%w", err)
 		}
 		records, err := func() ([]ReadCategoryOut, error) {
-			defer rows.Close()
+			defer func() { _ = rows.Close() }()
 			list := make([]ReadCategoryOut, 0)
 			for rows.Next() {
 				var (
@@ -556,6 +563,7 @@ func (s *Service) ListCategories(ctx context.Context, userID, ledgerExternalID s
 	return out, nil
 }
 
+// ListTags 返回账本归属用户的标签列表。
 func (s *Service) ListTags(ctx context.Context, userID, ledgerExternalID string) ([]ReadTagOut, error) {
 	out := make([]ReadTagOut, 0)
 	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -570,7 +578,7 @@ func (s *Service) ListTags(ctx context.Context, userID, ledgerExternalID string)
 			return fmt.Errorf("查询标签：%w", err)
 		}
 		records, err := func() ([]ReadTagOut, error) {
-			defer rows.Close()
+			defer func() { _ = rows.Close() }()
 			list := make([]ReadTagOut, 0)
 			for rows.Next() {
 				var syncID, name, color sql.NullString
@@ -615,7 +623,7 @@ func loadRawBudgetsTx(ctx context.Context, tx *sql.Tx, ledgerID string) ([]aggre
 	if err != nil {
 		return nil, fmt.Errorf("查询预算：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]aggregate.Budget, 0)
 	for rows.Next() {
 		var (
@@ -642,6 +650,7 @@ func loadRawBudgetsTx(ctx context.Context, tx *sql.Tx, ledgerID string) ([]aggre
 	return out, nil
 }
 
+// ListBudgets 返回账本归属用户的预算列表。
 func (s *Service) ListBudgets(ctx context.Context, userID, ledgerExternalID string) ([]ReadBudgetOut, error) {
 	out := make([]ReadBudgetOut, 0)
 	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -717,6 +726,7 @@ func (s *Service) ListBudgets(ctx context.Context, userID, ledgerExternalID stri
 	return out, nil
 }
 
+// GetBudgetUsage 计算当前周期的预算使用情况。
 func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID string) (ReadBudgetUsageOut, error) {
 	if err := s.requireServerAggregation(); err != nil {
 		return ReadBudgetUsageOut{}, err
@@ -819,6 +829,7 @@ func (s *Service) GetBudgetUsage(ctx context.Context, userID, ledgerExternalID s
 	return out, nil
 }
 
+// ListExchangeRateOverrides 返回用户手动设置的汇率覆盖。
 func (s *Service) ListExchangeRateOverrides(ctx context.Context, userID string) ([]ExchangeRateOverrideOut, error) {
 	out := make([]ExchangeRateOverrideOut, 0)
 	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -830,7 +841,7 @@ func (s *Service) ListExchangeRateOverrides(ctx context.Context, userID string) 
 		if err != nil {
 			return fmt.Errorf("查询汇率覆盖：%w", err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var syncID, base, quote, rate string
 			var updatedAt sql.NullString

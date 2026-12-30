@@ -199,7 +199,7 @@ func TestAdminBackupAuthAndValidationMatrix(t *testing.T) {
 	invalidCreate := []map[string]any{
 		{},                                    // 缺必填
 		{"name": "", "backend_type": "local"}, // name 太短
-		{"name": "bad name", "backend_type": "local"}, // pattern
+		{"name": "bad name", "backend_type": "local"}, // 不匹配 pattern
 		{"name": strings.Repeat("a", 65), "backend_type": "local"},
 		{"name": "ok", "backend_type": ""},
 		{"name": "ok", "backend_type": 123},
@@ -434,14 +434,14 @@ func TestAdminBackupRemoteHTTPLifecycle(t *testing.T) {
 	fake.mu.Lock()
 	fake.confText = "[remote-a]\ntype = local\n"
 	fake.mu.Unlock()
-	req, _ := http.NewRequest(http.MethodGet, "/api/v1/admin/backup/rclone-config", nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/admin/backup/rclone-config", nil)
 	req.Header.Set("Authorization", "Bearer "+adminTok)
 	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	confBody, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || string(confBody) != "[remote-a]\ntype = local\n" {
 		t.Fatalf("rclone-config = %d %q", resp.StatusCode, confBody)
 	}
@@ -463,7 +463,7 @@ func TestAdminBackupRemoteHTTPLifecycle(t *testing.T) {
 	status, body, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/remotes/"+itoaTest(id1), nil)
 	requireError(t, status, body, raw, http.StatusConflict, "", "remote is referenced by schedule(s); detach them first", "delete referenced remote")
 	// 删除 schedule（DELETE 204，空响应，M2M 显式清理）。
-	status, body, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/schedules/"+itoaTest(schedID), nil)
+	status, _, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/schedules/"+itoaTest(schedID), nil)
 	if status != http.StatusNoContent || len(raw) != 0 {
 		t.Fatalf("delete schedule = %d %q", status, raw)
 	}
@@ -473,7 +473,7 @@ func TestAdminBackupRemoteHTTPLifecycle(t *testing.T) {
 	status, body, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/schedules/"+itoaTest(schedID), nil)
 	requireError(t, status, body, raw, http.StatusNotFound, "", "schedule not found", "delete deleted schedule")
 	// 未被 run 引用的 remote 可删除；再删 404。
-	status, body, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/remotes/"+itoaTest(id1), nil)
+	status, _, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/remotes/"+itoaTest(id1), nil)
 	if status != http.StatusNoContent || len(raw) != 0 {
 		t.Fatalf("delete remote = %d %q", status, raw)
 	}
@@ -483,7 +483,7 @@ func TestAdminBackupRemoteHTTPLifecycle(t *testing.T) {
 	// 审计动作。
 	var createMetaRaw string
 	var createLedger sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT metadata_json, ledger_id FROM audit_logs WHERE action='backup_remote_create' AND user_id=? ORDER BY id ASC LIMIT 1`, adminID).
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT metadata_json, ledger_id FROM audit_logs WHERE action='backup_remote_create' AND user_id=? ORDER BY id ASC LIMIT 1`, adminID).
 		Scan(&createMetaRaw, &createLedger); err != nil {
 		t.Fatalf("admin create audit: %v", err)
 	}
@@ -682,8 +682,10 @@ func TestAdminBackupSchedulesRunsAndRestoresHTTP(t *testing.T) {
 	requireError(t, status, body, raw, http.StatusConflict, "", "cannot delete a restore that is still running", "delete running restore")
 	// 等后台完成（覆盖前的真实后台可能已完成；重新 prepare 确保 done 状态）。
 	env.admin.backup.Wait()
-	os.RemoveAll(filepath.Join(env.cfg.RestoreDir, itoaTest(runID)))
-	status, prep, raw = env.send(adminTok, http.MethodPost, "/api/v1/admin/backup/runs/"+itoaTest(runID)+"/prepare-restore", nil)
+	if err := os.RemoveAll(filepath.Join(env.cfg.RestoreDir, itoaTest(runID))); err != nil {
+		t.Fatalf("clean restore dir: %v", err)
+	}
+	status, _, raw = env.send(adminTok, http.MethodPost, "/api/v1/admin/backup/runs/"+itoaTest(runID)+"/prepare-restore", nil)
 	if status != http.StatusAccepted {
 		t.Fatalf("prepare restore #2 = %d %s", status, raw)
 	}
@@ -711,7 +713,7 @@ func TestAdminBackupSchedulesRunsAndRestoresHTTP(t *testing.T) {
 		t.Fatalf("restore prepare audit uid = %s", uid)
 	}
 	// 删除完成态 restore 204，随后 GET 404；再 prepare-restore 成功且审计。
-	status, body, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/restores/"+itoaTest(runID), nil)
+	status, _, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/restores/"+itoaTest(runID), nil)
 	if status != http.StatusNoContent || len(raw) != 0 {
 		t.Fatalf("delete restore = %d %q", status, raw)
 	}
@@ -788,11 +790,11 @@ func TestAdminBackupDeleteUsedRemoteAndCronHTTP(t *testing.T) {
 	status, body, raw := env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/remotes/"+itoaTest(remoteID), nil)
 	requireError(t, status, body, raw, http.StatusConflict, "", "remote is referenced by schedule(s); detach them first", "delete referenced remote")
 	// 解绑 schedule 后可删 → 204 空体。
-	status, body, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/schedules/"+itoaTest(schedID), nil)
+	status, _, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/schedules/"+itoaTest(schedID), nil)
 	if status != http.StatusNoContent || len(raw) != 0 {
 		t.Fatalf("delete schedule = %d %q", status, raw)
 	}
-	status, body, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/remotes/"+itoaTest(remoteID), nil)
+	status, _, raw = env.send(adminTok, http.MethodDelete, "/api/v1/admin/backup/remotes/"+itoaTest(remoteID), nil)
 	if status != http.StatusNoContent || len(raw) != 0 {
 		t.Fatalf("delete used remote = %d %q", status, raw)
 	}

@@ -235,7 +235,7 @@ func TestTokenCacheBackgroundExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Advance(11 * time.Minute)
-	// No Get/Save/Purge call: the background cleaner must drop the expired entry.
+	// 不调用 Get/Save/Purge：后台清理器必须自行删除过期条目。
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		if count, total := cacheCounts(cache); count == 0 {

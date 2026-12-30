@@ -83,6 +83,7 @@ func (x *xlsxEntryReader) probe(limitErr error) (int, error) {
 	return 0, io.ErrNoProgress
 }
 
+// Close 关闭 ZIP 条目读取器并释放底层句柄。
 func (x *xlsxEntryReader) Close() error { return x.closer.Close() }
 
 func checkXLSXDeclaredSizes(zr *zip.Reader) error {
@@ -397,11 +398,6 @@ const (
 	styleTimeDelta
 )
 
-type numFmt struct {
-	id   int
-	code string
-}
-
 func parseStylesXML(r io.Reader) ([]cellStyleKind, error) {
 	custom := map[int]string{}
 	dec := xml.NewDecoder(r)
@@ -479,9 +475,11 @@ func parseCellXfsXML(dec *xml.Decoder, out *[]int) error {
 	}
 }
 
-var builtinTimeIDs = map[int]bool{18: true, 19: true, 20: true, 21: true, 45: true, 47: true}
-var builtinDateIDs = map[int]bool{14: true, 15: true, 16: true, 17: true, 22: true, 27: true, 28: true, 29: true, 30: true, 31: true, 32: true, 33: true, 34: true, 35: true, 36: true, 50: true, 51: true, 52: true, 53: true, 54: true, 55: true, 56: true, 57: true, 58: true}
-var builtinTimeDeltaIDs = map[int]bool{46: true}
+var (
+	builtinTimeIDs      = map[int]bool{18: true, 19: true, 20: true, 21: true, 45: true, 47: true}
+	builtinDateIDs      = map[int]bool{14: true, 15: true, 16: true, 17: true, 22: true, 27: true, 28: true, 29: true, 30: true, 31: true, 32: true, 33: true, 34: true, 35: true, 36: true, 50: true, 51: true, 52: true, 53: true, 54: true, 55: true, 56: true, 57: true, 58: true}
+	builtinTimeDeltaIDs = map[int]bool{46: true}
+)
 
 func classifyNumberFormat(id int, code string) cellStyleKind {
 	if builtinTimeDeltaIDs[id] {
@@ -544,7 +542,7 @@ func stripNumberFormatNoise(code string) string {
 			if strings.HasPrefix(content, "h") || strings.HasPrefix(content, "m") || strings.HasPrefix(content, "s") || content == "$-409" {
 				// 货币格式丢弃；[h] 等保留给上层检测。
 				if content == "$-409" {
-					// currency
+					// 货币格式
 				} else {
 					b.WriteString("[" + content + "]")
 				}
@@ -610,6 +608,7 @@ type xlsxInlineText struct {
 	Text string
 }
 
+// UnmarshalXML 读取 Excel 内联字符串节点中的全部文本。
 func (x *xlsxInlineText) UnmarshalXML(dec *xml.Decoder, start xml.StartElement) error {
 	text, err := collectTextInside(dec, start)
 	if err != nil {
@@ -815,7 +814,7 @@ func formatXLSXNumber(raw string, kind cellStyleKind, date1904 bool) (string, er
 		case styleTime:
 			loc := formatExcelDateTimeParts(f, date1904)
 			return loc.timeString(), nil
-		default:
+		case styleDateTime, styleNumber:
 			loc := formatExcelDateTimeParts(f, date1904)
 			if loc.isTime {
 				return loc.timeString(), nil
@@ -887,7 +886,7 @@ func formatExcelDateTimeParts(value float64, date1904 bool) excelDateTime {
 	if 0 < value && value < 60 && !date1904 {
 		day++
 	}
-	// epoch + days + ms
+	// 基准时间 + 天数 + 毫秒
 	epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
 	if date1904 {
 		epoch = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -941,10 +940,6 @@ func formatExcelTimeDelta(value float64) string {
 	rem := totalMicro % (86400 * 1_000_000)
 	secs := rem / 1_000_000
 	micro := rem % 1_000_000
-	if micro != 0 {
-		// openpyxl 四舍五入到毫秒，保留 3 位 000（Python timedelta str 会显示 6 位）
-		// 这里保持微秒精度输出。
-	}
 	base := fmt.Sprintf("%d:%02d:%02d", secs/3600, (secs/60)%60, secs%60)
 	if micro != 0 {
 		base += fmt.Sprintf(".%06d", micro)

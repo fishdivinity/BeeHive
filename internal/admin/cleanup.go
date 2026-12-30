@@ -114,7 +114,7 @@ func (s *Service) scanTxMissing(ctx context.Context, orphanType, syncColumn, nam
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]OrphanRecord, 0)
 	for rows.Next() {
 		var (
@@ -191,12 +191,13 @@ func (r categoryOrphanRow) parentDeleted() bool {
 
 func scanCategoryOrphanRows(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, extraWhere string, args ...any) ([]categoryOrphanRow, error) {
+}, extraWhere string, args ...any,
+) ([]categoryOrphanRow, error) {
 	rows, err := q.QueryContext(ctx, orphanCategorySelect+extraWhere, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]categoryOrphanRow, 0)
 	for rows.Next() {
 		var (
@@ -269,7 +270,7 @@ func (s *Service) scanSyncChangeMissingEntity(ctx context.Context) ([]OrphanReco
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]OrphanRecord, 0)
 	for rows.Next() {
 		var (
@@ -314,17 +315,17 @@ func (s *Service) scanAttachmentNoRef(ctx context.Context) ([]OrphanRecord, erro
 			fileName, storagePath, kind sql.NullString
 		)
 		if err := rows.Scan(&r.id, &r.userID, &r.size, &fileName, &storagePath, &kind); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		r.fileName, r.storagePath, r.kind = fileName.String, storagePath.String, kind.String
 		list = append(list, r)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	out := make([]OrphanRecord, 0)
 	for _, r := range list {
 		referenced, err := attach.AttachmentReferencedByUser(ctx, s.st.DB(), r.userID, r.id)
@@ -362,7 +363,7 @@ func (s *Service) scanAttachmentFileMissing(ctx context.Context) ([]OrphanRecord
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]OrphanRecord, 0)
 	for rows.Next() {
 		var (
@@ -408,23 +409,23 @@ func (s *Service) scanTxRefBrokenAttachment(ctx context.Context) ([]OrphanRecord
 	for idRows.Next() {
 		var id string
 		if err := idRows.Scan(&id); err != nil {
-			idRows.Close()
+			_ = idRows.Close()
 			return nil, err
 		}
 		allIDs[id] = true
 	}
 	if err := idRows.Err(); err != nil {
-		idRows.Close()
+		_ = idRows.Close()
 		return nil, err
 	}
-	idRows.Close()
+	_ = idRows.Close()
 
 	rows, err := db.QueryContext(ctx, `SELECT ledger_id, sync_id, user_id, attachments_json
 		FROM read_tx_projection WHERE attachments_json IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]OrphanRecord, 0)
 	for rows.Next() {
 		var (
@@ -494,7 +495,7 @@ func (s *Service) scanDiskFileNoRow(ctx context.Context, root string) ([]OrphanR
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		// DB 与磁盘路径按同一根与符号链接规则解析后再比较；越界或无法
@@ -504,10 +505,10 @@ func (s *Service) scanDiskFileNoRow(ctx context.Context, root string) ([]OrphanR
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	out := make([]OrphanRecord, 0)
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -639,7 +640,7 @@ func (s *Service) scanBudgetMissingCategory(ctx context.Context) ([]OrphanRecord
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]OrphanRecord, 0)
 	for rows.Next() {
 		var (

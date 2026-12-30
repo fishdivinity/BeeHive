@@ -198,7 +198,7 @@ func (s *Service) toolListChanges(ctx context.Context, call *ToolCall) (any, err
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]any, 0, limit)
 	var lastSeq int64
 	more := false
@@ -673,7 +673,7 @@ func (s *Service) toolGetNetWorthHistory(ctx context.Context, call *ToolCall) (a
 		if err != nil {
 			return err
 		}
-		defer txRows.Close()
+		defer func() { _ = txRows.Close() }()
 		for txRows.Next() {
 			var (
 				ledgerID, txType, accountID, fromID, toID, stamp string
@@ -694,14 +694,15 @@ func (s *Service) toolGetNetWorthHistory(ctx context.Context, call *ToolCall) (a
 			}
 			var effects [2]effect
 			count := 0
-			if txType == "transfer" {
+			switch txType {
+			case "transfer":
 				effects[0] = effect{fromID, -amount}
 				effects[1] = effect{toID, amount}
 				count = 2
-			} else if txType == "income" {
+			case "income":
 				effects[0] = effect{accountID, amount}
 				count = 1
-			} else {
+			default:
 				effects[0] = effect{accountID, -amount}
 				count = 1
 			}
@@ -735,9 +736,9 @@ func (s *Service) toolGetNetWorthHistory(ctx context.Context, call *ToolCall) (a
 	first := keys[0]
 	last := max(nowBucket, keys[len(keys)-1])
 	year, month := 0, 0
-	fmt.Sscanf(first, "%d-%d", &year, &month)
+	_, _ = fmt.Sscanf(first, "%d-%d", &year, &month)
 	lastYear, lastMonth := 0, 0
-	fmt.Sscanf(last, "%d-%d", &lastYear, &lastMonth)
+	_, _ = fmt.Sscanf(last, "%d-%d", &lastYear, &lastMonth)
 	const maxNetWorthHistoryMonths = 1200
 	if lastYear*12+lastMonth-(year*12+month)+1 > maxNetWorthHistoryMonths {
 		return nil, ValueError("Net worth history spans more than %d months; correct outlier transaction dates or scope the request to a ledger", maxNetWorthHistoryMonths)
@@ -838,7 +839,7 @@ func (s *Service) toolListLedgerMembers(ctx context.Context, call *ToolCall) (an
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]any, 0)
 	for rows.Next() {
 		var (

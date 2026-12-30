@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -63,7 +64,8 @@ func newSyncTestEnv(t *testing.T, path string) *syncTestEnv {
 	current := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	now := func() time.Time { return current }
 	authSvc, err := NewAuth(cfg, st, AuthOptions{Now: now, VersionPolicy: VersionPolicy{
-		CloudVersion: "1.11.0", MinAppVersion: "4.0.0", RecommendedAppVersion: "4.1.0"}})
+		CloudVersion: "1.11.0", MinAppVersion: "4.0.0", RecommendedAppVersion: "4.1.0",
+	}})
 	if err != nil {
 		t.Fatalf("auth: %v", err)
 	}
@@ -71,7 +73,8 @@ func newSyncTestEnv(t *testing.T, path string) *syncTestEnv {
 		Config: cfg,
 		Auth:   authSvc,
 		Probes: Probes{Config: cfg, VersionPolicy: VersionPolicy{
-			CloudVersion: "1.11.0", MinAppVersion: "4.0.0", RecommendedAppVersion: "4.1.0"}},
+			CloudVersion: "1.11.0", MinAppVersion: "4.0.0", RecommendedAppVersion: "4.1.0",
+		}},
 	})
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -429,7 +432,7 @@ func mustUserID(t *testing.T, env *syncTestEnv, email string) string {
 	return u.ID
 }
 
-// ---- minimal RFC6455 test client ----
+// ---- 最小 RFC6455 测试客户端 ----
 
 type wsTestClient struct {
 	conn net.Conn
@@ -438,7 +441,7 @@ type wsTestClient struct {
 
 func dialWS(t *testing.T, addr, token string) (*wsTestClient, int) {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial ws: %v", err)
 	}
@@ -507,7 +510,7 @@ func (c *wsTestClient) writeFrame(opcode byte, payload []byte) error {
 
 func (c *wsTestClient) readFrame(timeout time.Duration) (byte, []byte, error) {
 	_ = c.conn.SetReadDeadline(time.Now().Add(timeout))
-	defer c.conn.SetReadDeadline(time.Time{})
+	defer func() { _ = c.conn.SetReadDeadline(time.Time{}) }()
 	var head [2]byte
 	if _, err := io.ReadFull(c.br, head[:]); err != nil {
 		return 0, nil, err
@@ -549,7 +552,7 @@ func (c *wsTestClient) readJSON(timeout time.Duration) (map[string]any, error) {
 
 func startListener(t *testing.T, env *syncTestEnv) (addr string, shutdown func()) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -580,7 +583,7 @@ func TestSyncWebSocketHandshakePingBroadcastAndShared(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("web token ws status = %d", status)
 	}
-	defer webClient.conn.Close()
+	defer func() { _ = webClient.conn.Close() }()
 	if err := webClient.writeFrame(wsOpText, []byte(`{"type":"ping"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -601,13 +604,16 @@ func TestSyncWebSocketHandshakePingBroadcastAndShared(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("app token ws status = %d", status)
 	}
-	defer appClient.conn.Close()
+	defer func() { _ = appClient.conn.Close() }()
 	// 空闲 150ms 不应被服务端关闭。
 	time.Sleep(150 * time.Millisecond)
 	if _, _, err := appClient.readFrame(50 * time.Millisecond); err == nil {
 		t.Fatal("unexpected frame while idle")
-	} else if ne, ok := err.(net.Error); ok && !ne.Timeout() {
-		t.Fatalf("idle connection closed: %v", err)
+	} else {
+		var ne net.Error
+		if errors.As(err, &ne) && !ne.Timeout() {
+			t.Fatalf("idle connection closed: %v", err)
+		}
 	}
 
 	// 为共享资源帧准备：第二个用户作为 editor 加入 L1。
@@ -649,7 +655,7 @@ func TestSyncWebSocketHandshakePingBroadcastAndShared(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("editor token ws status = %d", status)
 	}
-	defer editorClient.conn.Close()
+	defer func() { _ = editorClient.conn.Close() }()
 	// 清掉 appClient 可能残留的帧（如果有）；继续。
 	_ = editorID
 	status, pushed, raw = authRequest(t, env.app, http.MethodPost, "/api/v1/sync/push", map[string]any{
@@ -683,7 +689,7 @@ func TestSyncWebSocketHandshakePingBroadcastAndShared(t *testing.T) {
 	}
 
 	// editor 可以推送共享账本 transaction；但不能推 ledger meta（owner_required 拒绝）。
-	editorDevice := editorToken // placeholder to avoid unused
+	editorDevice := editorToken // 占位，避免未使用告警
 	_ = editorDevice
 	// 读取 editor 设备 id：通过 devices 表取第一个。
 	var eDev string

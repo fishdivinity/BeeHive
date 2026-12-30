@@ -513,7 +513,8 @@ func writeIndent(b *encodeSink, n int) {
 // push 记录当前递归路径上的指针/容器；返回键与是否已记录。
 func (e *encoder) push(rv reflect.Value) (visit, bool, error) {
 	var key visit
-	switch rv.Kind() {
+	kind := rv.Kind()
+	switch kind {
 	case reflect.Pointer:
 		if rv.IsNil() {
 			return key, false, nil
@@ -529,6 +530,11 @@ func (e *encoder) push(rv reflect.Value) (visit, bool, error) {
 			return key, false, nil
 		}
 		key = visit{ptr: rv.Pointer(), len: rv.Len(), typ: rv.Type()}
+	case reflect.Invalid, reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Array,
+		reflect.Chan, reflect.Func, reflect.Interface, reflect.String, reflect.Struct, reflect.UnsafePointer:
+		return key, false, nil
 	default:
 		return key, false, nil
 	}

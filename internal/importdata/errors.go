@@ -30,10 +30,10 @@ const (
 // 无 message → 信封 message "Request failed"，其余键（error_code/limit_*）平铺顶层。
 func APIError(status int, errorCode string, extras ...any) *httpx.APIError {
 	e := &httpx.APIError{Status: status}
-	e.WithExtra("error_code", errorCode)
+	e = e.WithExtra("error_code", errorCode)
 	for i := 0; i+1 < len(extras); i += 2 {
 		if key, ok := extras[i].(string); ok {
-			e.WithExtra(key, extras[i+1])
+			e = e.WithExtra(key, extras[i+1])
 		}
 	}
 	return e
@@ -44,6 +44,7 @@ func ErrUploadEmptyFile() *httpx.APIError {
 	return APIError(400, CodeEmptyFile)
 }
 
+// ErrUploadFileTooLarge 返回文件超过上传上限的错误响应。
 func ErrUploadFileTooLarge() *httpx.APIError {
 	return APIError(413, CodeFileTooLarge, "limit_bytes", MaxFileBytes)
 }
@@ -58,26 +59,32 @@ func ErrUploadParseLimitExceeded(kind string, limit int) *httpx.APIError {
 	return APIError(413, CodeParseLimitExceeded, "limit_kind", kind, "limit", limit)
 }
 
+// ErrUploadDecodeFailed 返回上传内容无法解码的错误响应。
 func ErrUploadDecodeFailed() *httpx.APIError {
 	return APIError(400, CodeDecodeFailed)
 }
 
+// ErrUploadNoRows 返回文件没有可导入行的错误响应。
 func ErrUploadNoRows() *httpx.APIError {
 	return APIError(400, CodeNoRows)
 }
 
+// ErrUploadTooManyRows 返回导入行数超过上限的错误响应。
 func ErrUploadTooManyRows() *httpx.APIError {
 	return APIError(413, CodeTooManyRows, "limit_rows", MaxRowCount)
 }
 
+// ErrImportLedgerNotFound 返回目标账本不存在的错误响应。
 func ErrImportLedgerNotFound() *httpx.APIError {
 	return APIError(404, CodeLedgerNotFound)
 }
 
+// ErrImportTokenExpired 返回导入令牌已过期的错误响应。
 func ErrImportTokenExpired() *httpx.APIError {
 	return APIError(410, CodeTokenExpired)
 }
 
+// ErrImportNoTargetLedger 返回未指定目标账本的错误响应。
 func ErrImportNoTargetLedger() *httpx.APIError {
 	return APIError(400, CodeNoTargetLedger)
 }

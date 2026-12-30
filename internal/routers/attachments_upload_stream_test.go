@@ -33,8 +33,8 @@ func parseMultipartFileHeader(t *testing.T, field, name string, data []byte) *mu
 }
 
 func TestReadUploadFileLimitedRejectsDeclaredSizeBeforeOpen(t *testing.T) {
-	// A header with no backing content still reports the declared size. The
-	// helper must reject on Size before calling Open.
+	// 没有底层内容的请求头仍报告声明的大小。
+	// 该辅助函数必须在调用 Open 之前按 Size 拒绝。
 	fh := &multipart.FileHeader{Filename: "big.bin", Size: 2 << 20}
 	data, tooLarge, apiErr := readUploadFileLimited(fh, 1<<20)
 	if apiErr != nil || !tooLarge || data != nil {
@@ -56,12 +56,12 @@ func TestReadUploadFileLimitedStreamsAtLimit(t *testing.T) {
 	if !bytes.Equal(data, payload) {
 		t.Fatal("bounded read changed the payload")
 	}
-	// One byte over: declared size already exceeds the limit.
+	// 超出一个字节：声明大小已超过上限。
 	if data, tooLarge, apiErr := readUploadFileLimited(fh, limit-1); apiErr != nil || !tooLarge || data != nil {
 		t.Fatalf("limit-1 = data:%d tooLarge:%v apiErr:%v", len(data), tooLarge, apiErr)
 	}
-	// Simulate a header without a declared size: the LimitReader path must
-	// still detect the overflow without buffering the whole file.
+	// 模拟没有声明大小的请求头：LimitReader 路径仍必须
+	// 检测到超限，而不缓冲整个文件。
 	fh.Size = 0
 	if data, tooLarge, apiErr := readUploadFileLimited(fh, limit-1); apiErr != nil || !tooLarge || data != nil {
 		t.Fatalf("streaming oversize = data:%d tooLarge:%v apiErr:%v", len(data), tooLarge, apiErr)

@@ -163,7 +163,6 @@ func TestBudgetUsageRoundsAmounts(t *testing.T) {
 		if want == 0 && math.Signbit(usage.Items[0].Used) {
 			t.Fatalf("GetBudgetUsage(%s) used = -0.0, want +0.0", ledgerID)
 		}
-		return
 	}
 	zeroBudgetUsage := func() read.ReadBudgetUsageOut {
 		u, err := env.svc.GetBudgetUsage(env.ctx, "u1", "lg-budget-zero")

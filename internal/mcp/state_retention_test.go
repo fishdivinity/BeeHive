@@ -27,11 +27,11 @@ func stateRetentionInsertRecord(t *testing.T, env *testEnv, id, userID, kind, st
 
 func stateRetentionIDs(t *testing.T, env *testEnv, kind string) []string {
 	t.Helper()
-	rows, err := env.st.ReadDB().Query(`SELECT id FROM mcp_state_records WHERE kind = ? ORDER BY id`, kind)
+	rows, err := env.st.ReadDB().QueryContext(context.Background(), `SELECT id FROM mcp_state_records WHERE kind = ? ORDER BY id`, kind)
 	if err != nil {
 		t.Fatalf("list state ids: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
 		var id string
@@ -49,7 +49,7 @@ func stateRetentionIDs(t *testing.T, env *testEnv, kind string) []string {
 func stateRetentionCount(t *testing.T, env *testEnv, kind, userID string) int {
 	t.Helper()
 	var n int
-	if err := env.st.ReadDB().QueryRow(`SELECT COUNT(*) FROM mcp_state_records WHERE kind = ? AND user_id = ?`,
+	if err := env.st.ReadDB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_state_records WHERE kind = ? AND user_id = ?`,
 		kind, userID).Scan(&n); err != nil {
 		t.Fatalf("count state records: %v", err)
 	}
@@ -97,8 +97,8 @@ func stateRetentionWriteFile(t *testing.T, path, content string, modTime time.Ti
 	}
 }
 
-// TestWorkflowListReturnsBoundedSummaries verifies the list tool keeps every existing
-// response field while replacing oversized data payloads with bounded summaries.
+// TestWorkflowListReturnsBoundedSummaries 验证列表工具保留所有既有
+// 响应字段，同时用有界摘要替换过大的 data payload。
 func TestWorkflowListReturnsBoundedSummaries(t *testing.T) {
 	env := stateRetentionRegisterHandlers(t, newProtocolEnv(t, nil))
 	stateRetentionSeedMembership(t, env)
@@ -181,7 +181,7 @@ func TestWorkflowListReturnsBoundedSummaries(t *testing.T) {
 		t.Fatalf("summarized list item grew to %d bytes", len(encoded))
 	}
 
-	// Small records keep the full data; pagination metadata is unchanged.
+	// 小记录保留完整 data；分页元数据不变。
 	for i := range 2 {
 		stateRetentionInsertRecord(t, env, fmt.Sprintf("rev-extra-%d", i), "u1", "review_item", "open", small, now.Add(time.Duration(i+1)*time.Second))
 	}
@@ -191,8 +191,8 @@ func TestWorkflowListReturnsBoundedSummaries(t *testing.T) {
 	}
 }
 
-// TestPruneMCPStateRetentionKeepsProtectedRecords verifies per-kind TTL cleanup prunes
-// expired non-rule state, removes export files, and keeps in-progress records.
+// TestPruneMCPStateRetentionKeepsProtectedRecords 验证按 kind 的 TTL 清理会删除
+// 过期的非规则状态、删除导出文件，并保留进行中的记录。
 func TestPruneMCPStateRetentionKeepsProtectedRecords(t *testing.T) {
 	env := newProtocolEnv(t, nil)
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
@@ -247,8 +247,8 @@ func TestPruneMCPStateRetentionKeepsProtectedRecords(t *testing.T) {
 	}
 }
 
-// TestPruneMCPStateQuotasAndOrphanFiles verifies oldest-first per-user row quotas and
-// orphan export file cleanup.
+// TestPruneMCPStateQuotasAndOrphanFiles 验证按用户的最旧优先行数配额以及
+// 孤儿导出文件清理。
 func TestPruneMCPStateQuotasAndOrphanFiles(t *testing.T) {
 	env := newProtocolEnv(t, nil)
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
@@ -258,7 +258,7 @@ func TestPruneMCPStateQuotasAndOrphanFiles(t *testing.T) {
 	for i := range exportTotal {
 		id := fmt.Sprintf("exp-quota-%02d", i)
 		stateRetentionInsertRecord(t, env, id, "u1", "export", "ready",
-			fmt.Sprintf(`{"row_count":1,"dataset_revision":1,"file_bytes":7}`),
+			`{"row_count":1,"dataset_revision":1,"file_bytes":7}`,
 			now.Add(-time.Duration(i)*time.Minute))
 		stateRetentionWriteFile(t, filepath.Join(root, id+".csv"), "\ufeffa\r\n", time.Time{})
 	}
@@ -269,8 +269,8 @@ func TestPruneMCPStateQuotasAndOrphanFiles(t *testing.T) {
 		stateRetentionInsertRecord(t, env, id, "u2", "import_plan", "ready", `{"ready":true}`,
 			now.Add(-time.Duration(i)*time.Minute))
 	}
-	// Orphan files: expired CSV, stale temporary staging file, and fresh files that
-	// must survive until their own TTL/staging window elapses.
+	// 孤儿文件：过期的 CSV、过期的临时暂存文件，以及必须保留到各自
+	// TTL/暂存窗口结束的新文件。
 	stateRetentionWriteFile(t, filepath.Join(root, "orphan-old.csv"), "old", now.Add(-48*time.Hour))
 	stateRetentionWriteFile(t, filepath.Join(root, "orphan-new.csv"), "new", now.Add(-time.Hour))
 	stateRetentionWriteFile(t, filepath.Join(root, ".stage-old.tmp"), "old", now.Add(-2*time.Hour))
@@ -300,7 +300,7 @@ func TestPruneMCPStateQuotasAndOrphanFiles(t *testing.T) {
 	for i := range planTotal {
 		id := fmt.Sprintf("plan-quota-%03d", i)
 		var exists int
-		if err := env.st.ReadDB().QueryRow(`SELECT COUNT(*) FROM mcp_state_records WHERE id = ?`, id).Scan(&exists); err != nil {
+		if err := env.st.ReadDB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_state_records WHERE id = ?`, id).Scan(&exists); err != nil {
 			t.Fatal(err)
 		}
 		if want := i < planPolicy.MaxRows; (exists == 1) != want {
@@ -325,15 +325,15 @@ func TestPruneMCPStateQuotasAndOrphanFiles(t *testing.T) {
 	}
 }
 
-// TestTrimStateKindTxBytesQuotaAndProtection exercises the byte budget directly and
-// verifies in-progress rows are never selected for eviction.
+// TestTrimStateKindTxBytesQuotaAndProtection 直接验证字节配额，并
+// 确认进行中的行永远不会被选为淘汰对象。
 func TestTrimStateKindTxBytesQuotaAndProtection(t *testing.T) {
 	env := newProtocolEnv(t, nil)
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	record := `{"x":"` + strings.Repeat("a", 100) + `"}`
 	size := int64(len(record))
-	// Five rows: four ordinary, one protected. Budget for exactly two rows plus a
-	// little slack means the three oldest ordinary rows must be evicted.
+	// 共五行：四条普通记录、一条受保护记录。预算为恰好两行
+	// 再加少量余量，意味着最旧的三条普通记录必须被淘汰。
 	stateRetentionInsertRecord(t, env, "chk-prot", "u1", "checkpoint", "executing", record, now.Add(-10*time.Minute))
 	for i := range 4 {
 		stateRetentionInsertRecord(t, env, fmt.Sprintf("chk-%d", i), "u1", "checkpoint", "confirmed", record, now.Add(-time.Duration(i+1)*time.Minute))
@@ -355,8 +355,8 @@ func TestTrimStateKindTxBytesQuotaAndProtection(t *testing.T) {
 		t.Fatalf("remaining checkpoint ids = %v want [chk-0 chk-prot]", ids)
 	}
 
-	// A strict projection that cannot fit because the only remaining records are
-	// protected must fail instead of evicting them.
+	// 严格投影因只剩受保护记录而无法满足预算时，必须失败，
+	// 而不是淘汰这些受保护记录。
 	var strictErr error
 	if err := env.st.WithTx(context.Background(), func(tx *sql.Tx) error {
 		_, strictErr = trimStateKindTx(context.Background(), tx, "u1", "checkpoint",
@@ -373,8 +373,8 @@ func TestTrimStateKindTxBytesQuotaAndProtection(t *testing.T) {
 	}
 }
 
-// TestSaveRecordEnforcesKindQuotaAndRecordSize verifies write-time quota eviction keeps
-// the newest record and rejects a single oversized record.
+// TestSaveRecordEnforcesKindQuotaAndRecordSize 验证写入时的配额淘汰会保留
+// 最新的记录，并拒绝单条超大记录。
 func TestSaveRecordEnforcesKindQuotaAndRecordSize(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	env := newProtocolEnv(t, func(opts *Options) {
@@ -396,7 +396,7 @@ func TestSaveRecordEnforcesKindQuotaAndRecordSize(t *testing.T) {
 		t.Fatalf("classification_preview rows = %d want %d", got, policy.MaxRows)
 	}
 	var newest int
-	if err := env.st.ReadDB().QueryRow(`SELECT CAST(json_extract(data_json, '$.i') AS INTEGER)
+	if err := env.st.ReadDB().QueryRowContext(context.Background(), `SELECT CAST(json_extract(data_json, '$.i') AS INTEGER)
 		FROM mcp_state_records WHERE kind = 'classification_preview' ORDER BY rowid DESC LIMIT 1`).Scan(&newest); err != nil {
 		t.Fatalf("read newest preview: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestSaveRecordEnforcesKindQuotaAndRecordSize(t *testing.T) {
 		t.Fatalf("save large review_item: %v", err)
 	}
 	var auditMeta string
-	if err := env.st.ReadDB().QueryRow(`SELECT metadata_json FROM audit_logs
+	if err := env.st.ReadDB().QueryRowContext(context.Background(), `SELECT metadata_json FROM audit_logs
 		WHERE action = 'mcp_workflow_review_item' ORDER BY id DESC LIMIT 1`).Scan(&auditMeta); err != nil {
 		t.Fatalf("read workflow audit: %v", err)
 	}

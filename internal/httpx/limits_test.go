@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -28,7 +29,7 @@ func newPolicyTestApp(t *testing.T, policy *RouteLimitPolicy, headerCount int) *
 
 func startTestServer(t *testing.T, app *fiber.App) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,9 @@ func startTestServer(t *testing.T, app *fiber.App) string {
 	}()
 	t.Cleanup(func() {
 		_ = app.ShutdownWithTimeout(2 * time.Second)
-		<-served
+		if err := <-served; err != nil {
+			t.Logf("test listener exit: %v", err)
+		}
 	})
 	return "http://" + ln.Addr().String()
 }
@@ -47,11 +50,11 @@ func startTestServer(t *testing.T, app *fiber.App) string {
 func rawPostHeadersOnly(t *testing.T, baseURL, path string, contentLength int) (int, []byte) {
 	t.Helper()
 	addr := strings.TrimPrefix(baseURL, "http://")
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial raw: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	head := "POST " + path + " HTTP/1.1\r\nHost: " + addr +
 		"\r\nContent-Type: application/json\r\nContent-Length: " + strconv.Itoa(contentLength) + "\r\n\r\n"
@@ -255,7 +258,12 @@ func TestTransportRejectsOversizedBodyBeforeHandler(t *testing.T) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	// 路由级更高上限：1.5MiB 小于 /big 的 2MiB，必须进入业务。
 	below := bytes.Repeat([]byte("a"), 1536*1024)
-	resp, err := client.Post(baseURL+"/big", "application/json", bytes.NewReader(below))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, baseURL+"/big", bytes.NewReader(below))
+	if err != nil {
+		t.Fatalf("new big request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("big below limit: %v", err)
 	}
@@ -272,7 +280,7 @@ func TestTransportRejectsOversizedBodyBeforeHandler(t *testing.T) {
 }
 
 func httptestRequest(method, target string, body []byte) *http.Request {
-	req, _ := http.NewRequest(method, target, bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(context.Background(), method, target, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	return req
 }
@@ -314,7 +322,7 @@ func TestHeaderSizeLimit(t *testing.T) {
 	})
 
 	baseURL := startTestServer(t, app)
-	req, _ := http.NewRequest(http.MethodGet, baseURL+"/ping", nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, baseURL+"/ping", nil)
 	req.Header.Set("X-Big", strings.Repeat("a", 8192))
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
 	if err != nil {

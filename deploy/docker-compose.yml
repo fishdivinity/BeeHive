@@ -9,8 +9,8 @@ services:
     environment:
       DATA_DIR: /data
       WEB_STATIC_DIR: /app/static
-      # 非 development 环境下，默认值或短于 32 字节的密钥会直接拒绝启动。
-      JWT_SECRET: ${JWT_SECRET:?必须设置 JWT_SECRET}
+      # JWT 密钥只保存在数据卷的 /data/.jwt_secret（0600），由程序自动生成/读取，
+      # 不通过环境变量传入，也不要手动编辑该文件。
       # 可选：库中无任何用户时创建首个管理员；完成首启后从 .beehive.env 移除。
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
@@ -18,18 +18,18 @@ services:
       # 反代终结 TLS 时填真实来源；同源部署可留空。
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
     volumes:
+      # 必须保留这个命名卷：数据库、附件与 .jwt_secret 都在 /data。
+      # 首次启动会自动生成 /data/.jwt_secret；不要删除或替换该文件，
+      # 否则会重新生成密钥，导致已签发会话和已保存的 2FA 失效。
       - beehive-data:/data
-      # Web 控制台产物运行时挂载，不打进镜像。挂载源必须事先存在且含 index.html
-      # 与可见的 AGPL §13 源码链接页脚（见 deploy/README.md）；空目录会导致服务启动失败。
-      # 当前仓库没有 web/dist：不提供 Web 页面时注释掉下面整个 bind 项即可仅以 API 启动
-      # （docker compose config 不检查 bind 源是否存在）。
-      # 路径相对 compose 文件所在目录：../web/dist 即仓库根的 web/dist。
-      - type: bind
-        source: ../web/dist
-        target: /app/static
-        read_only: true
-        bind:
-          create_host_path: false
+      # Web 控制台静态产物已内置在镜像的 /app/static，无需挂载仓库的 web/dist。
+      # 如需用自备前端覆盖，注释掉上面的 WEB_STATIC_DIR=/app/static，并启用下面的只读挂载：
+      # - type: bind
+      #   source: /path/to/custom-web-dist
+      #   target: /app/static
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
     restart: unless-stopped
 
 volumes:

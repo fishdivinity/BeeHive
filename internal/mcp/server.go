@@ -33,8 +33,6 @@ const (
 	ServerName = "BeeCount Cloud"
 	// DefaultMaxRequestBytes 是 /mcp 请求体默认上限（够容纳 64MiB 附件的 base64 + JSON 余量）。
 	DefaultMaxRequestBytes int64 = 96 << 20
-	// attachmentMaxForDefault 对应 ATTACHMENT_MAX_UPLOAD_BYTES 的契约默认值 64MiB。
-	attachmentMaxForDefault int64 = 64 << 20
 )
 
 // MaxRequestBytesForUploadLimit 返回覆盖 base64 膨胀（ceil(max/3)*4）加 1MiB JSON 余量的请求体上限。

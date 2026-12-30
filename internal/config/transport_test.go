@@ -62,7 +62,7 @@ func TestConfigFieldsMatchContract(t *testing.T) {
 
 func TestLoadTransportDefaultsAndDotEnv(t *testing.T) {
 	unsetTransportEnv(t)
-	// Defaults come from the contract table.
+	// 默认值来自契约表。
 	cfg, err := Load(t.TempDir())
 	if err != nil {
 		t.Fatalf("Load defaults: %v", err)
@@ -118,7 +118,7 @@ func TestLoadTransportDefaultsAndDotEnv(t *testing.T) {
 		fromDotEnv.WSSendQueueSize != 8 || fromDotEnv.WSSendQueueBytes != 8192 {
 		t.Fatalf(".env transport values not loaded: %+v", fromDotEnv)
 	}
-	// Process environment overrides the file.
+	// 进程环境变量覆盖文件中的值。
 	t.Setenv("HTTP_READ_TIMEOUT", "13s")
 	fromEnv, err := Load(dir)
 	if err != nil {
@@ -179,7 +179,7 @@ func TestValidateTransportValues(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("Validate rejected valid transport config: %v", err)
 	}
-	// Zero/empty values mean "unset" and remain valid.
+	// 零值/空值表示“未设置”，仍然有效。
 	if err := (&Config{AppEnv: "development"}).Validate(); err != nil {
 		t.Fatalf("Validate rejected zero transport config: %v", err)
 	}

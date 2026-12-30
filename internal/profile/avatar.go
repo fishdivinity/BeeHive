@@ -24,7 +24,7 @@ var (
 
 const avatarMaxBytes int64 = 1 << 20
 
-// AvatarMaxBytes returns the maximum accepted avatar upload size in bytes.
+// AvatarMaxBytes 返回接受的头像上传大小上限（字节）。
 func (s *Service) AvatarMaxBytes() int64 { return avatarMaxBytes }
 
 // AvatarUploadOut 是 POST /profile/avatar 响应的最小视图。
@@ -246,5 +246,5 @@ func guessAvatarMime(path string) string {
 	}
 }
 
-// ensure time import is referenced even if future edits trim usage
+// 即使后续编辑移除了 time 的用法，也保证 time import 仍被引用
 var _ = time.Now

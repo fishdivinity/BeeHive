@@ -16,8 +16,11 @@ const (
 	// DefaultUpstreamTimeout 与上游 httpx.Timeout(8.0) 一致。
 	DefaultUpstreamTimeout = 8 * time.Second
 
-	SourceCustom      = "custom"
+	// SourceCustom 表示汇率来自本地手动配置。
+	SourceCustom = "custom"
+	// SourceFawazahmed0 表示汇率来自 fawazahmed0 数据源。
 	SourceFawazahmed0 = "fawazahmed0"
+	// SourceFrankfurter 表示汇率来自 Frankfurter 数据源。
 	SourceFrankfurter = "frankfurter"
 
 	fawazPathTemplate = "/npm/@fawazahmed0/currency-api@latest/v1/currencies/{base}.min.json"
@@ -173,7 +176,7 @@ func (p *Proxy) fetchJSON(ctx context.Context, url string, dst any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return fmt.Errorf("unexpected HTTP status %s", resp.Status)

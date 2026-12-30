@@ -82,16 +82,16 @@ func loadSchemaSnapshot(ctx context.Context, db *sql.DB) (*schemaSnapshot, error
 		var name string
 		var ddl sql.NullString
 		if err := rows.Scan(&name, &ddl); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		tbls = append(tbls, tblRow{name, ddl.String})
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, t := range tbls {
 		ts := &tableSchema{
 			Name:    t.name,
@@ -110,7 +110,7 @@ func loadSchemaSnapshot(ctx context.Context, db *sql.DB) (*schemaSnapshot, error
 			var cs columnSchema
 			var dflt sql.NullString
 			if err := cr.Scan(&cid, &cs.Name, &cs.Type, &cs.NotNull, &dflt, &cs.PK, &cs.Hidden); err != nil {
-				cr.Close()
+				_ = cr.Close()
 				return nil, err
 			}
 			cs.Type = normalizeType(cs.Type)
@@ -120,10 +120,10 @@ func loadSchemaSnapshot(ctx context.Context, db *sql.DB) (*schemaSnapshot, error
 			ts.Columns = append(ts.Columns, cs)
 		}
 		if err := cr.Err(); err != nil {
-			cr.Close()
+			_ = cr.Close()
 			return nil, err
 		}
-		cr.Close()
+		_ = cr.Close()
 
 		// 外键声明。
 		fr, err := db.QueryContext(ctx, `SELECT "table", "from", "to", on_update, on_delete, match FROM pragma_foreign_key_list(?) ORDER BY id, seq`, t.name)
@@ -134,17 +134,17 @@ func loadSchemaSnapshot(ctx context.Context, db *sql.DB) (*schemaSnapshot, error
 			var fk fkSchema
 			var to sql.NullString
 			if err := fr.Scan(&fk.Table, &fk.From, &to, &fk.OnUpdate, &fk.OnDelete, &fk.Match); err != nil {
-				fr.Close()
+				_ = fr.Close()
 				return nil, err
 			}
 			fk.To = to.String
 			ts.FKs = append(ts.FKs, fk)
 		}
 		if err := fr.Err(); err != nil {
-			fr.Close()
+			_ = fr.Close()
 			return nil, err
 		}
-		fr.Close()
+		_ = fr.Close()
 		sort.Slice(ts.FKs, func(i, j int) bool {
 			return fkKey(ts.FKs[i]) < fkKey(ts.FKs[j])
 		})
@@ -164,16 +164,16 @@ func loadSchemaSnapshot(ctx context.Context, db *sql.DB) (*schemaSnapshot, error
 		for ir.Next() {
 			var r idxRow
 			if err := ir.Scan(&r.name, &r.unique, &r.partial, &r.origin); err != nil {
-				ir.Close()
+				_ = ir.Close()
 				return nil, err
 			}
 			idxRows = append(idxRows, r)
 		}
 		if err := ir.Err(); err != nil {
-			ir.Close()
+			_ = ir.Close()
 			return nil, err
 		}
-		ir.Close()
+		_ = ir.Close()
 		for _, r := range idxRows {
 			if r.origin != "c" {
 				continue
@@ -191,17 +191,17 @@ func loadSchemaSnapshot(ctx context.Context, db *sql.DB) (*schemaSnapshot, error
 				var ic indexColumnSchema
 				var cname sql.NullString
 				if err := xr.Scan(&ic.Seqno, &ic.Cid, &cname, &ic.Desc, &ic.Coll, &ic.Key); err != nil {
-					xr.Close()
+					_ = xr.Close()
 					return nil, err
 				}
 				ic.Name = cname.String
 				idx.Columns = append(idx.Columns, ic)
 			}
 			if err := xr.Err(); err != nil {
-				xr.Close()
+				_ = xr.Close()
 				return nil, err
 			}
-			xr.Close()
+			_ = xr.Close()
 			ts.Indexes[idx.Name] = idx
 		}
 		snap.Tables[t.name] = ts
@@ -238,7 +238,7 @@ func sqlTokens(raw string) []string {
 		}
 		if c == '/' && i+1 < n && raw[i+1] == '*' {
 			i += 2
-			for i+1 < n && !(raw[i] == '*' && raw[i+1] == '/') {
+			for i+1 < n && (raw[i] != '*' || raw[i+1] != '/') {
 				i++
 			}
 			if i+1 < n {
@@ -362,7 +362,7 @@ func extractChecks(raw string) []string {
 		}
 		if c == '/' && i+1 < n && raw[i+1] == '*' {
 			i += 2
-			for i+1 < n && !(raw[i] == '*' && raw[i+1] == '/') {
+			for i+1 < n && (raw[i] != '*' || raw[i+1] != '/') {
 				i++
 			}
 			if i+1 < n {
@@ -657,7 +657,7 @@ func reverseSchemaBaseline(ctx context.Context) (*schemaSnapshot, error) {
 			reverseSchemaCacheErr = err
 			return
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		db.SetMaxOpenConns(1)
 		if err := db.PingContext(ctx); err != nil {
 			reverseSchemaCacheErr = err

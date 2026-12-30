@@ -15,7 +15,7 @@
 - 准备一个新的空目标卷或空目标目录；已有数据库或其他数据的目标会被拒绝。目标卷不存在时，下面的封装脚本会自动创建。
 - 旧数据卷根目录下需要有 `beecount.db`；`attachments/` 与 `backups/` 存在时会一并复制。旧 `attachments/.thumbnails/` 缓存不复制，BeeHive 会按需重新生成。
 - 迁移入口以镜像内的 UID `65532` 运行，需要能读取旧数据卷；宿主目标目录需要能让 UID `65532` 写入（命名卷由镜像初始化，无需额外授权）。
-- 准备与之后启动 BeeHive 时一致的 `.beehive.env`，并复用旧服务的 `JWT_SECRET`。迁移不复制 `rclone.conf`、RAG 缓存或旧服务环境变量，这些按新部署单独配置。
+- 迁移不复制 `rclone.conf`、RAG 缓存、旧服务环境变量或 `.jwt_secret`。如需保留旧登录会话与 2FA，停服前取得旧 BeeCount-Cloud 的 JWT 密钥并写入目标数据卷的 `.jwt_secret`（0600，程序只读密钥值，可带注释行）；否则 BeeHive 首次启动会生成新密钥，旧会话与 2FA 密文不能沿用。其他变量按新部署单独配置（BeeHive 新部署无需 `.beehive.env` 或 `JWT_SECRET`）。
 
 ## 方式一：宿主封装脚本
 
@@ -51,7 +51,7 @@ sh scripts/beecount-cloud-migrate.sh \
 
 ## 方式二：Docker Compose
 
-已有 `deploy/docker-compose.yml`、`.beehive.env`，并且旧 BeeCount Cloud 数据卷是命名卷时，可叠加一次性迁移 overlay。先查出旧数据卷的真实名称（Compose 常会给卷加项目前缀）：
+已有 `deploy/docker-compose.yml`，并且旧 BeeCount Cloud 数据卷是命名卷时，可叠加一次性迁移 overlay（`.beehive.env` 仅在需要 `BOOTSTRAP_ADMIN_*` 等可选变量时使用，JWT 密钥不需要）。先查出旧数据卷的真实名称（Compose 常会给卷加项目前缀）：
 
 ```bash
 docker volume ls --format '{{.Name}}'
@@ -61,7 +61,6 @@ docker volume ls --format '{{.Name}}'
 
 ```bash
 BEEHIVE_CLOUD_SOURCE_VOLUME=<旧数据卷名> \
-  docker compose --env-file .beehive.env \
   -f deploy/docker-compose.yml \
   -f deploy/docker-compose.beecount-cloud-migrate.yml \
   run --rm beecount-cloud-migrate
@@ -77,7 +76,7 @@ docker compose --env-file .beehive.env `
   run --rm beecount-cloud-migrate
 ```
 
-overlay 把旧卷只读挂到 `/source`，把 base compose 的 `beehive-data` 目标卷挂到 `/data`。`BEEHIVE_CLOUD_SOURCE_VOLUME` 要填旧数据卷名，不能填服务或容器名。若 base compose 的 `../web/dist` 静态目录缺失，`compose run` 也会因挂载源不存在失败，此时先准备好 Web 产物，或改用上面的封装脚本。
+overlay 把旧卷只读挂到 `/source`，把 base compose 的 `beehive-data` 目标卷挂到 `/data`。`BEEHIVE_CLOUD_SOURCE_VOLUME` 要填旧数据卷名，不能填服务或容器名。base compose 使用镜像内置的 Web 控制台，不再依赖仓库的 `web/dist` 挂载。
 
 ## 校验与启动
 
@@ -94,10 +93,10 @@ migration-report.json
 确认报告 `verify.ok` 为 `true`、命令退出码为 `0` 后，用该目标卷正常启动 BeeHive；不要把旧 Python 数据卷同时挂到这个 Go 容器。Compose 目标卷已有 `beehive-data` 时直接启动：
 
 ```bash
-docker compose --env-file .beehive.env -f deploy/docker-compose.yml up -d beehive
+docker compose -f deploy/docker-compose.yml up -d beehive
 ```
 
-若用 `docker run`，沿用原来的 `JWT_SECRET` 与部署参数，把命名卷或宿主目录挂到 `/data`，镜像默认入口会启动 `beehive`。迁移完成后不要再对同一个目标重复运行迁移脚本。
+若用 `docker run`，把命名卷或宿主目录挂到 `/data`，镜像默认入口会启动 `beehive`。若旧 BeeCount-Cloud 只通过 `JWT_SECRET` 环境变量提供密钥且尚未写入目标数据卷的 `.jwt_secret`，可在首次启动时临时传入该旧的强 `JWT_SECRET`，程序会一次性写入 `.jwt_secret`，之后移除该环境变量；更推荐直接把旧密钥写入目标数据卷的 `.jwt_secret`。迁移完成后不要再对同一个目标重复运行迁移脚本。
 
 需要回滚时，停止 BeeHive，然后用原来的旧 BeeCount Cloud 数据卷启动旧服务。旧卷在迁移过程中保持只读，未被改写；如果切换后已经在 Go 侧产生了新写入，直接回退只能看到切换时点的数据，反向导出与损失说明见 [根目录更新日志](../CHANGELOG.md) 的「升级须知」。
 

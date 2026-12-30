@@ -42,7 +42,7 @@ func TestGenerateRecoveryCodesShape(t *testing.T) {
 }
 
 func TestRecoveryCodeFormattingAndHashes(t *testing.T) {
-	// Python: base64.b32encode(bytes([0,1,2,3,4])).lower() -> aaaqeaye.
+	// Python 中对应：base64.b32encode(bytes([0,1,2,3,4])).lower() -> aaaqeaye。
 	if got := FormatRecoveryCode([]byte{0, 1, 2, 3, 4}); got != "aaaq-eaye" {
 		t.Fatalf("FormatRecoveryCode = %q, want aaaq-eaye", got)
 	}

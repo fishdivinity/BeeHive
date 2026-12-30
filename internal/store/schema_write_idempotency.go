@@ -1,10 +1,10 @@
 package store
 
-// writeIdempotencyMigration adds the Web write idempotency receipt table.
+// writeIdempotencyMigration 新增 Web 写入幂等回执表。
 //
-// Mirrors upstream sync_push_idempotency and write.SQLIdempotencyMigration.
-// Kept as migration 6 so databases at schema version 4 upgrade in place; tests
-// and production both get the table exclusively through Store.Migrate.
+// 与上游 sync_push_idempotency 和 write.SQLIdempotencyMigration 对齐。
+// 保留为迁移 6，使 schema 版本 4 的数据库可以原地升级；测试
+// 与生产都只通过 Store.Migrate 获得该表。
 var writeIdempotencyMigration = migration{
 	Version: 6,
 	Name:    "write_idempotency",

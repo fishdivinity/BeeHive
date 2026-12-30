@@ -63,40 +63,11 @@ func wrapValidate(expr string, err error) error {
 	return fmt.Errorf("Error validating expression %s: %s", pyReprString(expr), err.Error())
 }
 
-// parseDigits 解析纯 ASCII 数字 token（APScheduler 正则 \d+，不接受 +5，溢出时显式报错）。
-func parseDigits(tok string) (int, bool) {
-	if tok == "" {
-		return 0, false
-	}
-	for i := 0; i < len(tok); i++ {
-		if tok[i] < '0' || tok[i] > '9' {
-			return 0, false
-		}
-	}
-	v, err := strconv.Atoi(tok)
-	if err != nil {
-		return 0, false
-	}
-	return v, true
-}
-
-func isLowerLetters(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < 'a' || s[i] > 'z' {
-			return false
-		}
-	}
-	return true
-}
-
 // compileCronPart 按 APScheduler 3.11.2 BaseField.compile_expression 的编译器顺序解析单个逗号分段。
 func compileCronPart(part, field string, min, max int, kind string, out *cronField) error {
 	lower := strings.ToLower(part)
 
-	// 1) AllExpression: \*(?:/(?P<step>\d+))?$
+	// 1) AllExpression 正则：\*(?:/(?P<step>\d+))?$
 	if strings.HasPrefix(lower, "*") {
 		rest := lower[1:]
 		if rest == "" || (strings.HasPrefix(rest, "/") && isDigitsOnly(rest[1:])) {
@@ -104,7 +75,7 @@ func compileCronPart(part, field string, min, max int, kind string, out *cronFie
 			if strings.HasPrefix(rest, "/") {
 				step, _ = strconv.Atoi(rest[1:])
 				if step == 0 {
-					return fmt.Errorf("Increment must be higher than 0")
+					return fmt.Errorf("Increment must be higher than 0") //nolint:staticcheck // 错误文案与上游/契约保持一致
 				}
 			}
 			valueRange := max - min
@@ -121,17 +92,17 @@ func compileCronPart(part, field string, min, max int, kind string, out *cronFie
 		}
 	}
 
-	// 2) RangeExpression: (?P<first>\d+)(?:-(?P<last>\d+))?(?:/(?P<step>\d+))?$
+	// 2) RangeExpression 正则：(?P<first>\d+)(?:-(?P<last>\d+))?(?:/(?P<step>\d+))?$
 	if first, last, step, lastSet, stepSet, ok := matchNumericRange(lower); ok {
 		if stepSet && step == 0 {
-			return fmt.Errorf("Increment must be higher than 0")
+			return fmt.Errorf("Increment must be higher than 0") //nolint:staticcheck // 错误文案与上游/契约保持一致
 		}
 		if !lastSet && !stepSet {
 			last = first
 			lastSet = true
 		}
 		if lastSet && first > last {
-			return fmt.Errorf("The minimum value in a range must not be higher than the maximum")
+			return fmt.Errorf("The minimum value in a range must not be higher than the maximum") //nolint:staticcheck // 错误文案与上游/契约保持一致
 		}
 		// AllExpression.validate_range 先于 Range 边界校验。
 		valueRange := max - min
@@ -159,7 +130,7 @@ func compileCronPart(part, field string, min, max int, kind string, out *cronFie
 		stepVal := 1
 		if stepSet {
 			if step == 0 {
-				return fmt.Errorf("Increment must be higher than 0")
+				return fmt.Errorf("Increment must be higher than 0") //nolint:staticcheck // 错误文案与上游/契约保持一致
 			}
 			stepVal = step
 		}
@@ -177,32 +148,31 @@ func compileCronPart(part, field string, min, max int, kind string, out *cronFie
 			if kind == "month" {
 				firstNum = monthIndex(first)
 				if firstNum == 0 {
-					return fmt.Errorf("Invalid month name %q", first)
+					return fmt.Errorf("Invalid month name %q", first) //nolint:staticcheck // 错误文案与上游/契约保持一致
 				}
 				if lastSet {
 					lastNum = monthIndex(last)
 					if lastNum == 0 {
-						return fmt.Errorf("Invalid month name %q", last)
+						return fmt.Errorf("Invalid month name %q", last) //nolint:staticcheck // 错误文案与上游/契约保持一致
 					}
 				}
 			} else {
 				firstNum = weekdayIndex(first)
 				if firstNum < 0 {
-					return fmt.Errorf("Invalid weekday name %q", first)
+					return fmt.Errorf("Invalid weekday name %q", first) //nolint:staticcheck // 错误文案与上游/契约保持一致
 				}
 				if lastSet {
 					lastNum = weekdayIndex(last)
 					if lastNum < 0 {
-						return fmt.Errorf("Invalid weekday name %q", last)
+						return fmt.Errorf("Invalid weekday name %q", last) //nolint:staticcheck // 错误文案与上游/契约保持一致
 					}
 				}
 			}
 			if !lastSet {
 				lastNum = firstNum
-				lastSet = true
 			}
 			if firstNum > lastNum {
-				return fmt.Errorf("The minimum value in a range must not be higher than the maximum")
+				return fmt.Errorf("The minimum value in a range must not be higher than the maximum") //nolint:staticcheck // 错误文案与上游/契约保持一致
 			}
 			if firstNum < min {
 				return wrapValidate(part, fmt.Errorf("the first value (%d) is lower than the minimum value (%d)", firstNum, min))
@@ -223,7 +193,7 @@ func compileCronPart(part, field string, min, max int, kind string, out *cronFie
 		return nil
 	}
 
-	return fmt.Errorf("Unrecognized expression %q for field %q", part, field)
+	return fmt.Errorf("Unrecognized expression %q for field %q", part, field) //nolint:staticcheck // 错误文案与上游/契约保持一致
 }
 
 func isDigitsOnly(s string) bool {
@@ -296,7 +266,7 @@ func matchNamedRange(s string) (first, last string, lastSet, ok bool) {
 func parseCronFieldToken(expr, field string, min, max int, kind string) (cronField, error) {
 	out := cronField{values: map[int]bool{}}
 	if expr == "" {
-		return out, fmt.Errorf("Unrecognized expression %q for field %q", "", field)
+		return out, fmt.Errorf("Unrecognized expression %q for field %q", "", field) //nolint:staticcheck // 错误文案与上游/契约保持一致
 	}
 	for part := range strings.SplitSeq(expr, ",") {
 		if err := compileCronPart(part, field, min, max, kind, &out); err != nil {
@@ -310,7 +280,7 @@ func parseCronFieldToken(expr, field string, min, max int, kind string) (cronFie
 func ParseCrontab(expr string) (*CronExpr, error) {
 	fields := strings.Fields(expr)
 	if len(fields) != 5 {
-		return nil, fmt.Errorf("Wrong number of fields; got %d, expected 5", len(fields))
+		return nil, fmt.Errorf("Wrong number of fields; got %d, expected 5", len(fields)) //nolint:staticcheck // 错误文案与上游/契约保持一致
 	}
 	c := &CronExpr{raw: expr}
 	var err error
@@ -339,7 +309,7 @@ func lastDayOfMonth(year int, month time.Month) int {
 
 func (c *CronExpr) dayMatches(t time.Time) bool {
 	domMatch := c.day.matches(t.Day()) || (c.day.last && t.Day() == lastDayOfMonth(t.Year(), t.Month()))
-	// Go Weekday: Sunday=0..Saturday=6；APScheduler: Monday=0..Sunday=6。
+	// Go Weekday：周日=0..周六=6；APScheduler：周一=0..周日=6。
 	dow := (int(t.Weekday()) + 6) % 7
 	dowMatch := c.weekday.matches(dow)
 	// APScheduler CronTrigger：day 与 day_of_week 都受限时取交集（AND），与 Vixie cron 的 OR 不同。

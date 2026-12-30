@@ -2,6 +2,7 @@ package routers
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -183,7 +184,7 @@ func TestWebSocketHandshakeDisabledUserAndCloseUser(t *testing.T) {
 	t.Cleanup(func() { _ = client.conn.Close() })
 
 	// 禁用用户后：既有连接由 CloseUser 主动断开，新握手被拒。
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_enabled=0 WHERE id=?`, userID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_enabled=0 WHERE id=?`, userID); err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
 	if got := env.hub.CloseUser(userID); got != 1 {
@@ -197,14 +198,14 @@ func TestWebSocketHandshakeDisabledUserAndCloseUser(t *testing.T) {
 		t.Fatalf("disabled user handshake = %d, want 403", status)
 	}
 	// 重新启用后可连接；删除用户后握手被拒。
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_enabled=1 WHERE id=?`, userID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_enabled=1 WHERE id=?`, userID); err != nil {
 		t.Fatalf("enable user: %v", err)
 	}
 	client2, status := dialWS(t, addr, tok)
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("re-enabled handshake = %d", status)
 	}
-	if _, err := env.store.DB().Exec(`DELETE FROM users WHERE id=?`, userID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `DELETE FROM users WHERE id=?`, userID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
 	if _, status := dialWS(t, addr, tok); status != http.StatusForbidden {

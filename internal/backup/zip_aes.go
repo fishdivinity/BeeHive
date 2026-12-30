@@ -66,7 +66,6 @@ type zipEntry struct {
 	name          string
 	modTime       time.Time
 	mode          os.FileMode
-	isDir         bool
 	headerOffset  uint64
 	flags         uint16
 	method        uint16
@@ -159,8 +158,8 @@ func buildEncryptedZip(srcDir, outputPath, passphrase string) (size int64, err e
 		binary.LittleEndian.PutUint64(rec[4:12], 44)
 		binary.LittleEndian.PutUint16(rec[12:14], zipVersionZIP64)
 		binary.LittleEndian.PutUint16(rec[14:16], zipVersionZIP64)
-		binary.LittleEndian.PutUint32(rec[16:20], 0) // number of this disk
-		binary.LittleEndian.PutUint32(rec[20:24], 0) // disk with start of central directory
+		binary.LittleEndian.PutUint32(rec[16:20], 0) // 本磁盘编号
+		binary.LittleEndian.PutUint32(rec[20:24], 0) // 中央目录起始所在磁盘
 		binary.LittleEndian.PutUint64(rec[24:32], entries)
 		binary.LittleEndian.PutUint64(rec[32:40], entries)
 		binary.LittleEndian.PutUint64(rec[40:48], cdSize)
@@ -332,12 +331,12 @@ func writeEncryptedEntryStream(out *os.File, name string, info os.FileInfo, srcP
 	var local bytes.Buffer
 	le := func(v any) { _ = binary.Write(&local, binary.LittleEndian, v) }
 	le(uint32(0x04034b50))
-	le(uint16(zipVersionAES)) // version needed: WinZip AES 5.1 (>= ZIP64 4.5)
+	le(uint16(zipVersionAES)) // 最低所需版本：WinZip AES 5.1（>= ZIP64 4.5）
 	le(flags)
 	le(uint16(zipMethodWinZipAE))
 	le(dosTime)
 	le(dosDate)
-	le(uint32(0)) // CRC=0 (AE-2)
+	le(uint32(0)) // CRC 为 0（AE-2）
 	le(compressed32)
 	le(uncompressed32)
 	le(uint16(len(name)))
@@ -414,8 +413,8 @@ func writeCentralEntry(buf *bytes.Buffer, e *zipEntry) (bool, error) {
 	}
 	le := func(v any) { _ = binary.Write(buf, binary.LittleEndian, v) }
 	le(uint32(0x02014b50))
-	le(uint16(uint16(e.createSystem)<<8 | 20)) // version made by
-	le(uint16(zipVersionAES))                  // version needed
+	le(uint16(uint16(e.createSystem)<<8 | 20)) // version made by（创建方）
+	le(uint16(zipVersionAES))                  // version needed（最低所需版本）
 	le(e.flags)
 	le(e.method)
 	le(dosTime)
@@ -433,9 +432,9 @@ func writeCentralEntry(buf *bytes.Buffer, e *zipEntry) (bool, error) {
 	le(uncompressed32)
 	le(uint16(len(e.name)))
 	le(uint16(len(extra)))
-	le(uint16(0)) // comment len
-	le(uint16(0)) // disk start
-	le(uint16(0)) // internal attrs
+	le(uint16(0)) // 注释长度
+	le(uint16(0)) // 起始磁盘
+	le(uint16(0)) // 内部属性
 	le(e.externalAttrs)
 	offset32 := uint32(e.headerOffset)
 	if needO {
@@ -506,7 +505,7 @@ type winZipCTR struct {
 
 func newWinZipCTR(block cipher.Block) *winZipCTR {
 	c := &winZipCTR{block: block, ksPos: 16}
-	c.counter[0] = 1 // initial_value=1, little-endian
+	c.counter[0] = 1 // initial_value=1，小端序
 	return c
 }
 
@@ -625,7 +624,7 @@ func (r *zipDecryptReader) Finish() error {
 	var buf [4096]byte
 	for {
 		_, err := r.Read(buf[:])
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return r.endErr
 		}
 		if err != nil {
@@ -641,7 +640,7 @@ func extractZip(zipPath, dstDir, passphrase string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil {
 		return err
@@ -1007,7 +1006,7 @@ func extractZipEntry(file *os.File, fileSize int64, e *zipEntry, target, passphr
 		if aeVersion != winZipAESVersion1 && aeVersion != winZipAESVersion2 {
 			return fmt.Errorf("unsupported AES version %d", aeVersion)
 		}
-		keyLen, saltLen := 32, 16
+		var keyLen, saltLen int
 		switch strength {
 		case 1:
 			keyLen, saltLen = 16, 8
@@ -1066,10 +1065,10 @@ func extractZipEntry(file *os.File, fileSize int64, e *zipEntry, target, passphr
 	if e.uncompressed > math.MaxInt64-1 {
 		return errors.New("declared uncompressed size too large")
 	}
-	var decompressed io.Reader = plainReader
+	decompressed := plainReader
 	if compression == zipMethodDeflate {
 		fr := flate.NewReader(plainReader)
-		defer fr.Close()
+		defer func() { _ = fr.Close() }()
 		decompressed = fr
 	}
 	dir := filepath.Dir(target)

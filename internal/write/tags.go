@@ -29,7 +29,7 @@ func resolveAITagNameTx(ctx context.Context, tx *sql.Tx, userID, locale string) 
 	if err != nil {
 		return "", &UnexpectedError{Err: fmt.Errorf("查 AI 标签：%w", err)}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var name sql.NullString
 		if err := rows.Scan(&name); err != nil {
@@ -221,7 +221,7 @@ func renameCascadeTag(ctx context.Context, tx *sql.Tx, userID, ledgerID, tagSync
 			tagsCSV, tagIDs         sql.NullString
 		)
 		if err := rows.Scan(&ledgerID, &syncID, &tagsCSV, &tagIDs, &owner); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, &UnexpectedError{Err: err}
 		}
 		candidates = append(candidates, candidate{
@@ -230,16 +230,16 @@ func renameCascadeTag(ctx context.Context, tx *sql.Tx, userID, ledgerID, tagSync
 		})
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, &UnexpectedError{Err: err}
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	stmt, err := tx.PrepareContext(ctx, `UPDATE read_tx_projection SET tags_csv = ? WHERE ledger_id = ? AND sync_id = ?`)
 	if err != nil {
 		return nil, &UnexpectedError{Err: err}
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 	var affected []txRef
 	for _, c := range candidates {
 		if !c.tagsCSV.Valid || strings.TrimSpace(c.tagsCSV.String) == "" {
@@ -434,7 +434,7 @@ func detachTagReferences(ctx context.Context, tx *sql.Tx, userID, tagID, oldName
 			tagsCSV, tagIDs         sql.NullString
 		)
 		if err := rows.Scan(&ledgerID, &syncID, &tagsCSV, &tagIDs, &owner); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, &UnexpectedError{Err: err}
 		}
 		candidates = append(candidates, candidate{
@@ -443,10 +443,10 @@ func detachTagReferences(ctx context.Context, tx *sql.Tx, userID, tagID, oldName
 		})
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, &UnexpectedError{Err: err}
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	var affected []txRef
 	for _, c := range candidates {
@@ -626,7 +626,7 @@ func ensureTagsForBatch(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, user
 		var id string
 		var name sql.NullString
 		if err := rows.Scan(&id, &name); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, &UnexpectedError{Err: err}
 		}
 		trimmed := strings.TrimSpace(name.String)
@@ -642,10 +642,10 @@ func ensureTagsForBatch(ctx context.Context, tx *sql.Tx, ledger *ledgerRef, user
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, &UnexpectedError{Err: err}
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	var needed []string
 	for _, name := range autoTagNames {

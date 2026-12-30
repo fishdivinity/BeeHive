@@ -74,8 +74,8 @@ func TestStoragePathContainmentAndSymlinks(t *testing.T) {
 		t.Fatalf("inside file still exists: %v", err)
 	}
 	if _, err := RemoveStorageFile(root, outsideFile); !errors.Is(err, os.ErrNotExist) {
-		// A missing file may surface directly; the important part is that the
-		// outside path is never deleted.
+		// 文件缺失可能直接作为错误返回；重要的是
+		// 根外路径绝不会被删除。
 		t.Logf("remove outside file returned %v", err)
 	}
 	if _, err := os.Stat(outsideFile); err != nil {
@@ -113,7 +113,7 @@ func TestAttachmentReferenceScanIsExact(t *testing.T) {
 	now := store.FormatTime(e.now)
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := e.st.DB().Exec(query, args...); err != nil {
+		if _, err := e.st.DB().ExecContext(context.Background(), query, args...); err != nil {
 			t.Fatalf("exec %q: %v", query, err)
 		}
 	}
@@ -135,17 +135,17 @@ func TestAttachmentReferenceScanIsExact(t *testing.T) {
 		id   string
 		want bool
 	}{
-		{"attXA1", true},    // exact match
-		{"attX_1", true},    // exact match; '_' is literal
-		{"attX%1", false},   // '%' must not act as a wildcard
-		{"attXA", false},    // substring is not a reference
-		{"attSpaced", true}, // JSON whitespace is irrelevant
-		{"attP_1", true},    // pending key exact
-		{"attP%1", false},   // pending '%' literal
-		{"attPA1", false},   // pending substring
-		{"iconA1", true},    // category icon exact
-		{"icon%1", false},   // category icon wildcard must not match
-		{"attOther", false}, // other user's rows do not count
+		{"attXA1", true},    // 精确匹配
+		{"attX_1", true},    // 精确匹配；'_' 按字面量处理
+		{"attX%1", false},   // '%' 不得作为通配符
+		{"attXA", false},    // 子串不算引用
+		{"attSpaced", true}, // JSON 空白不影响匹配
+		{"attP_1", true},    // pending key 精确匹配
+		{"attP%1", false},   // pending 中的 '%' 按字面量处理
+		{"attPA1", false},   // pending 子串不算引用
+		{"iconA1", true},    // 分类图标精确匹配
+		{"icon%1", false},   // 分类图标通配符不得匹配
+		{"attOther", false}, // 其他用户的行不计入
 		{"att-missing", false},
 	}
 	for _, tc := range cases {
@@ -166,7 +166,7 @@ func TestAttachmentReferenceScanIsExact(t *testing.T) {
 	if got, err := AttachmentReferencedInLedger(ctx, e.st.DB(), "l-other", "attOther"); err != nil || !got {
 		t.Errorf("ledger reference l-other attOther = %v err=%v, want true", got, err)
 	}
-	// Category icons are user-scoped, not ledger-scoped.
+	// 分类图标属于用户作用域，而不是账本作用域。
 	if got, err := AttachmentReferencedInLedger(ctx, e.st.DB(), "l-1", "iconA1"); err != nil || got {
 		t.Errorf("ledger reference iconA1 = %v err=%v, want false", got, err)
 	}

@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -25,7 +26,7 @@ func mcpSharedSeed(t *testing.T) (env *sharedTestEnv, ownerToken, ownerID, edito
 	env.createLedger(ownerToken, "L01", "Shared Book", "CNY", 1)
 	env.addMember(ownerToken, "L01", editorToken)
 	internalID := env.ledgerInternalID("L01", ownerID)
-	if _, err := env.store.DB().Exec(`INSERT INTO ledger_members(ledger_id, user_id, role, invited_by, joined_at)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO ledger_members(ledger_id, user_id, role, invited_by, joined_at)
 		VALUES (?, ?, 'viewer', ?, ?)`, internalID, viewerID, ownerID, store.FormatTime(env.now)); err != nil {
 		t.Fatalf("seed viewer member: %v", err)
 	}
@@ -60,7 +61,7 @@ func mcpSharedWantErrContains(t *testing.T, env *sharedTestEnv, pat, tool string
 func mcpSharedLedgerIDOf(t *testing.T, env *sharedTestEnv, externalID string) string {
 	t.Helper()
 	var id string
-	if err := env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = ? LIMIT 1`, externalID).Scan(&id); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = ? LIMIT 1`, externalID).Scan(&id); err != nil {
 		t.Fatalf("ledger internal id %s: %v", externalID, err)
 	}
 	return id
@@ -277,15 +278,15 @@ func TestMCPSharedLedgerBroadcastAndDelete(t *testing.T) {
 
 	addr := startSharedListener(t, env.app)
 	ownerWS := dialSharedWS(t, addr, ownerToken)
-	defer ownerWS.conn.Close()
+	defer func() { _ = ownerWS.conn.Close() }()
 	ownerWS2 := dialSharedWS(t, addr, ownerToken)
-	defer ownerWS2.conn.Close()
+	defer func() { _ = ownerWS2.conn.Close() }()
 	editorWS := dialSharedWS(t, addr, editorToken)
-	defer editorWS.conn.Close()
+	defer func() { _ = editorWS.conn.Close() }()
 	viewerWS := dialSharedWS(t, addr, viewerToken)
-	defer viewerWS.conn.Close()
+	defer func() { _ = viewerWS.conn.Close() }()
 	outsiderWS := dialSharedWS(t, addr, outsiderToken)
-	defer outsiderWS.conn.Close()
+	defer func() { _ = outsiderWS.conn.Close() }()
 
 	// 1) editor 写交易：owner（两连接）/editor/viewer 均收到 sync_change；非成员不收。
 	mcpToolOK(t, env, editorPAT, "create_transaction", map[string]any{
@@ -499,7 +500,7 @@ func TestMCPFailedRetryLostResponseAndErrorClear(t *testing.T) {
 	}
 	opID := first["operation_id"].(string)
 	syncID := first["sync_id"].(string)
-	if _, err := env.store.DB().Exec(`UPDATE mcp_write_operations
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE mcp_write_operations
 		SET status = 'failed', results_json = '[]', error_json = '{"step":0,"code":"Error","retryable":true}',
 		    lease_id = NULL, lease_until = NULL WHERE id = ?`, opID); err != nil {
 		t.Fatalf("simulate lost response: %v", err)
@@ -515,7 +516,7 @@ func TestMCPFailedRetryLostResponseAndErrorClear(t *testing.T) {
 		t.Fatalf("transactions after lost-response replay = %v want 1", total)
 	}
 	var errJSON *string
-	if err := env.store.DB().QueryRow(`SELECT error_json FROM mcp_write_operations WHERE id = ?`, opID).Scan(&errJSON); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT error_json FROM mcp_write_operations WHERE id = ?`, opID).Scan(&errJSON); err != nil {
 		t.Fatal(err)
 	}
 	if errJSON != nil && strings.TrimSpace(*errJSON) != "" {
@@ -545,7 +546,7 @@ func TestMCPFailedRetryLostResponseAndErrorClear(t *testing.T) {
 		t.Fatalf("duplicate account op = %v want failed with error", failed)
 	}
 	failedOpID := failed["operation_id"].(string)
-	if err := env.store.DB().QueryRow(`SELECT error_json FROM mcp_write_operations WHERE id = ?`, failedOpID).Scan(&errJSON); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT error_json FROM mcp_write_operations WHERE id = ?`, failedOpID).Scan(&errJSON); err != nil {
 		t.Fatal(err)
 	}
 	if errJSON == nil || strings.TrimSpace(*errJSON) == "" {
@@ -573,7 +574,7 @@ func TestMCPFailedRetryLostResponseAndErrorClear(t *testing.T) {
 		retried["total_steps"] != float64(1) || retried["error"] != nil {
 		t.Fatalf("retry_operation = %v want completed without error", retried)
 	}
-	if err := env.store.DB().QueryRow(`SELECT error_json FROM mcp_write_operations WHERE id = ?`, failedOpID).Scan(&errJSON); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT error_json FROM mcp_write_operations WHERE id = ?`, failedOpID).Scan(&errJSON); err != nil {
 		t.Fatal(err)
 	}
 	if errJSON != nil && strings.TrimSpace(*errJSON) != "" {
@@ -697,10 +698,10 @@ func TestMCPUpdateTransactionSettlementAndUpdatedOrder(t *testing.T) {
 
 	// 无汇率缓存/无手动汇率。
 	var rateCache, userRates int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM exchange_rate_cache`).Scan(&rateCache); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM exchange_rate_cache`).Scan(&rateCache); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM user_exchange_rate_projection`).Scan(&userRates); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM user_exchange_rate_projection`).Scan(&userRates); err != nil {
 		t.Fatal(err)
 	}
 	if rateCache != 0 || userRates != 0 {
@@ -906,14 +907,14 @@ func TestMCPImportDatetimeFormats(t *testing.T) {
 
 	// 显式 format 不匹配 → isError（不生成 plan）。
 	var plansBefore, plansAfter int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM mcp_state_records WHERE kind = 'import_plan'`).Scan(&plansBefore); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_state_records WHERE kind = 'import_plan'`).Scan(&plansBefore); err != nil {
 		t.Fatal(err)
 	}
 	_, isErr, text := preview("2026-01-02 15:04:05", "UTC", new("%d/%m/%Y"), nil)
 	if !isErr || !strings.Contains(text, "does not match format") {
 		t.Fatalf("format mismatch result isErr=%v text=%q", isErr, text)
 	}
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM mcp_state_records WHERE kind = 'import_plan'`).Scan(&plansAfter); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_state_records WHERE kind = 'import_plan'`).Scan(&plansAfter); err != nil {
 		t.Fatal(err)
 	}
 	if plansAfter != plansBefore {
@@ -947,7 +948,7 @@ func TestMCPListAttachmentsOrderAndMetadata(t *testing.T) {
 
 	insertTx := func(syncID, happenedAt, attachmentsJSON string) {
 		t.Helper()
-		if _, err := env.store.DB().Exec(`INSERT INTO read_tx_projection(
+		if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection(
 			ledger_id, sync_id, user_id, tx_type, amount, happened_at, note, attachments_json, tx_index, source_change_id)
 			VALUES (?, ?, ?, 'expense', 1.0, ?, ?, ?, 0, 0)`,
 			internalID, syncID, ownerID, happenedAt, "note "+syncID, attachmentsJSON); err != nil {
@@ -987,7 +988,7 @@ func TestMCPListAttachmentsOrderAndMetadata(t *testing.T) {
 	}
 
 	// 同 happened_at 时按 sync_id ASC（tx_a < tx_b），first attachment 取 tx_a 的 ref。
-	if _, err := env.store.DB().Exec(`UPDATE read_tx_projection SET happened_at = '2026-02-02 00:00:00.000000' WHERE ledger_id = ? AND sync_id = 'tx_a'`, internalID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE read_tx_projection SET happened_at = '2026-02-02 00:00:00.000000' WHERE ledger_id = ? AND sync_id = 'tx_a'`, internalID); err != nil {
 		t.Fatal(err)
 	}
 	listed = mcpToolOK(t, env, pat, "list_attachments", map[string]any{"ledger_id": "L01"})

@@ -14,23 +14,23 @@ import (
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
-// Non-rule workflow state is working data with a bounded useful life. Exports,
-// import plans, previews, checkpoints and review items are kept per kind with a
-// TTL and per-user row/byte budgets. Rule kinds (recurring_rule and
-// classification_rule) are durable configuration and are intentionally absent
-// from this table, as are unknown kinds from newer writers.
+// 非规则类工作流状态是有效期有界的运行数据。导出、
+// 导入计划、预览、检查点和核对项按 kind 分别保存，各自有
+// TTL 以及每用户的行数/字节预算。规则类 kind（recurring_rule 与
+// classification_rule）是持久配置，有意不放入本表；
+// 来自更新版本写入方的未知 kind 同样不在表中。
 //
-// Budgets are per user and per kind: a single user cannot pin unbounded history
-// through repeated previews or exports. In-progress rows (executing/running) are
-// never evicted, even when that leaves a user temporarily above budget.
+// 预算按用户和 kind 分别计算：单个用户不能通过反复预览或导出
+// 长期占住无界的历史数据。进行中的行（executing/running）
+// 永远不会被淘汰，即使这会让该用户暂时超出预算。
 //
-// Retention rationale: exported CSV snapshots and classification previews are
-// short-lived hand-off artifacts (24h); import plans are larger and may need a
-// few days of retry/review (7d); reconciliation checkpoints and review items are
-// user-facing reference data kept for half a year. Row limits bound record count;
-// byte limits are sized for the largest supported plan (200 candidates) with
-// headroom for normalized payloads, while a per-record limit rejects pathological
-// single writes before they reach SQLite.
+// 保留期依据：导出的 CSV 快照和分类预览是短期中间产物（24h）；
+// 导入计划更大，可能需要几天的重试/核对时间（7d）；
+// 对账检查点和核对项是面向用户的参考数据，保留半年。
+// 行数上限约束记录数量；字节上限按支持的最大计划（200 个候选）
+// 并给归一化后的 payload 预留余量，而单条记录上限会在异常的
+// 单条写入到达 SQLite 之前将其拒绝，避免其
+// 写入数据库。
 const (
 	mcpExportTTL                  = 24 * time.Hour
 	mcpExportMaxRowsPerUser       = 20
@@ -68,9 +68,9 @@ var stateRetentionPolicies = map[string]stateRetentionPolicy{
 	},
 }
 
-// stateRecordSizeSQL counts stored payload bytes. Export records keep only small
-// metadata in data_json but are accounted by the CSV file size they own, while
-// legacy export rows still count their inline CSV so cleanup drains them first.
+// stateRecordSizeSQL 统计存储的 payload 字节数。导出记录在 data_json 中
+// 只保留少量元数据，但按它拥有的 CSV 文件大小计账；而旧版导出行仍按
+// 内联 CSV 计数，因此清理时会优先排空它们。
 const stateRecordSizeSQL = `CASE
 	WHEN kind = 'export' AND json_valid(data_json)
 		THEN COALESCE(json_extract(data_json, '$.file_bytes'), length(CAST(data_json AS BLOB)))
@@ -105,9 +105,9 @@ type stateTrimResult struct {
 	ids     []string
 }
 
-// maxWorkflowAuditDataBytes bounds what workflow saves copy into audit_logs.
-// Audit rows are retained independently of mcp_state_records, so a large
-// import plan or preview must not be duplicated there in full.
+// maxWorkflowAuditDataBytes 限定工作流保存时复制进 audit_logs 的数据大小。
+// 审计行独立于 mcp_state_records 保留，因此大的导入计划或预览
+// 不能完整地再复制一份到审计日志。
 const maxWorkflowAuditDataBytes = 64 << 10
 
 func workflowAuditRecord(row *store.MCPStateRecord) map[string]any {
@@ -120,14 +120,15 @@ func workflowAuditRecord(row *store.MCPStateRecord) map[string]any {
 	return out
 }
 
-// trimStateKindTx removes expired rows and, when a budget is exceeded, the
-// oldest deletable rows for one kind/user until the projection fits. replace*
-// describes the old version of keepID (identical to add* for a plain update);
-// add* describes the record about to be inserted or the updated payload. With
-// strict=true an over-budget projection is an error so the caller's transaction
-// rolls back instead of silently accepting a new write above quota.
+// trimStateKindTx 删除过期行，并在超出预算时删除同一 kind/用户下
+// 最旧的可删行，直到投影回到预算内。replace* 描述 keepID 的旧版本
+// （普通更新时与 add* 相同）；add* 描述即将插入的记录或更新后的
+// payload。strict=true 时，超出预算的投影视为错误，
+// 让调用方的事务回滚，而不是静默接受一次
+// 超过配额的新写入。
 func trimStateKindTx(ctx context.Context, tx *sql.Tx, userID, kind string, policy stateRetentionPolicy,
-	now time.Time, keepID string, replaceCount int, replaceBytes int64, addCount int, addBytes int64, strict bool) (stateTrimResult, error) {
+	now time.Time, keepID string, replaceCount int, replaceBytes int64, addCount int, addBytes int64, strict bool,
+) (stateTrimResult, error) {
 	var res stateTrimResult
 	rows, err := tx.QueryContext(ctx, `SELECT id, status, updated_at, `+stateRecordSizeSQL+`
 		FROM mcp_state_records WHERE user_id = ? AND kind = ?
@@ -195,7 +196,7 @@ func trimStateKindTx(ctx context.Context, tx *sql.Tx, userID, kind string, polic
 	return res, nil
 }
 
-// StatePruneResult reports what one retention pass removed.
+// StatePruneResult 报告一次保留期清理删除了什么。
 type StatePruneResult struct {
 	Records int64
 	Bytes   int64
@@ -207,7 +208,7 @@ func stateKindUsers(ctx context.Context, q *sql.DB, kind string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	users := make([]string, 0)
 	for rows.Next() {
 		var userID string
@@ -219,10 +220,10 @@ func stateKindUsers(ctx context.Context, q *sql.DB, kind string) ([]string, erro
 	return users, rows.Err()
 }
 
-// pruneMCPState applies every non-rule retention policy and sweeps expired
-// export files. Database rows are removed in short write transactions and file
-// deletion happens only after commit, so a failed delete leaves an orphan for
-// the next sweep rather than a dangling state record.
+// pruneMCPState 执行全部非规则类保留策略，并清扫过期的
+// 导出文件。数据库行在短的写事务中删除，文件删除只在
+// 事务提交后进行，因此删除失败会留下一个孤儿文件
+// 等待下一轮清扫，而不是留下悬空的状态记录。
 func pruneMCPState(ctx context.Context, st *store.Store, now time.Time) (StatePruneResult, error) {
 	var result StatePruneResult
 	if st == nil {
@@ -419,16 +420,6 @@ func (s *Service) ledgerByInternalID(ctx context.Context, q queryer, id string) 
 	}
 	led.CreatedAt, _ = parseStoredTime(created)
 	return &led, nil
-}
-
-// ledgerRole 返回调用方在账本内的角色（非成员返回空串）。
-func (s *Service) ledgerRole(ctx context.Context, q queryer, ledgerID, userID string) (string, error) {
-	var role string
-	err := q.QueryRowContext(ctx, `SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return role, err
 }
 
 type saveRecordOptions struct {

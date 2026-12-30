@@ -338,7 +338,7 @@ func resolveAccountSyncIDByName(ctx context.Context, tx *sql.Tx, userID, name st
 	if err != nil {
 		return "", false, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := make([]string, 0, 2)
 	for rows.Next() {
 		var id string
@@ -377,8 +377,10 @@ func restoreUpsertTx(ctx context.Context, tx *sql.Tx, spec contract.MergeSpec, l
 		happened = item["happened_at"]
 	}
 	out["happenedAt"] = restoreHappenedAt(happened, now)
-	for _, key := range []string{"note", "categoryId", "categoryName", "categoryKind",
-		"accountId", "accountName", "fromAccountId", "fromAccountName", "toAccountId", "toAccountName"} {
+	for _, key := range []string{
+		"note", "categoryId", "categoryName", "categoryKind",
+		"accountId", "accountName", "fromAccountId", "fromAccountName", "toAccountId", "toAccountName",
+	} {
 		out[key] = snapshotTextValue(item[key])
 	}
 	// normalize_transaction_accounts（上游 transaction_normalization.py）：
@@ -606,16 +608,16 @@ func restoreUpsertCategory(ctx context.Context, tx *sql.Tx, spec contract.MergeS
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			ids = append(ids, id)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
-		rows.Close()
+		_ = rows.Close()
 		if len(ids) == 1 {
 			parentSyncID, parentSyncIDOK = ids[0], true
 		}

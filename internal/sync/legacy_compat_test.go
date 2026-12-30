@@ -232,8 +232,10 @@ func TestCategoryLegacyCompatibilityStrict(t *testing.T) {
 	pushCat("c-dup1", map[string]any{"name": "Dup", "kind": "expense", "level": 1})
 	pushCat("c-dup2", map[string]any{"name": "Dup", "kind": "expense", "level": 1})
 	pushCat("c-inc", map[string]any{"name": "IncomeOnly", "kind": "income", "level": 1})
-	pushCat("child1", map[string]any{"name": "Child", "kind": "expense", "level": 2,
-		"parentSyncId": "c-food", "parentName": "Food"})
+	pushCat("child1", map[string]any{
+		"name": "Child", "kind": "expense", "level": 2,
+		"parentSyncId": "c-food", "parentName": "Food",
+	})
 
 	// 父节点改名（旧客户端按名兼容要能命中改名后的唯一 root）。
 	pushCat("c-food", map[string]any{"name": "FoodNew", "kind": "expense", "level": 1})
@@ -319,8 +321,10 @@ func TestCategoryLegacyCompatibilityStrict(t *testing.T) {
 	expectNoCat("child-miss", map[string]any{"name": "MissChild", "kind": "expense", "level": 2, "parentName": "NoSuch"})
 	expectNoCat("child-kind", map[string]any{"name": "KindChild", "kind": "expense", "level": 2, "parentName": "IncomeOnly"})
 	// 新行显式空 parentSyncId + 无匹配 parentName：父级缺失，拒绝。
-	expectNoCat("child-empty", map[string]any{"name": "EmptyChild", "kind": "expense", "level": 2,
-		"parentSyncId": "", "parentName": "StaleName"})
+	expectNoCat("child-empty", map[string]any{
+		"name": "EmptyChild", "kind": "expense", "level": 2,
+		"parentSyncId": "", "parentName": "StaleName",
+	})
 	// 新行只带 parentSyncId（无 parentName）也能按 ID 回填名字。
 	pushCat("child-id", map[string]any{"name": "IdChild", "kind": "expense", "level": 2, "parentSyncId": "c-food"})
 	if id, name, _ := catRow("child-id"); id.String != "c-food" || name.String != "FoodNew" {

@@ -20,7 +20,7 @@ BeeHive 用 Go 重写了 BeeCount Cloud 的服务端，线协议与上游一致�
 
 ## 现在到哪了
 
-功能实现已经覆盖 BeeCount App 实际调用的端点，v1.0.0 还在做发布前验证，尚未发布。
+功能实现已经覆盖 BeeCount App 实际调用的端点，1.0.0 还在做发布前验证，尚未发布。
 
 尚未实现的端点会登记在 `internal/routers/unimplemented.go`，并在启动时逐项列出。注册表与契约对不上时服务会拒绝启动，所以只要能正常启动，就说明路由注册与契约是一致的。
 
@@ -29,14 +29,14 @@ BeeHive 用 Go 重写了 BeeCount Cloud 的服务端，线协议与上游一致�
 需要 Go ≥ 1.27（`go.mod` 的版本下限）。
 
 ```bash
-make build            # 产出 ./bin/beehive
+make build            # 产出 bin/beehive（Windows 为 bin\beehive.exe）
 make run              # 直接跑，默认监听 :8080
 
 curl -s localhost:8080/healthz
 curl -s localhost:8080/api/v1/version
 ```
 
-排查环境时可以运行 `./bin/beehive -version`（或 `-version-json`），它会打印二进制版本、commit、构建时间、Go 工具链版本、目标平台与 VCS 信息，然后直接退出，不读取配置或数据库。
+排查环境时，Windows 运行 `.\bin\beehive.exe -version`，Linux/macOS 运行 `./bin/beehive -version`（或加 `-version-json`）；它会打印二进制版本、commit、构建时间、Go 工具链版本、目标平台与 VCS 信息，然后直接退出，不读取配置或数据库。
 
 `/api/v1/version` 无需鉴权，只从内存读取版本信息。客户端在登录前就会请求它检查连通性，因此它不能依赖数据库，也不能要求令牌。
 
@@ -62,7 +62,7 @@ pwsh -File scripts/run-local.ps1 -Lan -ResetData
 脚本会显式设置以下运行条件：
 
 - Web 静态目录为仓库根 `web/dist`（`WEB_STATIC_DIR`），数据放在 `./data`。
-- 首次运行生成 `JWT_SECRET` 并写入 `.beehive.env`，以 `APP_ENV=production` 启动。
+- 首次运行在数据目录生成 `JWT` 密钥并写入 `.jwt_secret`（0600），以 `APP_ENV=production` 启动；无需 `.beehive.env` 或环境变量。
 - 自助注册默认关闭，加 `-OpenRegister` 开启普通账号注册。
 - 数据目录里还没有 `beecount.db` 时，脚本会生成首个管理员 `owner@example.com` 和随机强密码，只通过本次进程的环境变量传给服务，并在终端显示一次，不写入 `.beehive.env`。也可以用 `-AdminEmail` / `-AdminPassword` 指定。已有数据库时，按 `BOOTSTRAP_ADMIN_*` 或自动生成文件处理。
 
@@ -89,26 +89,22 @@ pwsh -File scripts/run-local.ps1 -Lan -ResetData
 单容器加一个数据卷就够了：
 
 ```bash
-# 首次部署：生成并保存至少 32 字节的随机密钥（权限 0600，勿提交到仓库或写入镜像）
-printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > .beehive.env
-chmod 600 .beehive.env
-
-# Docker：镜像内已经是 UID 65532，用命名卷最省事；镜像默认 APP_ENV=production，必须提供 JWT_SECRET
-docker run -d --name beehive -p 8080:8080 -v beehive-data:/data \
-  --env-file .beehive.env beehive:latest
+# 首次启动自动生成 /data/.jwt_secret（0600）；以后复用同一个数据卷即可
+docker run -d --name beehive -p 8080:8080 -v beehive-data:/data beehive:latest
 
 # Podman 无根：keep-id:uid=65532,gid=65532 把容器内 UID/GID 65532 映回宿主当前用户；:Z 处理 SELinux 标签
-podman run -d --userns=keep-id:uid=65532,gid=65532 -v ./data:/data:Z -p 8080:8080 \
-  --env-file .beehive.env beehive:latest
+podman run -d --userns=keep-id:uid=65532,gid=65532 -v ./data:/data:Z -p 8080:8080 beehive:latest
 ```
 
 从 BeeCount Cloud 迁移：先停旧服务，再用标准镜像内置的 `beecount-cloud-migrate` 把旧数据卷迁到新的空数据卷并校验；Compose 样例、Windows PowerShell 与 POSIX sh 封装脚本、完整步骤见 [deploy/beecount-cloud-migrate.md](deploy/beecount-cloud-migrate.md)。
 
-`.beehive.env` 只保存在部署机上（权限 0600，已被 `.gitignore` 忽略），不要提交，也不要打进镜像。重建容器或重启时要复用同一个密钥，否则已签发的会话会失效。镜像默认 `APP_ENV=production`，`JWT_SECRET` 至少 32 字节；仍是默认值或长度不足时服务拒绝启动。
+`JWT` 密钥的唯一权威来源是数据目录下的 `.jwt_secret`（镜像内 `/data/.jwt_secret`，权限 `0600`）。首次启动时程序用密码学安全随机源生成 32 字节密钥并写入，之后直接读取该文件，不通过环境变量传入，也不要求用户手工生成或记忆。文件头带有“请勿手动编辑”的说明；请随数据卷一并备份，重建容器只要复用同一个卷即可继续使用。删除数据卷或删除/替换该文件会让已签发的会话以及已保存的 2FA 密钥失效。
+
+从 BeeCount-Cloud 迁移时，如果源服务只通过强 `JWT_SECRET` 环境变量提供密钥、没有 `.jwt_secret`，可以在首次启动 BeeHive 时传入该旧值：只有 `.jwt_secret` 不存在或没有值时，程序才会把它一次性写入文件；文件存在后环境变量不再覆盖它。BeeHive 自身的新部署不使用 `JWT_SECRET` 环境变量。
 
 首个管理员由 `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 在**库中没有任何用户**时创建一次。建议把这两个变量一起写进 `.beehive.env`，使用强密码，首次登录改密后移除。库里已有任意账号时这两个变量会被忽略，不会修改密码。两者都没设置时，服务会自动生成 `owner@example.com` 和 16 位随机密码，写入 `<DATA_DIR>/.initial_admin_password`（0600，不打印密码）。
 
-Web 控制台产物不打进镜像。准备好包含 `index.html` 与 AGPL §13 源码入口页脚的产物目录后，把它挂载到 `/app/static`（见 `deploy/README.md`）。未挂载时服务仍可启动，只是不提供 Web 页面。
+Docker 镜像已内置上游 Web 控制台静态产物（AGPL-3.0-only，构建时按固定上游 commit 生成，含 `UPSTREAM-*` 许可/来源与源码入口页脚），无需再准备或挂载 `web/dist`；仍可通过 `WEB_STATIC_DIR` 指向自备前端覆盖。裸二进制部署仍需自备含 `index.html` 的 Web 静态目录（见 `deploy/README.md`）。
 
 使用宿主目录时，该目录必须能让容器内的 UID 65532 写入。Docker（rootful）需要把宿主机目录授权给 **UID 65532**。默认的 rootless 用户命名空间下，容器内 UID 65532 映射到宿主的 subordinate UID（通常不是 65532），普通用户无法仅靠 `chown 65532` 解决：可以使用挂载选项 `:U` 让 Podman 改写属主，或按实际映射关系授权。上面的 Podman 示例已经用 `keep-id:uid=65532,gid=65532` 映回当前用户，不需要再改属主。权限不足时会在建库或写文件时失败。附件目录如果跨设备挂载，会退化为复制，功能不受影响。
 
@@ -126,7 +122,7 @@ systemd 用户单元样例在 `deploy/beehive.service`：用 `systemctl --user` 
 |---|---|---|
 | `DATA_DIR` | `/data` | 启动日志的 `data_dir` 展示与缺省初始管理员凭证文件路径；不会把数据库/附件等路径拼到它下面 |
 | `DATABASE_URL` | `sqlite:///./beecount.db` | 相对路径按进程 cwd 解析；镜像显式设为 `sqlite:////data/beecount.db` |
-| `JWT_SECRET` | 占位值 | 非 `development` 环境下用默认值或短于 32 字节**直接拒绝启动** |
+| `JWT_SECRET` | 占位值 | 仅用于从 BeeCount-Cloud 迁移时一次性导入：源只用该环境变量且目标 `.jwt_secret` 不存在/没有值时，强环境值会被写入文件；文件存在后以文件为准。BeeHive 新部署不要设置 |
 | `CORS_ORIGINS` | 三个 localhost | 含 `*` 时非 `development` 环境拒绝启动 |
 | `API_PREFIX` | `/api/v1` | 客户端把前缀拼在路径前面，改它等于改契约 |
 | `WEB_STATIC_DIR` | `/app/static` | 目录不存在时不注册 SPA 回退路由 |
@@ -147,7 +143,7 @@ systemd 用户单元样例在 `deploy/beehive.service`：用 `systemctl --user` 
 | SQLite 数据库所在子目录 | `0770` | 只新建，不改已存在目录的权限 |
 | 附件/头像/分类图标/备份/恢复/RAG 缓存等目录 | `0755` | 只新建；宿主目录的属主/权限按上文容器 UID 映射方式授权（镜像内为 UID 65532） |
 | 普通文件 | `0644` | 部分备份产物（加密 zip、tar 等）为 `0600` |
-| `JWT_SECRET` | 环境变量 | Go 服务不创建 `.jwt_secret`；非 `development`（含镜像默认 `APP_ENV=production`）要求至少 32 字节，否则拒绝启动。备份 runner 仅为兼容旧备份读取已存在的 `.jwt_secret` |
+| `<DATA_DIR>/.jwt_secret` | `0600` | JWT 签名密钥的唯一权威文件；首次启动自动生成 64 位十六进制值，之后直接读取。程序自动维护、请勿手动编辑；随数据卷备份。文件存在但值无效时启动失败，不会静默覆盖 |
 | 初始管理员密码文件 | `0600` | 仅当库空且未提供 `BOOTSTRAP_ADMIN_*` 时写 `<DATA_DIR>/.initial_admin_password`（内容同上游 `email:`/`password:` 两行），写入失败则不创建管理员；日志只提示文件路径、不打印密码；env 方式不写文件 |
 
 `TMPDIR` 不在契约键表里，由运行库读取环境变量：镜像设为 `/data/tmp`；原生部署可以把它指向一个可写的持久目录，或使用 `deploy/beehive.service` 里的 `PrivateTmp`。
@@ -191,7 +187,7 @@ make gen              # 从 spec 重新生成契约代码
 make licenses         # 重新生成 THIRD_PARTY_LICENSES.md
 ```
 
-`make verify` 是提交前的检查，不包含 lint、漏洞扫描和覆盖率。质量工具版本固定在仓库脚本中，首次运行 `make lint`、`make vulncheck` 或 `make cover` 会安装到 `.tmp/qa-tools/`；`make lint` 只报告比较基线之后新增的问题，`make lint-all` 查看全量历史告警。`make memcheck` 运行 1 GiB 容器内存冒烟，需要可用的 Docker。
+`make verify` 是提交前的检查，不包含 lint、漏洞扫描、覆盖率和 fuzz。质量工具版本固定在仓库脚本中，首次运行 `make lint`、`make vulncheck` 或 `make cover` 会安装到 `.tmp/qa-tools/`；`make lint` 只报告比较基线之后新增的问题，`make lint-all` 复查全量。`make release-check` 在发布前本地执行覆盖率下限与 fuzz；`make memcheck` 运行 1 GiB 容器内存冒烟，需要可用的 Docker。
 
 修改依赖后要重新运行 `make licenses` 并提交生成物。MIT/BSD 许可要求在分发副本时保留版权声明与许可全文，容器镜像也属于分发。
 

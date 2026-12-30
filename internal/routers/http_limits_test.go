@@ -2,7 +2,9 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -20,7 +22,7 @@ import (
 
 func startLimitTestListener(t *testing.T, app *fiber.App) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,18 +32,20 @@ func startLimitTestListener(t *testing.T, app *fiber.App) string {
 	}()
 	t.Cleanup(func() {
 		_ = app.ShutdownWithTimeout(2 * time.Second)
-		<-served
+		if err := <-served; err != nil {
+			t.Logf("test listener exit: %v", err)
+		}
 	})
 	return ln.Addr().String()
 }
 
 func rawHeadStatus(t *testing.T, addr, path string, contentLength int, extraHeaders ...string) (int, []byte) {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	head := "POST " + path + " HTTP/1.1\r\nHost: " + addr +
 		"\r\nContent-Type: application/json\r\nContent-Length: " + strconv.Itoa(contentLength) + "\r\n"
@@ -117,7 +121,7 @@ func TestBuildTransportLimitsAndRouteBodyLimits(t *testing.T) {
 	assertEnvelopeError(t, raw)
 
 	// 头部条数限制返回 431 统一信封。
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/version", nil)
 	for i := range 80 {
 		req.Header.Set("X-Limit-"+strconv.Itoa(i), "1")
 	}
@@ -165,7 +169,7 @@ func TestAuthRateLimitBeforeJSONParse(t *testing.T) {
 				c.AppEnv = "development"
 			}, nil)
 			sendInvalid := func() (int, map[string]any, []byte) {
-				req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte(`{"email":`)))
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, bytes.NewReader([]byte(`{"email":`)))
 				req.Header.Set("Content-Type", "application/json")
 				resp, err := env.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
 				if err != nil {
@@ -197,11 +201,11 @@ func TestReadTimeoutClosesSlowBody(t *testing.T) {
 	t.Setenv("HTTP_READ_TIMEOUT", "150ms")
 	env := newWriteTestEnv(t, nil)
 	addr := startLimitTestListener(t, env.app)
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +217,8 @@ func TestReadTimeoutClosesSlowBody(t *testing.T) {
 	}
 	raw, err := io.ReadAll(conn)
 	elapsed := time.Since(start)
-	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
 		t.Fatalf("client deadline hit; server read timeout not applied (raw=%q)", raw)
 	}
 	if elapsed > 2*time.Second {

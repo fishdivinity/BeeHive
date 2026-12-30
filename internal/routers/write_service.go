@@ -1,7 +1,6 @@
 package routers
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -90,8 +89,8 @@ func NewWrite(a *Auth, hub *WSHub, opts ...WriteOption) (*Write, error) {
 	if options.AttachmentStorageRoot != "" {
 		attachmentDir = options.AttachmentStorageRoot
 	}
-	// Empty configured directory resolves to the same default root as attachment
-	// storage; never leave the GC/ledger cleanup unrooted in production wiring.
+	// 配置目录为空时解析到与附件存储相同的默认根目录；
+	// 生产装配中绝不能留下无根目录的 GC/账本清理。
 	storageRoot := attach.ResolveStorageRoot(attachmentDir)
 	attachmentDir = storageRoot
 	logger := loggingring.Named(a.logger, loggingring.NameWrite)
@@ -344,8 +343,3 @@ func (w *Write) afterCommit(c fiber.Ctx, sc write.Scope, meta *write.CommitMeta,
 }
 
 func (w *Write) entityDeleteFields() []fieldSpec { return baseFields() }
-
-func (w *Write) broadcastLedgerMembersBefore(c context.Context, userID, ledgerExternal string) []string {
-	ids, _ := w.engine.LedgerMemberUserIDs(c, userID, ledgerExternal)
-	return ids
-}

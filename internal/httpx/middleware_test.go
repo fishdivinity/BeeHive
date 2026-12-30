@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -43,7 +44,7 @@ func TestAccessLogRecordsFinalStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		buf.Reset()
-		req, _ := http.NewRequest(http.MethodGet, tc.path, nil)
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil)
 		resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.path, err)

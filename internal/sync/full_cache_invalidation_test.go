@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -26,12 +27,12 @@ func newMutableClockEnv(t *testing.T) (*testEnv, *time.Time) {
 func seedUserAndDevice(t *testing.T, env *testEnv, userID, email, deviceID string, at time.Time) {
 	t.Helper()
 	// 直接在 store 上执行单条语句（测试种子，无需业务校验）。
-	if _, err := env.store.DB().Exec(`INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at)
 		VALUES (?, ?, 'x', 0, 1, ?)`, userID, email, store.FormatTime(at)); err != nil {
 		t.Fatalf("seed user %s: %v", userID, err)
 	}
 	if deviceID != "" {
-		if _, err := env.store.DB().Exec(`INSERT INTO devices(id,user_id,name,platform,last_seen_at,created_at)
+		if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO devices(id,user_id,name,platform,last_seen_at,created_at)
 			VALUES (?, ?, ?, 'app', ?, ?)`, deviceID, userID, deviceID, store.FormatTime(at), store.FormatTime(at)); err != nil {
 			t.Fatalf("seed device %s: %v", deviceID, err)
 		}
@@ -40,7 +41,7 @@ func seedUserAndDevice(t *testing.T, env *testEnv, userID, email, deviceID strin
 
 func seedLedgerMember(t *testing.T, env *testEnv, ledgerID, userID, role string, at time.Time) {
 	t.Helper()
-	if _, err := env.store.DB().Exec(`INSERT INTO ledger_members(ledger_id,user_id,role,joined_at)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO ledger_members(ledger_id,user_id,role,joined_at)
 		VALUES (?, ?, ?, ?)`, ledgerID, userID, role, store.FormatTime(at)); err != nil {
 		t.Fatalf("seed ledger member %s/%s: %v", ledgerID, userID, err)
 	}
@@ -245,13 +246,13 @@ func TestFullSnapshotCacheRestoreClearsOwnerWideCache(t *testing.T) {
 	// 模拟 restore l1 提交：重建 owner user-global 投影（只 upsert，不改 ledger 2 / 不推进
 	// user-scope cursor），追加 l1 restore 事件，然后按回调 coarse 失效。
 	*clock = clock.Add(10 * time.Second)
-	if _, err := env.store.DB().Exec(`UPDATE user_account_projection SET name='恢复账户' WHERE user_id='u1' AND sync_id='acc-1'`); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE user_account_projection SET name='恢复账户' WHERE user_id='u1' AND sync_id='acc-1'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.DB().Exec(`UPDATE user_category_projection SET name='恢复分类' WHERE user_id='u1' AND sync_id='cat-1'`); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE user_category_projection SET name='恢复分类' WHERE user_id='u1' AND sync_id='cat-1'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.DB().Exec(`UPDATE user_tag_projection SET name='恢复标签' WHERE user_id='u1' AND sync_id='tag-1'`); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE user_tag_projection SET name='恢复标签' WHERE user_id='u1' AND sync_id='tag-1'`); err != nil {
 		t.Fatal(err)
 	}
 	l1 := "l1"

@@ -2,6 +2,7 @@ package write
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestDeleteLedgerAttachmentCleanupHonorsStorageRoot(t *testing.T) {
 	}
 	insert := func(id, path string) {
 		t.Helper()
-		if _, err := env.st.DB().Exec(`INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
+		if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
 			VALUES (?, ?, ?, ?, 2, ?, 'transaction', ?)`,
 			id, testLedgerI, testUser1, id, path, store.FormatTime(env.now)); err != nil {
 			t.Fatalf("insert attachment %s: %v", id, err)
@@ -65,7 +66,7 @@ func TestDeleteLedgerAttachmentCleanupHonorsStorageRoot(t *testing.T) {
 		t.Fatalf("expected outside-root warning, got %q", logs.String())
 	}
 	var rows int
-	if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE ledger_id = ?`, testLedgerI).Scan(&rows); err != nil || rows != 0 {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE ledger_id = ?`, testLedgerI).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("attachment rows after delete = %d err=%v", rows, err)
 	}
 }
@@ -102,7 +103,7 @@ func TestDeleteLedgerEmptyRootFallsBackToDefaultRoot(t *testing.T) {
 	env := newTestEnv(t, WithLogger(logger))
 	insert := func(id, path string) {
 		t.Helper()
-		if _, err := env.st.DB().Exec(`INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
+		if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
 			VALUES (?, ?, ?, ?, 2, ?, 'transaction', ?)`,
 			id, testLedgerI, testUser1, id, path, store.FormatTime(env.now)); err != nil {
 			t.Fatalf("insert attachment %s: %v", id, err)
@@ -143,7 +144,7 @@ func TestDeleteLedgerSkipsFinalSymlinkInsideRoot(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	env := newTestEnv(t, WithAttachmentStorageRoot(root), WithLogger(logger))
-	if _, err := env.st.DB().Exec(`INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
+	if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
 		VALUES ('af-link', ?, ?, 'af-link', 6, ?, 'transaction', ?)`,
 		testLedgerI, testUser1, link, store.FormatTime(env.now)); err != nil {
 		t.Fatalf("insert attachment row: %v", err)
@@ -162,7 +163,7 @@ func TestDeleteLedgerSkipsFinalSymlinkInsideRoot(t *testing.T) {
 		t.Fatalf("expected skipped-symlink warning, got %q", logs.String())
 	}
 	var rows int
-	if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE ledger_id = ?`, testLedgerI).Scan(&rows); err != nil || rows != 0 {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE ledger_id = ?`, testLedgerI).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("attachment rows after delete = %d err=%v", rows, err)
 	}
 }

@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -163,7 +164,9 @@ func TestFullDoesNotBlockBehindOpenWriter(t *testing.T) {
 		t.Fatal("Full blocked behind an open write transaction")
 	}
 	close(releaseWrite)
-	<-writeDone
+	if err := <-writeDone; err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("writer tx error = %v, want context.Canceled", err)
+	}
 	if resp == nil || resp.Snapshot == nil || !strings.Contains(resp.Snapshot.Payload["content"].(string), "ledgerSyncId") {
 		t.Fatalf("unexpected snapshot response: %+v", resp)
 	}

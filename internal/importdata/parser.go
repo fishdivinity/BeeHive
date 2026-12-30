@@ -219,7 +219,7 @@ func detectSource(rows [][]string, forced string) string {
 }
 
 func findHeaderRow(rows [][]string, source string) int {
-	headerIndex := -1
+	var headerIndex int
 	if source == SourceBeecount {
 		headerIndex = BeeCountFindHeaderRow(rows)
 	} else {

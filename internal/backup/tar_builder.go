@@ -91,7 +91,7 @@ func CopyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		defer in.Close()
+		defer func() { _ = in.Close() }()
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -101,17 +101,17 @@ func CopyTree(src, dst string) error {
 			return err
 		}
 		if _, err := io.Copy(out, in); err != nil {
-			out.Close()
+			_ = out.Close()
 			return err
 		}
 		return out.Close()
 	})
 }
 
-// BuildTargz 把 srcDir 整棵打包成 tar.gz；arcname 以 "." 为根，解压后直接铺平。
-// 测试故障注入点：非 nil 时在打开每个普通文件前调用，返回错误即中止并清理半成品。
+// buildTargzBeforeFile 是测试故障注入点：非 nil 时在打开每个普通文件前调用，返回错误即中止并清理半成品。
 var buildTargzBeforeFile func(path string) error
 
+// BuildTargz 把 srcDir 整棵打包成 tar.gz；arcname 以 "." 为根，解压后直接铺平。
 func BuildTargz(srcDir, outputPath string) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		return 0, err
@@ -190,10 +190,12 @@ func BuildTargz(srcDir, outputPath string) (int64, error) {
 				return 0, err
 			}
 			if _, err := io.Copy(tw, f); err != nil {
-				f.Close()
+				_ = f.Close()
 				return 0, err
 			}
-			f.Close()
+			if err := f.Close(); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if err := tw.Close(); err != nil {
@@ -280,12 +282,12 @@ func extractTarGzInto(tarPath, dstDir string, limits tarExtractLimits) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return err
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return err

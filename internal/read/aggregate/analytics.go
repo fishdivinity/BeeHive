@@ -106,6 +106,7 @@ func BucketKey(scope string, happenedAt time.Time, tzOffsetMinutes, monthStartDa
 	return prev.Format("2006-01")
 }
 
+// AnalyticsInput 是计算工作区分析所需的查询参数与交易。
 type AnalyticsInput struct {
 	Scope           string
 	Metric          string
@@ -197,6 +198,7 @@ type AnalyticsAccumulator struct {
 	lastTxAt         *time.Time
 }
 
+// NewAnalyticsAccumulator 校验范围与指标后构造分析累加器。
 func NewAnalyticsAccumulator(in AnalyticsInput, rr AnalyticsRange) (*AnalyticsAccumulator, error) {
 	scope, metric, err := normalizeAnalyticsScopeMetric(in.Scope, in.Metric)
 	if err != nil {
@@ -216,6 +218,7 @@ func NewAnalyticsAccumulator(in AnalyticsInput, rr AnalyticsRange) (*AnalyticsAc
 	}, nil
 }
 
+// Add 累加一条位于范围内的有效交易。
 func (a *AnalyticsAccumulator) Add(tx Transaction) {
 	if a == nil || tx.ExcludeFromStats {
 		return
@@ -278,6 +281,7 @@ func (a *AnalyticsAccumulator) Add(tx Transaction) {
 	}
 }
 
+// Finish 生成分析汇总、时间序列、分类排行与异常月份。
 func (a *AnalyticsAccumulator) Finish() WorkspaceAnalyticsOut {
 	if a == nil {
 		return WorkspaceAnalyticsOut{}

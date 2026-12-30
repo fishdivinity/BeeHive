@@ -9,10 +9,12 @@ import (
 // 错误类型对齐上游 services/ai/provider_client.py 与 parse_tx_image.py。
 // HTTP 层用 MapError 转成契约信封。
 
+// NoChatProviderError 表示当前未配置可用的聊天模型（上游 AI_NO_CHAT_PROVIDER）。
 type NoChatProviderError struct{ Message string }
 
 func (e *NoChatProviderError) Error() string { return e.Message }
 
+// NoVisionProviderError 表示当前未配置可用的视觉模型（上游 AI_NO_VISION_PROVIDER）。
 type NoVisionProviderError struct{ Message string }
 
 func (e *NoVisionProviderError) Error() string { return e.Message }

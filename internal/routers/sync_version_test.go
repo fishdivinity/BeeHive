@@ -128,7 +128,8 @@ func TestSyncReturnResultsNullAndEmptyArray(t *testing.T) {
 func TestSyncUnknownErrorFoldsToStandard500(t *testing.T) {
 	s := &Sync{}
 	err := s.syncError(errors.New("boom"))
-	apiErr, ok := err.(*httpx.APIError)
+	var apiErr *httpx.APIError
+	ok := errors.As(err, &apiErr)
 	if !ok || apiErr.Status != http.StatusInternalServerError || apiErr.Message != "Internal server error" {
 		t.Fatalf("unknown error = %#v", err)
 	}

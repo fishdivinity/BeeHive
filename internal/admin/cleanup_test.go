@@ -41,6 +41,7 @@ func (f *fakeRAG) CheckLatest(context.Context) (RAGStatus, error) {
 	f.checks++
 	return f.status, nil
 }
+
 func (f *fakeRAG) Refresh(context.Context) (RAGStatus, error) {
 	f.refresh++
 	return f.status, nil
@@ -139,8 +140,6 @@ func (e *adminEnv) seedTx(ledgerID, syncID, userID string, amount float64, cols 
 	e.exec(`INSERT INTO read_tx_projection(`+strings.Join(keys, ",")+`) VALUES (`+strings.Join(ph, ",")+`)`, vals...)
 }
 
-func (e *adminEnv) pendingFileOps() {} // placeholder to keep test helpers together
-
 // TestScanAllOrphanTypes 构造 10 类孤儿 + category_missing_parent 的 fixture，校验分类/计数/unique_key/total_size。
 func TestScanAllOrphanTypes(t *testing.T) {
 	env := newAdminEnv(t)
@@ -174,7 +173,7 @@ func TestScanAllOrphanTypes(t *testing.T) {
 		VALUES (6, 'ledger', 'l1', 'l1', 'u1', 'transaction', 'tx-gone', 'upsert', '{}', ?, 'd', ?)`,
 		store.FormatTime(env.now), store.FormatTime(env.now))
 
-	// B1 attachment_no_ref
+	// B1 attachment_no_ref（附件无引用）
 	attRoot := env.cfg.AttachmentStorageDir
 	noRefPath := filepath.Join(attRoot, "u1", "l1", "aa", "orphan.bin")
 	if err := os.MkdirAll(filepath.Dir(noRefPath), 0o755); err != nil {
@@ -200,7 +199,7 @@ func TestScanAllOrphanTypes(t *testing.T) {
 		"attachments_json": `[{"cloudFileId":"att-keep"},{"cloudFileId":"att-broken"}]`,
 	})
 
-	// B2 attachment_file_missing
+	// B2 attachment_file_missing（附件文件缺失）
 	env.exec(`INSERT INTO attachment_files(id, ledger_id, user_id, sha256, size_bytes, file_name, storage_path, attachment_kind, created_at)
 		VALUES ('att-missing', 'l1', 'u1', 'sha3', 7, 'missing.bin', ?, 'transaction', ?)`,
 		filepath.Join(attRoot, "u1", "l1", "cc", "missing.bin"), store.FormatTime(env.now))
@@ -395,31 +394,41 @@ func TestCleanDispatchAndFileOps(t *testing.T) {
 
 	// tx-ok / tx-att 本体仍在
 	var count int
-	env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM read_tx_projection WHERE ledger_id='l1'`).Scan(&count)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM read_tx_projection WHERE ledger_id='l1'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
 	if count != 5 {
 		t.Errorf("tx count = %d, want 5 (bodies kept)", count)
 	}
 	// B4 broken attachment 被剔除，保留 att-keep
 	var attachments string
-	env.st.DB().QueryRowContext(ctx, `SELECT attachments_json FROM read_tx_projection WHERE sync_id='tx-att'`).Scan(&attachments)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT attachments_json FROM read_tx_projection WHERE sync_id='tx-att'`).Scan(&attachments); err != nil {
+		t.Fatal(err)
+	}
 	// 上游 cleaner.py:276 json.dumps(kept)（默认 ensure_ascii=True、默认分隔符、保留数组/对象键序）。
 	if attachments != `[{"cloudFileId": "att-keep"}]` {
 		t.Errorf("attachments_json = %s", attachments)
 	}
 
 	// category_missing_parent：投影删除并追加 delete 事件
-	env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM user_category_projection WHERE sync_id='child-1'`).Scan(&count)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM user_category_projection WHERE sync_id='child-1'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
 	if count != 0 {
 		t.Errorf("child category not deleted")
 	}
 	var deleteEvents int
-	env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM change_log WHERE entity_type='category' AND entity_sync_id='child-1' AND action='delete'`).Scan(&deleteEvents)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM change_log WHERE entity_type='category' AND entity_sync_id='child-1' AND action='delete'`).Scan(&deleteEvents); err != nil {
+		t.Fatal(err)
+	}
 	if deleteEvents != 1 {
 		t.Errorf("category delete events = %d, want 1", deleteEvents)
 	}
 
 	// sync_change_missing_entity 行删除
-	env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM change_log WHERE seq=6`).Scan(&count)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM change_log WHERE seq=6`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
 	if count != 0 {
 		t.Errorf("sync change 6 not deleted")
 	}
@@ -444,12 +453,16 @@ func TestCleanDispatchAndFileOps(t *testing.T) {
 		t.Errorf("outside dir touched: %v", err)
 	}
 	// DB 行删除；被引用且文件存在的 att-keep 保留
-	env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM attachment_files`).Scan(&count)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM attachment_files`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
 	if count != 1 {
 		t.Errorf("attachment_files remaining = %d, want 1 (att-keep)", count)
 	}
 	var keepID string
-	env.st.DB().QueryRowContext(ctx, `SELECT id FROM attachment_files`).Scan(&keepID)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT id FROM attachment_files`).Scan(&keepID); err != nil {
+		t.Fatal(err)
+	}
 	if keepID != "att-keep" {
 		t.Errorf("remaining attachment = %q, want att-keep", keepID)
 	}
@@ -469,8 +482,10 @@ func TestCleanFailureContinuesAndUnknownType(t *testing.T) {
 
 	records := []OrphanRecord{
 		{Type: OrphanTxMissingCategory, Title: "t", Subtitle: "s", RowID: new("l1:tx-cat"), SyncID: new("tx-cat")}, // 缺 extra → 失败
-		{Type: OrphanTxMissingCategory, Title: "t", Subtitle: "s", RowID: new("l1:tx-cat"), SyncID: new("tx-cat"),
-			Extra: map[string]any{"ledger_id": "l1", "sync_id": "tx-cat"}},
+		{
+			Type: OrphanTxMissingCategory, Title: "t", Subtitle: "s", RowID: new("l1:tx-cat"), SyncID: new("tx-cat"),
+			Extra: map[string]any{"ledger_id": "l1", "sync_id": "tx-cat"},
+		},
 	}
 	result, err := env.svc.Clean(ctx, records)
 	if err != nil {
@@ -486,7 +501,9 @@ func TestCleanFailureContinuesAndUnknownType(t *testing.T) {
 		t.Errorf("failure error empty")
 	}
 	var catValue any
-	env.st.DB().QueryRowContext(ctx, `SELECT category_sync_id FROM read_tx_projection WHERE sync_id='tx-cat'`).Scan(&catValue)
+	if err := env.st.DB().QueryRowContext(ctx, `SELECT category_sync_id FROM read_tx_projection WHERE sync_id='tx-cat'`).Scan(&catValue); err != nil {
+		t.Fatal(err)
+	}
 	if catValue != nil {
 		t.Errorf("successful record after failure not applied")
 	}

@@ -203,7 +203,7 @@ func backupQueryInt64(c fiber.Ctx, key string, def int64) (int64, bool, error) {
 	return n, true, nil
 }
 
-// ---- remotes ----
+// ---- 远端 ----
 
 func (s *Admin) listBackupRemotes(c fiber.Ctx) error {
 	actor, err := adminCurrentUser(c)
@@ -377,7 +377,7 @@ func (s *Admin) backupRcloneConfig(c fiber.Ctx) error {
 	return c.Status(http.StatusOK).SendString(text)
 }
 
-// ---- schedules ----
+// ---- 计划任务 ----
 
 func (s *Admin) listBackupSchedules(c fiber.Ctx) error {
 	actor, err := adminCurrentUser(c)
@@ -550,7 +550,7 @@ func (s *Admin) runBackupScheduleNow(c fiber.Ctx) error {
 	return httpx.JSON(c, http.StatusAccepted, out)
 }
 
-// ---- runs ----
+// ---- 运行记录 ----
 
 func (s *Admin) listBackupRuns(c fiber.Ctx) error {
 	actor, err := adminCurrentUser(c)

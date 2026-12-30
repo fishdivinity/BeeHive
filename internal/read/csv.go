@@ -12,12 +12,18 @@ import (
 )
 
 var csvHeadersByLang = map[string][]string{
-	"zh-CN": {"类型", "分类", "二级分类", "金额", "币种", "账户", "转出账户",
-		"转入账户", "备注", "时间", "标签", "附件"},
-	"zh-TW": {"類型", "分類", "二級分類", "金額", "幣種", "帳戶", "轉出帳戶",
-		"轉入帳戶", "備註", "時間", "標籤", "附件"},
-	"en": {"Type", "Category", "Subcategory", "Amount", "Currency",
-		"Account", "From Account", "To Account", "Note", "Time", "Tags", "Attachments"},
+	"zh-CN": {
+		"类型", "分类", "二级分类", "金额", "币种", "账户", "转出账户",
+		"转入账户", "备注", "时间", "标签", "附件",
+	},
+	"zh-TW": {
+		"類型", "分類", "二級分類", "金額", "幣種", "帳戶", "轉出帳戶",
+		"轉入帳戶", "備註", "時間", "標籤", "附件",
+	},
+	"en": {
+		"Type", "Category", "Subcategory", "Amount", "Currency",
+		"Account", "From Account", "To Account", "Note", "Time", "Tags", "Attachments",
+	},
 }
 
 var csvTypeLabelsByLang = map[string]map[string]string{
@@ -38,10 +44,12 @@ func NormalizeCSVLang(lang string) string {
 	return "en"
 }
 
+// CSVHeaders 返回指定语言的 CSV 表头。
 func CSVHeaders(lang string) []string {
 	return csvHeadersByLang[NormalizeCSVLang(lang)]
 }
 
+// CSVTypeLabels 返回指定语言的交易类型显示名。
 func CSVTypeLabels(lang string) map[string]string {
 	return csvTypeLabelsByLang[NormalizeCSVLang(lang)]
 }
@@ -109,11 +117,13 @@ func percentEncodeRFC5987(value string) string {
 	return builder.String()
 }
 
+// CSVContentDisposition 生成兼容 ASCII 回退与 RFC 5987 文件名的响应头值。
 func CSVContentDisposition(filename string) string {
 	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`,
 		asciiFilenameFallback(filename), percentEncodeRFC5987(filename))
 }
 
+// CSVPeriodSegment 生成文件名中的时间范围段；未指定范围时使用当前本地时间。
 func CSVPeriodSegment(from, to *time.Time, now time.Time, tzOffsetMinutes int) string {
 	if from == nil && to == nil {
 		localNow := now.UTC().Add(time.Duration(tzOffsetMinutes) * time.Minute)
@@ -130,11 +140,13 @@ func CSVPeriodSegment(from, to *time.Time, now time.Time, tzOffsetMinutes int) s
 	return fromPart + "_" + toPart
 }
 
+// CSVFilename 生成工作区 CSV 导出的文件名。
 func CSVFilename(primaryLedgerName string, from, to *time.Time, now time.Time, tzOffsetMinutes int) string {
 	return "beecount-" + SanitizeFilename(primaryLedgerName) + "-" +
 		CSVPeriodSegment(from, to, now, tzOffsetMinutes) + ".csv"
 }
 
+// CSVOptions 是 CSV 导出的语言、时区与原始日期参数。
 type CSVOptions struct {
 	Lang            string
 	TZOffsetMinutes int
@@ -144,6 +156,7 @@ type CSVOptions struct {
 	DateToRaw   string
 }
 
+// CSVExportMeta 是 CSV 导出准备阶段确定的响应元数据。
 type CSVExportMeta struct {
 	Filename           string
 	ContentDisposition string
@@ -164,10 +177,12 @@ type CSVExport struct {
 	meta         CSVExportMeta
 }
 
+// Meta 返回准备阶段确定的导出元数据。
 func (e *CSVExport) Meta() CSVExportMeta {
 	return e.meta
 }
 
+// PrepareWorkspaceCSV 校验聚合能力的服务端支持并确定导出账本与文件名。
 func (s *Service) PrepareWorkspaceCSV(
 	ctx context.Context, userID string, filter WorkspaceTransactionFilter, options CSVOptions,
 ) (*CSVExport, error) {
@@ -253,6 +268,7 @@ func csvFilenameWithRaw(
 		csvPeriodSegmentWithRaw(from, to, fromRaw, toRaw, now, tzOffsetMinutes) + ".csv"
 }
 
+// ExportWorkspaceCSV 准备并同步写出工作区 CSV 导出。
 func (s *Service) ExportWorkspaceCSV(
 	ctx context.Context, w io.Writer, userID string,
 	filter WorkspaceTransactionFilter, options CSVOptions,
@@ -303,6 +319,7 @@ func attachmentNames(raw *string) []string {
 	return names
 }
 
+// WriteTo 将已准备的导出内容流式写成 CSV。
 func (e *CSVExport) WriteTo(ctx context.Context, w io.Writer) error {
 	headers := CSVHeaders(e.lang)
 	typeLabels := CSVTypeLabels(e.lang)
@@ -365,7 +382,7 @@ func (e *CSVExport) WriteTo(ctx context.Context, w io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("查询 CSV 交易：%w", err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			row, err := scanTxProjectionRow(rows)
 			if err != nil {

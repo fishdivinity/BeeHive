@@ -150,9 +150,11 @@ func TestToolNamesMatchPlan(t *testing.T) {
 		t.Fatalf("readToolNames len = %d", len(wantRead))
 	}
 	// 上游 server.py 的 _READ_NAMES（11 基础读）；其它模块读函数由 register_capabilities 决定。
-	baseRead := []string{"list_ledgers", "get_active_ledger", "list_transactions", "get_transaction",
+	baseRead := []string{
+		"list_ledgers", "get_active_ledger", "list_transactions", "get_transaction",
 		"list_categories", "list_accounts", "list_tags", "list_budgets", "get_ledger_stats",
-		"get_analytics_summary", "search"}
+		"get_analytics_summary", "search",
+	}
 	for _, name := range baseRead {
 		if !wantRead[name] {
 			t.Fatalf("base read tool %s missing from read set", name)
@@ -269,7 +271,7 @@ func TestFixedSchemaConstraints(t *testing.T) {
 		t.Fatalf("BatchTransactionItem.required = %v want [amount]", required)
 	}
 
-	// manage_account：AccountFields extra=forbid；credit_limit>=0；billing_day 1..31。
+	// manage_account：AccountFields 禁止额外字段（extra=forbid）；credit_limit>=0；billing_day 取 1..31。
 	acctItem := propSchema("manage_account", "$defs", "AccountFields")
 	if acctItem["additionalProperties"] != false {
 		t.Fatalf("AccountFields.additionalProperties = %v", acctItem["additionalProperties"])
@@ -292,7 +294,7 @@ func TestFixedSchemaConstraints(t *testing.T) {
 	if len(creditBranches) != 2 || !jsonNumberEquals(creditBranches[0].(map[string]any)["minimum"], "0") {
 		t.Fatalf("AccountFields.credit_limit = %v", creditLimit)
 	}
-	// analyze_transactions：TransactionFilter maxItems 100 / amount >= 0 / extra=forbid。
+	// analyze_transactions：TransactionFilter 的 maxItems 为 100 / amount >= 0 / extra=forbid（禁止额外字段）。
 	tf := propSchema("analyze_transactions", "$defs", "TransactionFilter")
 	if tf["additionalProperties"] != false {
 		t.Fatalf("TransactionFilter.additionalProperties = %v", tf["additionalProperties"])

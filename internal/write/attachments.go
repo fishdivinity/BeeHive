@@ -76,7 +76,7 @@ func resolveTransactionAttachments(ctx context.Context, tx *sql.Tx, ledgerID str
 	if err != nil {
 		return nil, &UnexpectedError{Err: fmt.Errorf("查交易附件：%w", err)}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type fileRow struct {
 		name, mime, sha sql.NullString
 		size            int64

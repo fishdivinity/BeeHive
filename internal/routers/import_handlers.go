@@ -290,7 +290,7 @@ func readFileHeaderBounded(fh *multipart.FileHeader) ([]byte, *httpx.APIError) {
 	if err != nil {
 		return nil, validationError("file", "Input should be a valid file")
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := readBoundedPart(f, importdata.MaxFileBytes)
 	if err != nil {
 		if errors.Is(err, errImportPartTooLarge) {

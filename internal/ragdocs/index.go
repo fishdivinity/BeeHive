@@ -1,6 +1,7 @@
 package ragdocs
 
 import (
+	"context"
 	"database/sql"
 	"encoding/binary"
 	"errors"
@@ -71,9 +72,9 @@ func loadIndexFile(path, lang string, withChunks bool) (IndexInfo, *LoadedIndex,
 	if err != nil {
 		return info, loaded, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
-	metaRows, err := db.Query(`SELECT key, value FROM meta`)
+	metaRows, err := db.QueryContext(context.Background(), `SELECT key, value FROM meta`)
 	if err != nil {
 		return info, loaded, fmt.Errorf("read meta: %w", err)
 	}
@@ -81,7 +82,7 @@ func loadIndexFile(path, lang string, withChunks bool) (IndexInfo, *LoadedIndex,
 		var key string
 		var value sql.NullString
 		if err := metaRows.Scan(&key, &value); err != nil {
-			metaRows.Close()
+			_ = metaRows.Close()
 			return info, loaded, err
 		}
 		if !value.Valid {
@@ -101,16 +102,16 @@ func loadIndexFile(path, lang string, withChunks bool) (IndexInfo, *LoadedIndex,
 		}
 	}
 	if err := metaRows.Err(); err != nil {
-		metaRows.Close()
+		_ = metaRows.Close()
 		return info, loaded, err
 	}
-	metaRows.Close()
+	_ = metaRows.Close()
 
 	count := 0
 	firstLen := -1
 	var vectorsBytes [][]byte
 	if withChunks {
-		chunkRows, err := db.Query(`SELECT id, content, doc_path, doc_title, section, url, vector FROM chunks ORDER BY id`)
+		chunkRows, err := db.QueryContext(context.Background(), `SELECT id, content, doc_path, doc_title, section, url, vector FROM chunks ORDER BY id`)
 		if err != nil {
 			return info, loaded, fmt.Errorf("read chunks: %w", err)
 		}
@@ -121,17 +122,17 @@ func loadIndexFile(path, lang string, withChunks bool) (IndexInfo, *LoadedIndex,
 				raw                                 []byte
 			)
 			if err := chunkRows.Scan(&cid, &content, &docPath, &title, &section, &u, &raw); err != nil {
-				chunkRows.Close()
+				_ = chunkRows.Close()
 				return info, loaded, err
 			}
 			if firstLen < 0 {
 				firstLen = len(raw)
 			} else if len(raw) != firstLen {
-				chunkRows.Close()
+				_ = chunkRows.Close()
 				return info, loaded, fmt.Errorf("chunks vectors have inconsistent dimensions")
 			}
 			if len(raw)%4 != 0 {
-				chunkRows.Close()
+				_ = chunkRows.Close()
 				return info, loaded, fmt.Errorf("chunks vector byte length %d is not a multiple of 4", len(raw))
 			}
 			loaded.Chunks = append(loaded.Chunks, DocChunk{
@@ -146,38 +147,38 @@ func loadIndexFile(path, lang string, withChunks bool) (IndexInfo, *LoadedIndex,
 			count++
 		}
 		if err := chunkRows.Err(); err != nil {
-			chunkRows.Close()
+			_ = chunkRows.Close()
 			return info, loaded, err
 		}
-		chunkRows.Close()
+		_ = chunkRows.Close()
 	} else {
-		chunkRows, err := db.Query(`SELECT vector FROM chunks ORDER BY id`)
+		chunkRows, err := db.QueryContext(context.Background(), `SELECT vector FROM chunks ORDER BY id`)
 		if err != nil {
 			return info, loaded, fmt.Errorf("read chunks: %w", err)
 		}
 		for chunkRows.Next() {
 			var raw []byte
 			if err := chunkRows.Scan(&raw); err != nil {
-				chunkRows.Close()
+				_ = chunkRows.Close()
 				return info, loaded, err
 			}
 			if firstLen < 0 {
 				firstLen = len(raw)
 			} else if len(raw) != firstLen {
-				chunkRows.Close()
+				_ = chunkRows.Close()
 				return info, loaded, fmt.Errorf("chunks vectors have inconsistent dimensions")
 			}
 			if len(raw)%4 != 0 {
-				chunkRows.Close()
+				_ = chunkRows.Close()
 				return info, loaded, fmt.Errorf("chunks vector byte length %d is not a multiple of 4", len(raw))
 			}
 			count++
 		}
 		if err := chunkRows.Err(); err != nil {
-			chunkRows.Close()
+			_ = chunkRows.Close()
 			return info, loaded, err
 		}
-		chunkRows.Close()
+		_ = chunkRows.Close()
 	}
 	info.ChunkCount = count
 	if info.Dim == 0 && count > 0 && firstLen >= 0 {

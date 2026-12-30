@@ -15,9 +15,9 @@ import (
 
 // ---------- workflow 读工具（4） ----------
 
-// workflowListFullDataBytes bounds inline list payloads. Smaller records keep
-// their existing full data shape; larger records return a per-kind summary
-// computed in SQL so list responses never scale with stored data_json size.
+// workflowListFullDataBytes 限定内联列表 payload 的大小。较小的记录保留
+// 原有的完整 data 结构；较大的记录返回在 SQL 中计算的按 kind 摘要，
+// 使列表响应不随存储的 data_json 大小线性增长。
 const workflowListFullDataBytes = 4096
 
 const workflowListSummarySQL = `CASE WHEN json_valid(data_json) THEN CASE kind
@@ -97,7 +97,7 @@ func (s *Service) toolListWorkflowRecords(ctx context.Context, call *ToolCall) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]any, 0)
 	for rows.Next() {
 		var (
@@ -505,8 +505,10 @@ func (s *Service) previewImport(ctx context.Context, userID, ledgerID string, ca
 				stampText, _ := body["happened_at"].(string)
 				stamp, perr := parseStoredTime(stampText)
 				if perr == nil {
-					qargs := []any{led.ID, body["tx_type"], body["amount"],
-						storeFormatTime(stamp.Add(-24 * time.Hour)), storeFormatTime(stamp.Add(24 * time.Hour))}
+					qargs := []any{
+						led.ID, body["tx_type"], body["amount"],
+						storeFormatTime(stamp.Add(-24 * time.Hour)), storeFormatTime(stamp.Add(24 * time.Hour)),
+					}
 					rows, err := queryTxRows(ctx, s.db(), "SELECT "+txColumns+` FROM read_tx_projection
 						WHERE ledger_id = ? AND tx_type = ? AND amount = ?
 						AND happened_at >= ? AND happened_at <= ? LIMIT 10`, qargs...)
@@ -628,7 +630,7 @@ func (s *Service) executeImportPlan(ctx context.Context, userID, planID string, 
 		}
 	}
 	items, _ := data["items"].([]any)
-	// Reserve source identities before any transaction writes.
+	// 在写入任何交易之前先预留来源标识。
 	err = s.opts.Store.WithTx(ctx, func(tx *sql.Tx) error {
 		for _, rawItem := range items {
 			item, _ := rawItem.(map[string]any)
@@ -914,5 +916,7 @@ func (s *Service) toolSaveReconciliationCheckpoint(ctx context.Context, call *To
 	return s.saveRecord(ctx, userID, led, saveRecordOptions{kind: "checkpoint", data: data, status: "confirmed"})
 }
 
-var _ = errors.Is
-var _ = fmt.Sprint
+var (
+	_ = errors.Is
+	_ = fmt.Sprint
+)

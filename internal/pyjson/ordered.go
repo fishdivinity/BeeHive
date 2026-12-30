@@ -407,7 +407,7 @@ func (p *parser) parseNumber() (any, error) {
 	tok := string(p.data[start:p.pos])
 	v, err := numberFromToken(tok)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v at byte %d", ErrInvalidJSON, err, start)
+		return nil, fmt.Errorf("%w: %w at byte %d", ErrInvalidJSON, err, start)
 	}
 	return v, nil
 }

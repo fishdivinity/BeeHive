@@ -472,7 +472,7 @@ func TestReadCoreEndToEnd(t *testing.T) {
 		}
 	}
 
-	// --- workspace analytics / ledger counts / accounts / categories / tags ---
+	// --- workspace 分析 / 账本计数 / 账户 / 分类 / 标签 ---
 	analytics, err := env.svc.WorkspaceAnalytics(ctx, "u1", read.AnalyticsFilter{Scope: "all"})
 	if err != nil {
 		t.Fatal(err)
@@ -627,7 +627,7 @@ func TestReadCoreEndToEnd(t *testing.T) {
 	if lines[0] != "类型,分类,二级分类,金额,币种,账户,转出账户,转入账户,备注,时间,标签,附件" {
 		t.Fatalf("csv header = %q", lines[0])
 	}
-	if len(lines) != 6 { // header + 4 rows + trailing empty
+	if len(lines) != 6 { // 表头 + 4 行 + 末尾空行
 		t.Fatalf("csv lines = %d\n%s", len(lines), body)
 	}
 	if !strings.HasPrefix(lines[1], "转账,,,200.00,CNY,,现金,信用卡,还卡,  2026-06-17 08:00:00  ,,") {

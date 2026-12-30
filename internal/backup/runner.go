@@ -44,7 +44,8 @@ func (s *Service) runBackupForSchedule(ctx context.Context, userID string, sched
 
 // runWithRemotes 对齐上游 _run_with_remotes。
 func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *scheduleRow, remoteIDs []int64,
-	includeAttachments bool, retentionDays *int64) (int64, error) {
+	includeAttachments bool, retentionDays *int64,
+) (int64, error) {
 	logLines := make([]string, 0, 32)
 	logMu := sync.Mutex{}
 	logFn := func(msg string) {
@@ -150,7 +151,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 	}()
 
 	func() {
-		// 1. SQLite VACUUM INTO
+		// 1. 用 SQLite VACUUM INTO 导出数据库快照
 		push(map[string]any{"type": "backup_progress", "phase": "snapshot_db"})
 		logFn("VACUUM INTO ...")
 		if err := VacuumInto(ctx, s.st, filepath.Join(workDir, "db.sqlite3")); err != nil {
@@ -172,7 +173,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 						return
 					}
 				} else {
-					logFn(fmt.Sprintf("hardlinked %d attachments", n))
+					logFn(fmt.Sprintf("hard-linked %d attachments", n))
 				}
 			} else {
 				logFn("attachments dir absent, skipping")
@@ -222,7 +223,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 			return
 		}
 
-		// 5. packing
+		// 5. 打包
 		push(map[string]any{"type": "backup_progress", "phase": "packing"})
 		if anyPlain {
 			size, perr := BuildTargz(workDir, tarPath)
@@ -259,7 +260,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 			if terr == nil {
 				terr = trows.Err()
 			}
-			trows.Close()
+			_ = trows.Close()
 		}
 		if terr != nil {
 			s.finishFailedRun(ctx, userID, schedule, runID, logFn, joinedLog, push, terr)
@@ -296,7 +297,7 @@ func (s *Service) runWithRemotes(ctx context.Context, userID string, schedule *s
 		if serr == nil {
 			serr = srows.Err()
 		}
-		srows.Close()
+		_ = srows.Close()
 		if serr != nil {
 			s.finishFailedRun(ctx, userID, schedule, runID, logFn, joinedLog, push, serr)
 			return
@@ -441,7 +442,8 @@ func copyAttachmentTree(src, dst string, hardlink bool) (int, error) {
 
 func (s *Service) pushOne(ctx context.Context, userID string, runID, targetID int64, remote *Remote,
 	label, workDir, tarPath string, bytesTotal *int64, stagingRoot string,
-	logFn func(string), push func(map[string]any), encryptedZips *[]string, cleanupZips *[]string, zipMu *sync.Mutex) {
+	logFn func(string), push func(map[string]any), encryptedZips *[]string, cleanupZips *[]string, zipMu *sync.Mutex,
+) {
 	startNow := s.Now()
 	if _, err := s.st.DB().ExecContext(ctx, `UPDATE backup_run_targets SET status = 'running', started_at = ? WHERE id = ?`,
 		storeFormatTime(startNow), targetID); err != nil {
@@ -521,13 +523,15 @@ func (s *Service) pushOne(ctx context.Context, userID string, runID, targetID in
 }
 
 func (s *Service) failRun(ctx context.Context, userID string, schedule *scheduleRow, runID int64,
-	logFn func(string), joinedLog func() string, push func(map[string]any), err error) (int64, error) {
+	logFn func(string), joinedLog func() string, push func(map[string]any), err error,
+) (int64, error) {
 	s.finishFailedRun(ctx, userID, schedule, runID, logFn, joinedLog, push, err)
 	return runID, nil
 }
 
 func (s *Service) finishFailedRun(ctx context.Context, userID string, schedule *scheduleRow, runID int64,
-	logFn func(string), joinedLog func() string, push func(map[string]any), err error) {
+	logFn func(string), joinedLog func() string, push func(map[string]any), err error,
+) {
 	finText := storeFormatTime(s.Now())
 	msg := truncRunes(err.Error(), 500)
 	_, _ = s.st.DB().ExecContext(ctx, `UPDATE backup_runs SET status = 'failed', finished_at = ?, error_message = ?, log_text = ? WHERE id = ?`,
@@ -575,7 +579,7 @@ func copyFileWithMeta(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	info, err := in.Stat()
 	if err != nil {
 		return err
@@ -585,7 +589,7 @@ func copyFileWithMeta(src, dst string) error {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+		_ = out.Close()
 		return err
 	}
 	if err := out.Close(); err != nil {

@@ -65,15 +65,23 @@ func TestBuildExistingSets(t *testing.T) {
 func TestComputeStatsAndPayload(t *testing.T) {
 	t0 := time.Date(2024, 5, 1, 12, 30, 0, 0, time.UTC)
 	txs := []ImportTransaction{
-		{TxType: "expense", Amount: mustDecimal(t, "35.00"), HappenedAt: t0,
-			CategoryName: new("餐饮"), ParentCategoryName: new("Food"), AccountName: new("招行"), TagNames: []string{"商务", "差旅"}},
-		{TxType: "expense", Amount: mustDecimal(t, "28.50"), HappenedAt: time.Date(2024, 5, 6, 8, 0, 0, 0, time.UTC),
-			CategoryName: new("交通"), AccountName: new("微信"), TagNames: []string{"差旅"}},
-		{TxType: "income", Amount: mustDecimal(t, "8000.00"), HappenedAt: time.Date(2024, 5, 5, 0, 0, 0, 0, time.UTC),
-			CategoryName: new("Salary"), AccountName: new("招行"), TagNames: []string{"工资"}},
-		{TxType: "transfer", Amount: mustDecimal(t, "100.00"), HappenedAt: time.Date(2024, 5, 2, 10, 0, 0, 0, time.UTC),
+		{
+			TxType: "expense", Amount: mustDecimal(t, "35.00"), HappenedAt: t0,
+			CategoryName: new("餐饮"), ParentCategoryName: new("Food"), AccountName: new("招行"), TagNames: []string{"商务", "差旅"},
+		},
+		{
+			TxType: "expense", Amount: mustDecimal(t, "28.50"), HappenedAt: time.Date(2024, 5, 6, 8, 0, 0, 0, time.UTC),
+			CategoryName: new("交通"), AccountName: new("微信"), TagNames: []string{"差旅"},
+		},
+		{
+			TxType: "income", Amount: mustDecimal(t, "8000.00"), HappenedAt: time.Date(2024, 5, 5, 0, 0, 0, 0, time.UTC),
+			CategoryName: new("Salary"), AccountName: new("招行"), TagNames: []string{"工资"},
+		},
+		{
+			TxType: "transfer", Amount: mustDecimal(t, "100.00"), HappenedAt: time.Date(2024, 5, 2, 10, 0, 0, 0, time.UTC),
 			CategoryName: new("ShouldIgnore"), ParentCategoryName: new("AlsoIgnore"),
-			FromAccountName: new("招行"), ToAccountName: new("储蓄")},
+			FromAccountName: new("招行"), ToAccountName: new("储蓄"),
+		},
 	}
 	existing := &ExistingSets{
 		AccountNames: map[string]struct{}{"招行": {}},
@@ -194,9 +202,11 @@ func TestBuildSummaryPayloads(t *testing.T) {
 	if decoded["expires_at"] != "2026-12-21T16:30:00Z" {
 		t.Fatalf("expires_at = %v", decoded["expires_at"])
 	}
-	mappingKeys := []string{"tx_type", "amount", "happened_at", "category_name", "subcategory_name", "account_name",
+	mappingKeys := []string{
+		"tx_type", "amount", "happened_at", "category_name", "subcategory_name", "account_name",
 		"from_account_name", "to_account_name", "note", "currency", "tags", "datetime_format",
-		"strip_currency_symbols", "expense_is_negative", "tz_offset_minutes"}
+		"strip_currency_symbols", "expense_is_negative", "tz_offset_minutes",
+	}
 	for _, key := range mappingKeys {
 		if _, ok := decoded["current_mapping"].(map[string]any)[key]; !ok {
 			t.Fatalf("current_mapping missing %s: %s", key, raw)
@@ -205,8 +215,10 @@ func TestBuildSummaryPayloads(t *testing.T) {
 	if len(decoded["current_mapping"].(map[string]any)) != 15 || len(decoded["suggested_mapping"].(map[string]any)) != 15 {
 		t.Fatalf("mapping key count wrong: %s", raw)
 	}
-	txKeys := []string{"tx_type", "amount", "happened_at", "note", "category_name", "parent_category_name",
-		"account_name", "from_account_name", "to_account_name", "tag_names", "source_row_number"}
+	txKeys := []string{
+		"tx_type", "amount", "happened_at", "note", "category_name", "parent_category_name",
+		"account_name", "from_account_name", "to_account_name", "tag_names", "source_row_number",
+	}
 	firstTxJSON := decoded["sample_transactions"].([]any)[0].(map[string]any)
 	if len(firstTxJSON) != 11 {
 		t.Fatalf("sample tx keys = %d: %#v", len(firstTxJSON), firstTxJSON)

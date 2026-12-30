@@ -6,17 +6,17 @@ import (
 	"fmt"
 )
 
-// Queryer is the SQL subset used by attachment reference checks. Both
-// *sql.DB and *sql.Tx satisfy it.
+// Queryer 是附件引用检查使用的 SQL 子集。
+// *sql.DB 与 *sql.Tx 都满足它。
 type Queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// AttachmentReferencedByUser reports whether fileID is referenced by a
-// transaction projection or category icon of userID. The JSON columns are
-// parsed as JSON (guarded by json_valid) so file IDs containing LIKE
-// wildcards or other special characters are matched literally.
+// AttachmentReferencedByUser 报告 fileID 是否被 userID 的
+// 交易投影或分类图标引用。JSON 列按 JSON 解析（由 json_valid 兜底），
+// 因此包含 LIKE 通配符或其他特殊字符的文件 ID
+// 都按字面量匹配。
 func AttachmentReferencedByUser(ctx context.Context, q Queryer, userID, fileID string) (bool, error) {
 	if userID == "" || fileID == "" {
 		return false, nil
@@ -47,9 +47,9 @@ func AttachmentReferencedByUser(ctx context.Context, q Queryer, userID, fileID s
 	return count > 0, nil
 }
 
-// AttachmentReferencedInLedger reports whether fileID is referenced by a
-// transaction projection in ledgerID. Category icons are user-scoped and are
-// not considered here.
+// AttachmentReferencedInLedger 报告 fileID 是否被 ledgerID 中的
+// 交易投影引用。分类图标属于用户作用域，
+// 不在此处考虑。
 func AttachmentReferencedInLedger(ctx context.Context, q Queryer, ledgerID, fileID string) (bool, error) {
 	if ledgerID == "" || fileID == "" {
 		return false, nil

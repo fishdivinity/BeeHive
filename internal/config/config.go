@@ -240,6 +240,12 @@ func assign(target reflect.Value, raw string) error {
 			}
 		}
 		target.Set(reflect.ValueOf(items))
+	case reflect.Invalid, reflect.Int8, reflect.Int16, reflect.Int32,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Complex64, reflect.Complex128,
+		reflect.Array, reflect.Chan, reflect.Func, reflect.Interface, reflect.Map,
+		reflect.Pointer, reflect.Struct, reflect.UnsafePointer:
+		return fmt.Errorf("不支持的类型 %s", target.Kind())
 	default:
 		return fmt.Errorf("不支持的类型 %s", target.Kind())
 	}

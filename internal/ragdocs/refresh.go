@@ -40,7 +40,7 @@ func (s *Service) Refresh(ctx context.Context) (Status, error) {
 	if err != nil {
 		return s.finishRefreshError(err, checkedAt, &remote), nil
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 	if err := s.persist(tmpDir, remote); err != nil {
 		return s.finishRefreshError(err, checkedAt, &remote), nil
 	}
@@ -147,7 +147,7 @@ func copyIndexFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err

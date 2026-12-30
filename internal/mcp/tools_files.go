@@ -62,10 +62,10 @@ func validExportID(id string) bool {
 	return true
 }
 
-// exportStorageRoot keeps CSV snapshots beside the SQLite database, outside the
-// mcp_state_records payload and outside the attachment tree that backups copy.
-// Locating it from PRAGMA database_list keeps the service and the background
-// scheduler on the same directory without adding another configuration knob.
+// exportStorageRoot 把 CSV 快照保存在 SQLite 数据库旁边，既不放进
+// mcp_state_records payload，也不放进备份会复制的 attachment 目录树。
+// 通过 PRAGMA database_list 定位可以让服务与后台调度器共享
+// 同一目录，而无需再增加一个配置项。
 func exportStorageRoot(ctx context.Context, q queryer) (string, error) {
 	var dbFile string
 	rows, err := q.QueryContext(ctx, `PRAGMA database_list`)
@@ -127,9 +127,9 @@ func removeExportFile(root, id string) (bool, error) {
 	return true, nil
 }
 
-// sweepExportOrphans removes CSV snapshots past the export TTL and abandoned
-// staging files. Only regular files with these exact suffixes inside the export
-// root are touched.
+// sweepExportOrphans 删除超过导出 TTL 的 CSV 快照与废弃的
+// staging 文件。只有导出根目录下后缀精确匹配的常规文件
+// 才会被处理。
 func sweepExportOrphans(root string, now time.Time) (int64, error) {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -367,7 +367,7 @@ func (s *Service) ReadExport(ctx context.Context, auth *AuthContext, exportID st
 	if err != nil {
 		return "", ValueError("Export file is unavailable or has expired")
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var out strings.Builder
 	if info.Size() > 0 {
 		out.Grow(int(info.Size()))
@@ -388,10 +388,10 @@ func (s *Service) ReadExport(ctx context.Context, auth *AuthContext, exportID st
 const (
 	maxAttachmentGroupTransactions = 1000
 	maxAttachmentPageRefs          = 20000
-	// attachmentListCTE expands attachment arrays inside SQLite so ordering,
-	// grouping and pagination never require loading the ledger's transactions
-	// into Go memory. Invalid JSON, non-array payloads, non-object entries and
-	// entries without a string fileName are skipped just like the decoded view.
+	// attachmentListCTE 在 SQLite 内展开附件数组，因此排序、
+	// 分组和分页都不需要把账本交易加载进 Go 内存。非法 JSON、
+	// 非数组 payload、非对象条目以及缺少字符串 fileName 的条目
+	// 都会像解码视图一样被跳过。
 	attachmentListCTE = `
 	WITH raw_refs AS (
 		SELECT t.*,
@@ -510,9 +510,9 @@ func (s *Service) toolListAttachments(ctx context.Context, call *ToolCall) (any,
 		sourceChangeID                                int64
 	}
 	refArgs := append([]any{led.ID}, anySlice(pageKeys)...)
-	// Reject oversized pages before materializing references: one attachment may
-	// be referenced by very many transactions, and a large page could otherwise
-	// pull an unbounded number of rows into Go memory.
+	// 在物化引用之前拒绝过大的页：一个附件可能被
+	// 非常多交易引用，而大页否则可能把无界数量的行
+	// 拉进 Go 内存。
 	countRows, err := s.db().QueryContext(ctx, attachmentListCTE+`
 		SELECT key, COUNT(DISTINCT sync_id), COUNT(*) FROM keyed
 		WHERE key IN (`+placeholders(len(pageKeys))+`) GROUP BY key`, refArgs...)
@@ -567,7 +567,7 @@ func (s *Service) toolListAttachments(ctx context.Context, call *ToolCall) (any,
 	}
 	_ = refRows.Close()
 
-	// Only page groups are decoded; the stored mime lookup is bounded by the page.
+	// 只解码当前页的分组；已存储的 mime 查找也以该页为界。
 	cloudIDs := map[string]bool{}
 	for _, g := range page {
 		refs := byKey[g.key]
@@ -680,13 +680,6 @@ func anySlice(in []string) []any {
 	return out
 }
 
-func derefString(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
-}
-
 // pyFloat 输出 Python str(float) 风格（整数补 .0）。
 func pyFloat(f float64) string {
 	text := strconv.FormatFloat(f, 'f', -1, 64)
@@ -748,9 +741,11 @@ func (s *Service) toolExportTransactions(ctx context.Context, call *ToolCall) (a
 		params = append(params, targs...)
 	}
 	order := " ORDER BY happened_at ASC, sync_id ASC"
-	keys := []string{"sync_id", "tx_type", "amount", "happened_at", "note", "category_id", "category_name",
+	keys := []string{
+		"sync_id", "tx_type", "amount", "happened_at", "note", "category_id", "category_name",
 		"account_id", "account_name", "from_account_id", "from_account_name", "to_account_id",
-		"to_account_name", "tags", "currency_code", "native_amount", "exclude_from_stats", "exclude_from_budget"}
+		"to_account_name", "tags", "currency_code", "native_amount", "exclude_from_stats", "exclude_from_budget",
+	}
 	root, err := exportStorageRoot(ctx, s.db())
 	if err != nil {
 		return nil, err

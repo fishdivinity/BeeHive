@@ -207,8 +207,10 @@ func newBackupTestEnv(t *testing.T) *backupTestEnv {
 	t.Cleanup(func() { _ = st.Close() })
 	fake := newFakeRclone()
 	hub := &recordNotifier{}
-	env := &backupTestEnv{t: t, st: st, cfg: cfg, fake: fake, hub: hub, root: root,
-		now: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)}
+	env := &backupTestEnv{
+		t: t, st: st, cfg: cfg, fake: fake, hub: hub, root: root,
+		now: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC),
+	}
 	svc, err := New(st, cfg, WithNow(func() time.Time { return env.now }), WithHub(hub), WithRclone(fake))
 	if err != nil {
 		t.Fatalf("backup service: %v", err)
@@ -219,7 +221,7 @@ func newBackupTestEnv(t *testing.T) *backupTestEnv {
 
 func (e *backupTestEnv) seedUser(id, email string) {
 	e.t.Helper()
-	if _, err := e.st.DB().Exec(`INSERT INTO users (id, email, password_hash, created_at)
+	if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO users (id, email, password_hash, created_at)
 		VALUES (?, ?, 'hash', ?)`, id, email, store.FormatTime(e.now)); err != nil {
 		e.t.Fatalf("seed user: %v", err)
 	}

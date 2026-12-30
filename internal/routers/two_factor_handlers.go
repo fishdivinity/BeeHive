@@ -186,7 +186,7 @@ func plausibleChallengeToken(token string) bool {
 		}
 		for i := 0; i < len(part); i++ {
 			c := part[i]
-			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
 				return false
 			}
 		}

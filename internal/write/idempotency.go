@@ -77,10 +77,9 @@ const SQLIdempotencyIndexMigration = `CREATE INDEX idx_sync_push_idempotency_exp
 // SQLIdempotencyStore 用数据库表实现幂等回执。表结构由 SQLIdempotencyMigration 定义。
 type SQLIdempotencyStore struct{}
 
+// Get 读取数据库中的幂等回执；不存在时返回 nil。
 func (SQLIdempotencyStore) Get(ctx context.Context, tx *sql.Tx, userID, deviceID, key string) (*IdempotencyRecord, error) {
-	var (
-		hash, resp, createdRaw, expiresRaw string
-	)
+	var hash, resp, createdRaw, expiresRaw string
 	err := tx.QueryRowContext(ctx, `
 		SELECT request_hash, response_json, created_at, expires_at
 		FROM sync_push_idempotency
@@ -107,6 +106,7 @@ func (SQLIdempotencyStore) Get(ctx context.Context, tx *sql.Tx, userID, deviceID
 	}, nil
 }
 
+// Put 写入幂等回执；重复键返回唯一冲突错误。
 func (SQLIdempotencyStore) Put(ctx context.Context, tx *sql.Tx, rec *IdempotencyRecord) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO sync_push_idempotency(user_id, device_id, idempotency_key,
@@ -116,7 +116,7 @@ func (SQLIdempotencyStore) Put(ctx context.Context, tx *sql.Tx, rec *Idempotency
 		store.FormatTime(rec.CreatedAt), store.FormatTime(rec.ExpiresAt))
 	if err != nil {
 		if isUniqueViolation(err) {
-			return fmt.Errorf("%w: %v", errIdempotencyDuplicate, err)
+			return fmt.Errorf("%w: %w", errIdempotencyDuplicate, err)
 		}
 		return fmt.Errorf("写幂等回执：%w", err)
 	}
@@ -131,6 +131,7 @@ func isUniqueViolation(err error) bool {
 		strings.Contains(s, "constraint failed: unique")
 }
 
+// Delete 删除数据库中的幂等回执。
 func (SQLIdempotencyStore) Delete(ctx context.Context, tx *sql.Tx, userID, deviceID, key string) error {
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM sync_push_idempotency
@@ -156,16 +157,16 @@ func (SQLIdempotencyStore) PurgeExpired(ctx context.Context, tx *sql.Tx, now tim
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return 0, err
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return 0, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	deleted := 0
 	for _, id := range ids {
 		res, err := tx.ExecContext(ctx, `DELETE FROM sync_push_idempotency WHERE id = ?`, id)
@@ -186,6 +187,7 @@ type MemoryIdempotencyStore struct {
 	m  map[string]IdempotencyRecord
 }
 
+// NewMemoryIdempotencyStore 创建进程内幂等回执存储。
 func NewMemoryIdempotencyStore() *MemoryIdempotencyStore {
 	return &MemoryIdempotencyStore{m: map[string]IdempotencyRecord{}}
 }
@@ -194,6 +196,7 @@ func memKey(userID, deviceID, key string) string {
 	return userID + "\x00" + deviceID + "\x00" + key
 }
 
+// Get 读取内存中的幂等回执；不存在时返回 nil。
 func (s *MemoryIdempotencyStore) Get(_ context.Context, _ *sql.Tx, userID, deviceID, key string) (*IdempotencyRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -204,6 +207,7 @@ func (s *MemoryIdempotencyStore) Get(_ context.Context, _ *sql.Tx, userID, devic
 	return &rec, nil
 }
 
+// Put 写入内存幂等回执；重复键返回冲突错误。
 func (s *MemoryIdempotencyStore) Put(_ context.Context, _ *sql.Tx, rec *IdempotencyRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -215,6 +219,7 @@ func (s *MemoryIdempotencyStore) Put(_ context.Context, _ *sql.Tx, rec *Idempote
 	return nil
 }
 
+// Delete 删除内存中的幂等回执。
 func (s *MemoryIdempotencyStore) Delete(_ context.Context, _ *sql.Tx, userID, deviceID, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -222,6 +227,7 @@ func (s *MemoryIdempotencyStore) Delete(_ context.Context, _ *sql.Tx, userID, de
 	return nil
 }
 
+// PurgeExpired 删除至多 limit 条已过期回执并返回删除数量。
 func (s *MemoryIdempotencyStore) PurgeExpired(_ context.Context, _ *sql.Tx, now time.Time, limit int) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

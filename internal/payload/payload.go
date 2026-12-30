@@ -95,7 +95,7 @@ func (*PlaintextCodec) Decode(raw []byte) (View, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&out); err != nil {
-		return View{}, fmt.Errorf("%w: %v", ErrMalformed, err)
+		return View{}, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	if out == nil {
 		out = map[string]any{}
@@ -117,7 +117,7 @@ func (*PlaintextCodec) Encode(view View) ([]byte, error) {
 	}
 	raw, err := pyjson.Dumps(fields)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrMalformed, err)
+		return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	return raw, nil
 }
@@ -146,14 +146,14 @@ func (*PlaintextCodec) DecodeValue(raw []byte) (any, error) {
 	dec.UseNumber()
 	var out any
 	if err := dec.Decode(&out); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrMalformed, err)
+		return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err == nil {
 			return nil, fmt.Errorf("%w: trailing data", ErrMalformed)
 		}
-		return nil, fmt.Errorf("%w: %v", ErrMalformed, err)
+		return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	return out, nil
 }

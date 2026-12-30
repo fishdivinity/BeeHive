@@ -121,7 +121,7 @@ func ParseJSONValue(text string) (any, error) {
 	// Python json.loads 拒绝尾随内容。
 	if _, err := dec.Token(); err != io.EOF {
 		if err == nil {
-			return nil, errors.New("Extra data")
+			return nil, errors.New("extra data")
 		}
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func parseJSONAfterToken(dec *json.Decoder, tok json.Token) (any, error) {
 				}
 				obj.Set(key, val)
 			}
-			if _, err := dec.Token(); err != nil { // consume '}'
+			if _, err := dec.Token(); err != nil { // 读取并丢弃 '}'
 				return nil, err
 			}
 			return obj, nil
@@ -170,7 +170,7 @@ func parseJSONAfterToken(dec *json.Decoder, tok json.Token) (any, error) {
 				}
 				arr = append(arr, val)
 			}
-			if _, err := dec.Token(); err != nil { // consume ']'
+			if _, err := dec.Token(); err != nil { // 读取并丢弃 ']'
 				return nil, err
 			}
 			return arr, nil
@@ -229,12 +229,11 @@ func truthy(v any) bool {
 		return len(t) > 0
 	default:
 		rv := reflect.ValueOf(v)
-		switch rv.Kind() {
-		case reflect.Slice, reflect.Array, reflect.Map, reflect.String:
+		kind := rv.Kind()
+		if kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map || kind == reflect.String {
 			return rv.Len() > 0
-		default:
-			return true
 		}
+		return true
 	}
 }
 
@@ -343,7 +342,7 @@ func pythonStrRepr(s string) string {
 				b.WriteByte('\\')
 				b.WriteByte(quote)
 			} else if r < 0x20 || r == 0x7f {
-				b.WriteString(fmt.Sprintf("\\x%02x", r))
+				_, _ = fmt.Fprintf(&b, "\\x%02x", r)
 			} else {
 				b.WriteRune(r)
 			}
@@ -452,8 +451,8 @@ func toPyValue(value any) (any, error) {
 		return out, nil
 	default:
 		rv := reflect.ValueOf(value)
-		switch rv.Kind() {
-		case reflect.Slice, reflect.Array:
+		kind := rv.Kind()
+		if kind == reflect.Slice || kind == reflect.Array {
 			out := make([]any, 0, rv.Len())
 			for i := 0; i < rv.Len(); i++ {
 				val, err := toPyValue(rv.Index(i).Interface())
@@ -463,9 +462,8 @@ func toPyValue(value any) (any, error) {
 				out = append(out, val)
 			}
 			return out, nil
-		default:
-			return nil, fmt.Errorf("unsupported JSON value type %T", value)
 		}
+		return nil, fmt.Errorf("unsupported JSON value type %T", value)
 	}
 }
 

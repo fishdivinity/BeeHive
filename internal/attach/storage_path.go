@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	// ThumbnailCacheDir holds regenerable thumbnails under the storage root.
-	// It is excluded from backups and orphan attachment scans.
+	// ThumbnailCacheDir 存放存储根下可重建的缩略图。
+	// 备份与孤儿附件扫描都会排除它。
 	ThumbnailCacheDir = ".thumbnails"
-	// ProfileAvatarDir holds user avatars under the storage root. Avatars are
-	// user data, not attachment_files rows, so orphan scans skip this directory.
+	// ProfileAvatarDir 存放存储根下的用户头像。头像属于用户数据，
+	// 不是 attachment_files 行，因此孤儿扫描会跳过该目录。
 	ProfileAvatarDir = "profile-avatars"
 	// UploadStagingDir 是附件流式上传尚未提交的临时目录；与缩略图缓存一样
 	// 不属于附件数据，备份、恢复与孤儿清理都跳过它。
@@ -28,15 +28,15 @@ func IsRegenerableCacheDir(name string) bool {
 	return name == ThumbnailCacheDir || name == UploadStagingDir
 }
 
-// IsNonAttachmentDir reports whether name is a root-level directory that never
-// holds attachment_files rows (regenerable caches and profile avatars).
+// IsNonAttachmentDir 报告 name 是否是根级目录，且其中从不存放
+// attachment_files 行（可重建缓存与用户头像）。
 func IsNonAttachmentDir(name string) bool {
 	return IsRegenerableCacheDir(name) || name == ProfileAvatarDir
 }
 
-// ResolveStorageRoot expands ~, makes the configured root absolute, cleans it,
-// and resolves symlinks for the deepest existing path prefix. Storage writes,
-// orphan scans and deletes all use this single resolution rule.
+// ResolveStorageRoot 展开 ~，把配置的根转为绝对路径并清理，
+// 再对最深的存在路径前缀解析符号链接。存储写入、
+// 孤儿扫描与删除都使用这同一套解析规则。
 func ResolveStorageRoot(raw string) string {
 	raw = pathutil.ExpandHome(strings.TrimSpace(raw))
 	if raw == "" {
@@ -53,9 +53,9 @@ func ResolveStorageRoot(raw string) string {
 	return abs
 }
 
-// ResolveStoragePath resolves raw (relative paths are relative to the storage
-// root) to a cleaned path inside root, following symlinks for the deepest
-// existing prefix. It rejects paths that resolve outside root.
+// ResolveStoragePath 把 raw（相对路径相对于存储根）解析为 root 内
+// 的清理后路径，并对最深的存在前缀跟随符号链接。
+// 解析到 root 之外的路径会被拒绝。
 func ResolveStoragePath(root, raw string) (string, error) {
 	rootResolved := ResolveStorageRoot(root)
 	abs, err := absStoragePath(rootResolved, raw)
@@ -72,9 +72,9 @@ func ResolveStoragePath(root, raw string) (string, error) {
 	return resolved, nil
 }
 
-// StatStorageFile resolves raw under root and returns the real path and
-// FileInfo for a regular file. Symlinks at the final path component and any
-// path resolving outside root are rejected.
+// StatStorageFile 在 root 下解析 raw，返回普通文件的真实路径与
+// FileInfo。末级路径组件为符号链接、或路径解析到 root 之外，
+// 都会被拒绝。
 func StatStorageFile(root, raw string) (string, os.FileInfo, error) {
 	rootResolved := ResolveStorageRoot(root)
 	abs, err := absStoragePath(rootResolved, raw)
@@ -102,8 +102,8 @@ func StatStorageFile(root, raw string) (string, os.FileInfo, error) {
 	return resolved, info, nil
 }
 
-// RemoveStorageFile deletes a regular file resolved inside root. Paths outside
-// root, symlinks and non-regular files are rejected before any unlink.
+// RemoveStorageFile 删除解析后位于 root 内的普通文件。
+// root 之外的路径、符号链接与非普通文件都会在任何 unlink 之前被拒绝。
 func RemoveStorageFile(root, raw string) (string, error) {
 	resolved, info, err := StatStorageFile(root, raw)
 	if err != nil {
@@ -129,8 +129,8 @@ func absStoragePath(rootResolved, raw string) (string, error) {
 	return filepath.Clean(filepath.Join(rootResolved, raw)), nil
 }
 
-// resolveExistingPrefix resolves symlinks of the deepest existing ancestor of
-// abs and re-appends the components that do not exist yet.
+// resolveExistingPrefix 解析 abs 最深存在祖先的符号链接，
+// 再追加尚不存在的路径组件。
 func resolveExistingPrefix(abs string) (string, error) {
 	abs = filepath.Clean(abs)
 	current := abs
@@ -157,7 +157,7 @@ func resolveExistingPrefix(abs string) (string, error) {
 	}
 }
 
-// withinStorageRoot reports whether target is strictly below root.
+// withinStorageRoot 报告 target 是否严格位于 root 之下。
 func withinStorageRoot(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	if err != nil || filepath.IsAbs(rel) {

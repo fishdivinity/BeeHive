@@ -1,19 +1,20 @@
 package routers
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
 )
 
-// TestAdminDisableAndDeleteCloseUserWebSockets drives the admin HTTP
-// endpoints: disabling or deleting a user closes existing WebSocket
-// connections for that user immediately.
+// TestAdminDisableAndDeleteCloseUserWebSockets 驱动管理端 HTTP
+// 端点：禁用或删除用户会立即关闭该用户现有的
+// WebSocket 连接。
 func TestAdminDisableAndDeleteCloseUserWebSockets(t *testing.T) {
 	env := newSharedTestEnv(t, nil)
 	targetTok, targetID := env.register("ws-admin-close@example.com", "web")
 	adminTok, adminID := env.register("ws-admin-close-admin@example.com", "web")
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, adminID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_admin = 1 WHERE id = ?`, adminID); err != nil {
 		t.Fatalf("promote admin: %v", err)
 	}
 	addr := startLimitTestListener(t, env.app)

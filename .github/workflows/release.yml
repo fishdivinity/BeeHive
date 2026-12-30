@@ -2,14 +2,14 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["[0-9]*.[0-9]*.[0-9]*"]
 
 permissions:
   contents: write
   packages: write
 
 env:
-  IMAGE: ${{ vars.IMAGE || format('ghcr.io/{0}', github.repository) }}
+  GHCR_IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
   image:
@@ -20,11 +20,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: 校验版本标签与版本文件
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! printf '%s\n' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$'; then
+            echo "版本标签必须为 MAJOR.MINOR.PATCH 或 MAJOR.MINOR.PATCH-alpha.N：$tag" >&2
+            exit 1
+          fi
+          expected="$(tr -d '\r\n' < internal/buildinfo/VERSION)"
+          if [ "$tag" != "$expected" ]; then
+            echo "版本标签 $tag 与 internal/buildinfo/VERSION 的 $expected 不一致" >&2
+            exit 1
+          fi
+
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           # 与 Dockerfile builder 的 Go 版本保持一致；go.mod 只声明最低版本。
           go-version: '1.27.5'
           cache: true
+
+      - name: 规范化镜像名
+        run: echo "GHCR_IMAGE=$(printf '%s' "$GHCR_IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
 
       # 更新日志对不上、或缺 releases/<tag>.md，都在推镜像之前失败。
       - name: 生成 Release 正文
@@ -46,15 +62,29 @@ jobs:
 
       - name: 登录镜像仓库
         env:
-          REGISTRY: ${{ vars.REGISTRY || 'ghcr.io' }}
-          USER: ${{ vars.REGISTRY_USER || github.actor }}
-          PASS: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
-        run: echo "$PASS" | docker login "$REGISTRY" -u "$USER" --password-stdin
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          if [ -n "$DOCKERHUB_USERNAME" ] || [ -n "$DOCKERHUB_TOKEN" ]; then
+            if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+              echo "DOCKERHUB_USERNAME 与 DOCKERHUB_TOKEN 必须同时配置" >&2
+              exit 1
+            fi
+            echo "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
+            printf 'DOCKERHUB_IMAGE=docker.io/%s/beehive\n' \
+              "$(printf '%s' "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          fi
 
       - name: 版本 tag 不可覆盖
         run: |
-          if docker buildx imagetools inspect "$IMAGE:${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            echo "镜像 $IMAGE:${GITHUB_REF_NAME} 已存在，版本 tag 不允许覆盖"; exit 1
+          if docker buildx imagetools inspect "$GHCR_IMAGE:${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "镜像 $GHCR_IMAGE:${GITHUB_REF_NAME} 已存在，版本 tag 不允许覆盖"; exit 1
+          fi
+          if [ -n "${DOCKERHUB_IMAGE:-}" ] && docker buildx imagetools inspect "$DOCKERHUB_IMAGE:${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "镜像 $DOCKERHUB_IMAGE:${GITHUB_REF_NAME} 已存在，版本 tag 不允许覆盖"; exit 1
           fi
 
       - name: 构建与推送
@@ -64,12 +94,16 @@ jobs:
             *-alpha.*) rolling="alpha" ;;
             *)         rolling="latest" ;;
           esac
+          tags=(-t "$GHCR_IMAGE:$tag" -t "$GHCR_IMAGE:$rolling")
+          if [ -n "${DOCKERHUB_IMAGE:-}" ]; then
+            tags+=(-t "$DOCKERHUB_IMAGE:$tag" -t "$DOCKERHUB_IMAGE:$rolling")
+          fi
           docker buildx create --use --name beehive || true
           docker buildx build --push --platform linux/amd64,linux/arm64 \
             --build-arg VERSION="$tag" \
             --build-arg COMMIT="${GITHUB_SHA::7}" \
             --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            -t "$IMAGE:$tag" -t "$IMAGE:$rolling" .
+            "${tags[@]}" .
 
       # 正文 = releases/<tag>.md（相对链接已展开）+ 镜像与升级尾巴。
       - name: 建 Release
@@ -78,16 +112,28 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           case "$tag" in
+            *-alpha.*) rolling="alpha" ;;
+            *)         rolling="latest" ;;
+          esac
+          case "$tag" in
             *-alpha.*) extra="--prerelease" ;;
             *)         extra="" ;;
           esac
           {
             cat "$RUNNER_TEMP/release-notes.md"
-            printf '\n---\n\n**镜像**：`%s:%s`' "$IMAGE" "$tag"
+            printf '\n---\n\n**镜像**：`%s:%s`' "$GHCR_IMAGE" "$tag"
+            if [ -n "${DOCKERHUB_IMAGE:-}" ]; then
+              printf '、`%s:%s`' "$DOCKERHUB_IMAGE" "$tag"
+            fi
+            printf '（滚动 tag：`%s:' "$GHCR_IMAGE"
             case "$tag" in
-              *-alpha.*) printf '（滚动 tag：`%s:alpha`）' "$IMAGE" ;;
-              *)         printf '（滚动 tag：`%s:latest`）' "$IMAGE" ;;
+              *-alpha.*) printf 'alpha`' ;;
+              *)         printf 'latest`' ;;
             esac
+            if [ -n "${DOCKERHUB_IMAGE:-}" ]; then
+              printf '、`%s:%s`' "$DOCKERHUB_IMAGE" "${rolling}"
+            fi
+            printf '）'
             printf '\n\n**升级**：`docker compose pull && docker compose up -d`。数据目录不用动，除非上面「升级须知」另有交代。\n'
           } > release-notes.md
           if gh release view "$tag" >/dev/null 2>&1; then

@@ -2,9 +2,11 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,7 +213,6 @@ func readTestZipEntries(t *testing.T, raw []byte) []testZipEntry {
 			t.Fatalf("ZIP64 EOCD record signature missing at %d", z64Off)
 		}
 		count = binary.LittleEndian.Uint64(raw[z64Off+32 : z64Off+40])
-		cdSize = binary.LittleEndian.Uint64(raw[z64Off+40 : z64Off+48])
 		cdOff = binary.LittleEndian.Uint64(raw[z64Off+48 : z64Off+56])
 	}
 	entries := make([]testZipEntry, 0, count)
@@ -248,9 +249,11 @@ func readTestZipEntries(t *testing.T, raw []byte) []testZipEntry {
 				offset = binary.LittleEndian.Uint64(z[zp : zp+8])
 			}
 		}
-		e := testZipEntry{name: name, flags: flags, method: method, crc: crc, compressed: comp,
-			uncomp: uncomp, offset: offset, extra: extra, versionNeed: verNeed, madeBy: madeBy}
-		// local header
+		e := testZipEntry{
+			name: name, flags: flags, method: method, crc: crc, compressed: comp,
+			uncomp: uncomp, offset: offset, extra: extra, versionNeed: verNeed, madeBy: madeBy,
+		}
+		// 本地文件头
 		lh := int(offset)
 		if binary.LittleEndian.Uint32(raw[lh:lh+4]) != 0x04034b50 {
 			t.Fatalf("bad local header for %s", name)
@@ -432,10 +435,11 @@ func runZipOracle(t *testing.T, args ...string) (string, bool) {
 		return "", false
 	}
 	script := filepath.Join("testdata", "zip_oracle.py")
-	cmd := exec.Command(py, append([]string{script}, args...)...)
+	cmd := exec.CommandContext(context.Background(), py, append([]string{script}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 77 {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 77 {
 			return "", false
 		}
 		t.Fatalf("zip oracle %v failed: %v\n%s", args, err, out)
@@ -468,7 +472,7 @@ func TestZipIndependentPythonOracleInterop(t *testing.T) {
 	t.Logf("python oracle: %s", outText)
 	// 新生成的独立 fixture 与提交版一致性由 gen-fixtures 脚本保证；这里再确认脚本可运行。
 	genDir := filepath.Join(root, "regen")
-	cmd := exec.Command("python", filepath.Join("testdata", "zip_oracle.py"), "gen-fixtures", genDir)
+	cmd := exec.CommandContext(context.Background(), "python", filepath.Join("testdata", "zip_oracle.py"), "gen-fixtures", genDir)
 	if genOut, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("regenerate fixtures: %v\n%s", err, genOut)
 	}
@@ -531,7 +535,7 @@ func TestZipMemoryBounded(t *testing.T) {
 	for written < size {
 		n := min(size-written, len(chunk))
 		if _, err := f.Write(chunk[:n]); err != nil {
-			f.Close()
+			_ = f.Close()
 			t.Fatal(err)
 		}
 		written += n
@@ -582,7 +586,7 @@ func TestZipReal4GiBZIP64Sparse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.Truncate(bigSize); err != nil {
-		f.Close()
+		_ = f.Close()
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -593,8 +597,7 @@ func TestZipReal4GiBZIP64Sparse(t *testing.T) {
 	}
 	zipPath := filepath.Join(root, "big4g.zip")
 	start := time.Now()
-	var peak uint64
-	peak = measurePeakHeap(func() {
+	peak := measurePeakHeap(func() {
 		if _, err := BuildEncryptedZip(src, zipPath, "big-pass"); err != nil {
 			t.Fatalf("build >4GiB zip: %v", err)
 		}
@@ -627,8 +630,7 @@ func TestZipReal4GiBZIP64Sparse(t *testing.T) {
 		t.Fatal("sparse.bin entry missing")
 	}
 	dst := filepath.Join(root, "dst")
-	var extractPeak uint64
-	extractPeak = measurePeakHeap(func() {
+	extractPeak := measurePeakHeap(func() {
 		if err := ExtractZip(zipPath, dst, "big-pass"); err != nil {
 			t.Fatalf("extract >4GiB zip: %v", err)
 		}

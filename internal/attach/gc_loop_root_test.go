@@ -25,7 +25,7 @@ func TestGCLoopExpireHonorsStorageRoot(t *testing.T) {
 
 	insert := func(id, syncID, storagePath string) {
 		t.Helper()
-		if _, err := e.st.DB().Exec(`INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
+		if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
 			VALUES (?, 'l-1', ?, ?, 2, ?, 'transaction', ?)`,
 			id, owner, id, storagePath, store.FormatTime(e.now)); err != nil {
 			t.Fatalf("insert attachment %s: %v", id, err)
@@ -34,7 +34,7 @@ func TestGCLoopExpireHonorsStorageRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.st.DB().Exec(`INSERT INTO read_tx_projection
+		if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection
 			(ledger_id,sync_id,user_id,tx_type,amount,happened_at,attachments_json,
 			 pending_attachment_gc_json,attachment_gc_after,source_change_id)
 			VALUES ('l-1',?,?,'expense',1,?,'[]',?,?,1)`,
@@ -65,7 +65,7 @@ func TestGCLoopExpireHonorsStorageRoot(t *testing.T) {
 		t.Fatalf("expected outside-root warning, got %q", logs.String())
 	}
 	var rows int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id IN ('f-in','f-out')`).Scan(&rows); err != nil || rows != 0 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id IN ('f-in','f-out')`).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("attachment rows after expire = %d err=%v", rows, err)
 	}
 }
@@ -83,7 +83,7 @@ func TestGCLoopEmptyRootFallsBackToDefaultRoot(t *testing.T) {
 	now := e.now.Add(25 * time.Hour)
 	insert := func(id, syncID, storagePath string) {
 		t.Helper()
-		if _, err := e.st.DB().Exec(`INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
+		if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO attachment_files(id,ledger_id,user_id,sha256,size_bytes,storage_path,attachment_kind,created_at)
 			VALUES (?, 'l-1', ?, ?, 2, ?, 'transaction', ?)`,
 			id, owner, id, storagePath, store.FormatTime(e.now)); err != nil {
 			t.Fatalf("insert attachment %s: %v", id, err)
@@ -92,7 +92,7 @@ func TestGCLoopEmptyRootFallsBackToDefaultRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.st.DB().Exec(`INSERT INTO read_tx_projection
+		if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection
 			(ledger_id,sync_id,user_id,tx_type,amount,happened_at,attachments_json,
 			 pending_attachment_gc_json,attachment_gc_after,source_change_id)
 			VALUES ('l-1',?,?,'expense',1,?,'[]',?,?,1)`,

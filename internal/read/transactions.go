@@ -110,6 +110,7 @@ type workspaceLedgerMeta struct {
 	OwnerID        string
 }
 
+// WorkspaceTransactions 跨可见账本分页查询交易并按时间排序。
 func (s *Service) WorkspaceTransactions(
 	ctx context.Context, userID string, filter WorkspaceTransactionFilter,
 ) (WorkspaceTransactionPageOut, error) {

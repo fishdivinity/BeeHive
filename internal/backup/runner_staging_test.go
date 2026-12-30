@@ -165,7 +165,7 @@ func verifyTargzBytes(t *testing.T, data []byte) {
 	if err != nil {
 		t.Fatalf("uploaded tar.gz not valid gzip: %v", err)
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	names := map[string]bool{}
 	for {

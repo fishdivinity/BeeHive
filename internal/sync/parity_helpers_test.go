@@ -36,8 +36,14 @@ func TestNumberHelpersPythonSemantics(t *testing.T) {
 		in   json.Number
 		want bool
 	}{
-		{"0", false}, {"0.0", false}, {"-0.0", false}, {"-0", false},
-		{"1", true}, {"0.5", true}, {"1e-400", false}, {"1e400", true},
+		{"0", false},
+		{"0.0", false},
+		{"-0.0", false},
+		{"-0", false},
+		{"1", true},
+		{"0.5", true},
+		{"1e-400", false},
+		{"1e400", true},
 		{"9007199254740993", true},
 	} {
 		if got := isTruthy(c.in); got != c.want {
@@ -83,7 +89,11 @@ func TestNumberHelpersPythonSemantics(t *testing.T) {
 		{json.Number("5.9"), 5},
 		{json.Number("-5.9"), -5},
 		{json.Number("9007199254740993"), 9007199254740993},
-		{true, 1}, {false, 0}, {float64(3.9), 3}, {int64(4), 4}, {"6", 6},
+		{true, 1},
+		{false, 0},
+		{float64(3.9), 3},
+		{int64(4), 4},
+		{"6", 6},
 	} {
 		if got := looseInt(c.in, 9); got != c.want {
 			t.Errorf("looseInt(%#v) = %d want %d", c.in, got, c.want)

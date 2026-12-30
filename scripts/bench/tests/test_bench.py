@@ -81,7 +81,7 @@ class ManifestTests(unittest.TestCase):
                 )
         sc = common.score_class_scale(runs, {"quota_vcpu": 2, "concurrency": 1}, [1, 2, 4])
         self.assertAlmostEqual(sc["latency"]["ratio"], 100.0)
-        # py per_vcpu max = 10*2/1? quota=1 conc=8 -> 20/1=20; go=2000/1=2000; ratio=100
+        # py 每 vCPU 饱和度：quota=1、conc=8 时 10*1*2/1=20（quota=2 时 40/2=20），取最大值 20；go=2000/1=2000；比值=100
         self.assertAlmostEqual(sc["saturation"]["ratio"], 100.0)
         self.assertAlmostEqual(sc["score"], 100.0)
 
@@ -131,9 +131,9 @@ class StatsTests(unittest.TestCase):
             "go": {(1, 1): [100.0], (1, 8): [300.0], (2, 1): [400.0], (2, 8): [350.0]},
         }
         sat = common.compute_saturation_ratio(tputs, [1, 2])
-        # py: quota1 max=30 -> 30/vcpu; quota2 max=40 -> 20/vcpu => 30
+        # py：quota=1 时最大 30 → 30/vcpu；quota=2 时最大 40 → 20/vcpu，取最大值 30
         self.assertEqual(sat["per_impl"]["python"]["per_vcpu_saturation_rps"], 30.0)
-        # go: quota1 max=300 ->300; quota2 max=400 -> 200 => 300
+        # go：quota=1 时最大 300 → 300；quota=2 时最大 400 → 200，取最大值 300
         self.assertEqual(sat["per_impl"]["go"]["per_vcpu_saturation_rps"], 300.0)
         self.assertAlmostEqual(sat["ratio"], 10.0)
         # 中位数规则：同一 (quota,conc) 多次 run 取中位

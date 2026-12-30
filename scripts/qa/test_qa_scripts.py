@@ -164,7 +164,7 @@ def gray_template() -> dict:
 def passed_device() -> dict:
     data = device_template()
     data["status"] = "passed"
-    data["release"] = "v1.0.0"
+    data["release"] = "1.0.0"
     data["service"] = {
         "base_url": "https://beehive.example.invalid",
         "version": "1.11.0",
@@ -256,7 +256,7 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         )
         return proc
 
-    # ----- baseline fixtures / positives -----
+    # ----- 基线夹具 / 正例 -----
 
     def test_default_fixtures_pass(self) -> None:
         for data in (device_template(), gray_template()):
@@ -268,7 +268,7 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         self.assertEqual(len(data["results"]), 32)
         proc = self.assert_exit(data, 0, "--require-passed")
         self.assertIn("pass=32", proc.stdout)
-        # status=passed is only accepted with --require-passed.
+        # 只有在传入 --require-passed 时才接受 status=passed。
         self.assert_exit(data, 1, "--require-complete")
 
     def test_device_complete_failed_and_blocked_positive(self) -> None:
@@ -298,12 +298,12 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         proc = self.assert_exit(data, 0, "--require-complete")
         self.assertIn("triggered=True", proc.stdout)
         self.assert_exit(data, 1, "--require-passed")
-        # Same complete record promoted to passed must be rejected.
+        # 同一份完整记录改为 passed 后必须被拒绝。
         data["status"] = "passed"
         self.assert_exit(data, 1, "--require-passed")
         self.assert_exit(data, 1)
 
-    # ----- fixed ID sets -----
+    # ----- 固定 ID 集合 -----
 
     def test_device_items_truncated_rejected_in_all_modes(self) -> None:
         data = device_template()
@@ -326,9 +326,9 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         data = passed_device()
         data["status"] = "failed"
         data["results"][0].update(result="Fail", note="failure")
-        data["results"].pop()  # remove the android AC-16 row
+        data["results"].pop()  # 移除 android 的 AC-16 行
         self.assert_exit(data, 1, "--require-complete")
-        # Default mode only warns about incomplete coverage.
+        # 默认模式只对覆盖不完整发出警告。
         self.assert_exit(data, 0)
 
     def test_device_duplicate_or_unknown_result_rejected(self) -> None:
@@ -344,8 +344,8 @@ class EvidenceCheckerTestCase(unittest.TestCase):
 
     def test_device_require_complete_rejects_pending(self) -> None:
         data = device_template()
-        # Fill release/service/devices so only Pending rows remain as the blocker.
-        data["release"] = "v1.0.0"
+        # 补齐 release/service/devices，使 Pending 行成为唯一阻塞项。
+        data["release"] = "1.0.0"
         data["service"] = passed_device()["service"]
         for device in data["devices"]:
             device.update(model="m", os_version="os", app_version="app", build="1")
@@ -391,7 +391,7 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         del data["rollback_paths"]["B_reverse_export_old_image"]
         self.assert_exit(data, 1, "--require-passed")
 
-    # ----- triggered stop / status semantics -----
+    # ----- 触发停止 / 状态语义 -----
 
     def test_gray_triggered_stop_rejects_passed(self) -> None:
         for stop in ("STOP-01", "STOP-10"):
@@ -419,7 +419,7 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         self.assert_exit(data, 1, "--require-complete")
         self.assert_exit(data, 0, "--require-passed")
 
-    # ----- release/service metadata -----
+    # ----- release/service 元数据 -----
 
     def test_device_metadata_empty_rejected_when_strict(self) -> None:
         for field in ("release", "base_url", "version", "commit", "build_time"):
@@ -446,7 +446,7 @@ class EvidenceCheckerTestCase(unittest.TestCase):
                 data["service"][field] = value
                 proc = self.assert_exit(data, 1, "--require-passed")
                 self.assertIn("ERROR:", proc.stdout)
-        # Format errors are also rejected in default/draft mode when non-empty.
+        # 非空时，格式错误在默认/草稿模式下也会被拒绝。
         data = device_template()
         data["service"]["commit"] = "none"
         self.assert_exit(data, 1)
@@ -460,11 +460,11 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         data["service"]["build_time"] = "2026-12-22T00:00:00+08:00"
         self.assert_exit(data, 0, "--require-passed")
 
-    # ----- Pending rows -----
+    # ----- Pending 行 -----
 
     def test_device_pending_with_evidence_or_timestamp_rejected(self) -> None:
         data = device_template()
-        data["results"][0]["owner"] = "pre-filled-owner"  # owner may be prefilled
+        data["results"][0]["owner"] = "pre-filled-owner"  # owner 可以预填
         self.assert_exit(data, 0)
         data = device_template()
         data["results"][0]["evidence"] = valid_evidence()
@@ -486,7 +486,7 @@ class EvidenceCheckerTestCase(unittest.TestCase):
         data = gray_template()
         data["rollback_paths"]["A_pre_upgrade_backup"]["finished_at"] = "2026-12-22T12:00:00+08:00"
         self.assert_exit(data, 1)
-        # Default empty fixture still passes.
+        # 默认空夹具仍然通过。
         self.assert_exit(gray_template(), 0)
 
     def test_gray_production_requires_confirmed_rollback_prerequisites(self) -> None:
@@ -571,6 +571,37 @@ class WebArtifactCheckerTestCase(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("target missing", proc.stdout)
         self.assertIn("source URL", proc.stdout)
+
+    def test_upstream_artifact_requires_metadata_and_upstream_source(self) -> None:
+        files = {
+            "assets/app.js": "console.log('ok')",
+            "UPSTREAM-LICENSE": "AGPL text",
+            "UPSTREAM-THIRD-PARTY-NOTICES.md": "notices",
+            "UPSTREAM-REVISION.txt": "upstream_revision=abc\n",
+            "UPSTREAM-BUILD-PATCH.diff": "diff",
+        }
+        html = (
+            '<html><body><a href="https://github.com/fishdivinity/BeeHive">source</a>'
+            '<a href="https://github.com/TNT-Likely/BeeCount-Cloud/tree/abc/frontend">upstream</a>'
+            '<script src="assets/app.js"></script></body></html>'
+        )
+        dist = self.make_dist(html, files)
+        proc = self.run_web(dist)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        (dist / "UPSTREAM-BUILD-PATCH.diff").unlink()
+        proc = self.run_web(dist)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("UPSTREAM-BUILD-PATCH.diff", proc.stdout)
+
+        missing_link = self.make_dist(
+            '<html><body><a href="https://github.com/fishdivinity/BeeHive">source</a>'
+            '<script src="assets/app.js"></script></body></html>',
+            files,
+        )
+        proc = self.run_web(missing_link)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("upstream source URL", proc.stdout)
 
 
 class ParityMetadataTestCase(unittest.TestCase):

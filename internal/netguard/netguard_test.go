@@ -91,7 +91,15 @@ func TestHTTPClientBlocksLoopbackByDefaultAndAllowsExplicitRule(t *testing.T) {
 	}
 
 	blocked := (&Policy{}).HTTPClient(true)
-	resp, err := blocked.Post(server.URL, "text/plain", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	resp, err := blocked.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("default policy request error = %v, want ErrBlocked", err)
 	}
@@ -103,7 +111,11 @@ func TestHTTPClientBlocksLoopbackByDefaultAndAllowsExplicitRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err = allowedPolicy.HTTPClient(true).Get(server.URL)
+	req, err = http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = allowedPolicy.HTTPClient(true).Do(req)
 	if err != nil {
 		t.Fatalf("explicit allowlist request: %v", err)
 	}
@@ -123,7 +135,7 @@ func TestHTTPClientBlocksLoopbackByDefaultAndAllowsExplicitRule(t *testing.T) {
 
 func TestValidateURL(t *testing.T) {
 	for _, raw := range []string{"file:///etc/passwd", "ftp://example.com/x", "http://user:pass@example.com/x", "http:///x"} {
-		req, err := http.NewRequest(http.MethodPost, raw, nil)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, raw, nil)
 		if err != nil {
 			continue
 		}

@@ -136,7 +136,7 @@ func TestSchedulerPrunesRealStore(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		var count int
-		if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM mcp_call_logs WHERE tool_name='old'`).Scan(&count); err != nil {
+		if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_call_logs WHERE tool_name='old'`).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		if count == 0 {
@@ -149,11 +149,11 @@ func TestSchedulerPrunesRealStore(t *testing.T) {
 	}
 	close(done)
 	stop()
-	rows, err := env.st.DB().Query(`SELECT tool_name FROM mcp_call_logs ORDER BY tool_name`)
+	rows, err := env.st.DB().QueryContext(context.Background(), `SELECT tool_name FROM mcp_call_logs ORDER BY tool_name`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var remaining []string
 	for rows.Next() {
 		var name string
@@ -167,9 +167,9 @@ func TestSchedulerPrunesRealStore(t *testing.T) {
 	}
 }
 
-// TestSchedulerPrunesExpiredStateRecords verifies the periodic retention pass
-// removes expired workflow state and export files when the store-backed default
-// pruner is used.
+// TestSchedulerPrunesExpiredStateRecords 验证：使用由 store 提供的
+// 默认清理器时，周期性保留期清理会删除过期的工作流状态与
+// 导出文件。
 func TestSchedulerPrunesExpiredStateRecords(t *testing.T) {
 	env := newProtocolEnv(t, nil)
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
@@ -188,7 +188,7 @@ func TestSchedulerPrunesExpiredStateRecords(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		var count int
-		if err := env.st.ReadDB().QueryRow(`SELECT COUNT(*) FROM mcp_state_records
+		if err := env.st.ReadDB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_state_records
 			WHERE id IN ('sched-plan', 'sched-export')`).Scan(&count); err != nil {
 			stop()
 			t.Fatal(err)

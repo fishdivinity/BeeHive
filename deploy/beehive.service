@@ -14,7 +14,8 @@ ExecStart=%h/.local/bin/beehive -listen 127.0.0.1:8080
 WorkingDirectory=%S/beehive
 Environment=DATA_DIR=%S/beehive
 Environment=WEB_STATIC_DIR=%h/.local/share/beehive/web
-# JWT_SECRET 放在 EnvironmentFile 里更合适，权限设 0600；对外部署同时写 APP_ENV=production：
+# JWT 密钥只保存在 StateDirectory 的 .jwt_secret（程序自动生成/读取，勿手改），不通过环境变量传入。
+# EnvironmentFile（权限 0600）仅用于 APP_ENV=production、BOOTSTRAP_ADMIN_* 等其他变量：
 # EnvironmentFile=%h/.config/beehive/env
 StateDirectory=beehive
 StateDirectoryMode=0700

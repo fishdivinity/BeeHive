@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -46,5 +47,7 @@ func TestVacuumIntoDoesNotBlockBehindOpenWriter(t *testing.T) {
 		t.Fatal("VacuumInto blocked behind an open write transaction")
 	}
 	close(releaseWrite)
-	<-writeDone
+	if err := <-writeDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("writer returned %v, want context.Canceled", err)
+	}
 }

@@ -176,7 +176,7 @@ func SharedLedgerMembersTx(ctx context.Context, tx *sql.Tx, ledgerID string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("列账本成员：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]SharedLedgerMember, 0)
 	for rows.Next() {
 		m, err := scanSharedLedgerMember(rows)
@@ -197,7 +197,7 @@ func SharedLedgerMemberUserIDsTx(ctx context.Context, tx *sql.Tx, ledgerID strin
 	if err != nil {
 		return nil, fmt.Errorf("列账本成员 id：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]string, 0)
 	for rows.Next() {
 		var id string
@@ -361,7 +361,7 @@ func SharedActiveLedgerInvitesTx(ctx context.Context, tx *sql.Tx, ledgerID strin
 	if err != nil {
 		return nil, fmt.Errorf("列账本邀请：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]SharedLedgerInvite, 0)
 	for rows.Next() {
 		inv, err := scanSharedLedgerInvite(rows)
@@ -451,6 +451,7 @@ type SharedCategoryRow struct {
 	ParentSyncID    *string
 }
 
+// SharedAccountRow 是共享资源查询返回的账户行。
 type SharedAccountRow struct {
 	SyncID           string
 	Name             *string
@@ -468,6 +469,7 @@ type SharedAccountRow struct {
 	ExcludeFromTotal bool
 }
 
+// SharedTagRow 是共享资源查询返回的标签行。
 type SharedTagRow struct {
 	SyncID string
 	Name   *string
@@ -501,7 +503,7 @@ func SharedCategoriesTx(ctx context.Context, tx *sql.Tx, userID string) ([]Share
 	if err != nil {
 		return nil, fmt.Errorf("列共享分类：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]SharedCategoryRow, 0)
 	for rows.Next() {
 		var (
@@ -537,7 +539,7 @@ func SharedAccountsTx(ctx context.Context, tx *sql.Tx, userID string) ([]SharedA
 	if err != nil {
 		return nil, fmt.Errorf("列共享账户：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]SharedAccountRow, 0)
 	for rows.Next() {
 		var (
@@ -573,7 +575,7 @@ func SharedTagsTx(ctx context.Context, tx *sql.Tx, userID string) ([]SharedTagRo
 	if err != nil {
 		return nil, fmt.Errorf("列共享标签：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]SharedTagRow, 0)
 	for rows.Next() {
 		var (
@@ -630,7 +632,7 @@ func SharedMemberStatsAggregateTx(
 	if err != nil {
 		return nil, fmt.Errorf("聚合成员统计：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make(map[string]SharedMemberStatAggregate)
 	for rows.Next() {
 		var (

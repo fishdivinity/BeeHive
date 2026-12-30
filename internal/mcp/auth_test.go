@@ -83,7 +83,7 @@ func TestPATMatrixAndEnvelope(t *testing.T) {
 		t.Fatalf("valid PAT ping status = %d body=%s", resp.status, resp.text())
 	}
 	var lastUsedAt, lastUsedIP *string
-	if err := env.st.DB().QueryRow(`SELECT last_used_at, last_used_ip FROM personal_access_tokens WHERE id='p-read'`).
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT last_used_at, last_used_ip FROM personal_access_tokens WHERE id='p-read'`).
 		Scan(&lastUsedAt, &lastUsedIP); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestPATMatrixAndEnvelope(t *testing.T) {
 	}
 
 	// scopes_json 损坏按空集处理：鉴权通过但 tool scope 校验失败。
-	if _, err := env.st.DB().Exec(`UPDATE personal_access_tokens SET scopes_json='{broken' WHERE id='p-read'`); err != nil {
+	if _, err := env.st.DB().ExecContext(context.Background(), `UPDATE personal_access_tokens SET scopes_json='{broken' WHERE id='p-read'`); err != nil {
 		t.Fatal(err)
 	}
 	callResp := doRaw(t, client, srv.URL, http.MethodPost, "/mcp", testPATRead, rpcRequest(4, "tools/call", map[string]any{

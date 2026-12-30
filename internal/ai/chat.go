@@ -128,7 +128,7 @@ func doPostRaw(ctx context.Context, client *http.Client, url string, headers map
 		}
 		return nil, &transportNetworkError{err: err}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponseBytes+1))
 	if err != nil {
 		if isTimeoutError(err) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
@@ -429,7 +429,7 @@ func StreamChatCompletion(ctx context.Context, cfg *ChatProviderConfig, messages
 		}
 		if resp.StatusCode >= 400 {
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderErrorBytes))
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			cancel()
 			body := string(raw)
 			param := RejectedParam(attemptPayload, resp.StatusCode, body)

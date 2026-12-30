@@ -67,7 +67,7 @@ func TestTransportEdgesMatchRecordedSDKBehavior(t *testing.T) {
 		!strings.Contains(delSession.text(), "Session termination not supported") {
 		t.Fatalf("DELETE with session -> %d %q", delSession.status, delSession.text())
 	}
-	// PUT：405 Allow: POST。
+	// PUT：返回 405，Allow: POST。
 	put := doRaw(t, client, srv.URL, http.MethodPut, "/mcp", testPATRead, ping, nil)
 	if put.status != http.StatusMethodNotAllowed || put.header.Get("Allow") != "POST" {
 		t.Fatalf("PUT -> %d allow=%q", put.status, put.header.Get("Allow"))
@@ -113,7 +113,7 @@ func TestBodyLimitChunkedUnknownLength(t *testing.T) {
 	defer srv.Close()
 	// 隐藏长度：用普通 io.Reader 包装，使 NewRequest 的 ContentLength 未知。
 	payload := `{"jsonrpc":"2.0","id":1,"method":"ping","pad":"` + strings.Repeat("x", 600) + `"}`
-	req, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", io.NopCloser(strings.NewReader(payload)))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/mcp", io.NopCloser(strings.NewReader(payload)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestBodyLimitChunkedUnknownLength(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chunked oversized request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(body), `"code":413`) {
 		t.Fatalf("chunked oversized -> %d %s", resp.StatusCode, string(body))

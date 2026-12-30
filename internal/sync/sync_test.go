@@ -162,30 +162,36 @@ func TestPushPullFullRealPath(t *testing.T) {
 	ts := env.now.Format(time.RFC3339)
 
 	first := env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now,
+		PushChange{
+			LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now,
 			Payload: map[string]any{
 				"type": "expense", "amount": 100.0, "happenedAt": ts,
 				"note": "coffee", "accountId": "acc1", "accountName": "Cash",
 				"tags": []any{"a"}, "tagIds": []any{"t1"},
 				"attachments":      []any{map[string]any{"cloudFileId": "f1"}},
 				"excludeFromStats": true, "currencyCode": "USD", "nativeAmount": 10.0,
-			}},
+			},
+		},
 	)
 	if first.Accepted != 1 || first.ServerCursor != 1 {
 		t.Fatalf("first push: %+v", first)
 	}
 
 	second := env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now.Add(time.Millisecond),
-			Payload: map[string]any{"amount": 200.0}},
+		PushChange{
+			LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now.Add(time.Millisecond),
+			Payload: map[string]any{"amount": 200.0},
+		},
 	)
 	if second.Accepted != 1 {
 		t.Fatalf("second push: %+v", second)
 	}
 
 	third := env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now.Add(2 * time.Millisecond),
-			Payload: map[string]any{"note": nil, "tags": nil, "tagIds": []any{}, "attachments": []any{}}},
+		PushChange{
+			LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now.Add(2 * time.Millisecond),
+			Payload: map[string]any{"note": nil, "tags": nil, "tagIds": []any{}, "attachments": []any{}},
+		},
 	)
 	if third.Accepted != 1 {
 		t.Fatalf("third push: %+v", third)
@@ -193,20 +199,28 @@ func TestPushPullFullRealPath(t *testing.T) {
 
 	// 第四笔：显式空串 accountId 必须保留为空串，且改名级联先于重写。
 	env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "account", EntitySyncID: "acc1", Action: "upsert", UpdatedAt: env.now,
-			Payload: map[string]any{"name": "Old", "type": "cash", "currency": "CNY", "hidden": true}},
+		PushChange{
+			LedgerID: new("L1"), EntityType: "account", EntitySyncID: "acc1", Action: "upsert", UpdatedAt: env.now,
+			Payload: map[string]any{"name": "Old", "type": "cash", "currency": "CNY", "hidden": true},
+		},
 	)
 	env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "account", EntitySyncID: "acc1", Action: "upsert", UpdatedAt: env.now.Add(time.Second),
-			Payload: map[string]any{"name": "New"}},
+		PushChange{
+			LedgerID: new("L1"), EntityType: "account", EntitySyncID: "acc1", Action: "upsert", UpdatedAt: env.now.Add(time.Second),
+			Payload: map[string]any{"name": "New"},
+		},
 	)
 	env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx2", Action: "upsert", UpdatedAt: env.now.Add(time.Second),
-			Payload: map[string]any{"type": "expense", "amount": 5.0, "happenedAt": ts, "accountId": "", "accountName": "New"}},
+		PushChange{
+			LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx2", Action: "upsert", UpdatedAt: env.now.Add(time.Second),
+			Payload: map[string]any{"type": "expense", "amount": 5.0, "happenedAt": ts, "accountId": "", "accountName": "New"},
+		},
 	)
 	env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "budget", EntitySyncID: "b1", Action: "upsert", UpdatedAt: env.now.Add(time.Second),
-			Payload: map[string]any{"type": "total", "amount": 500.0, "period": "monthly", "startDay": 5, "enabled": false}},
+		PushChange{
+			LedgerID: new("L1"), EntityType: "budget", EntitySyncID: "b1", Action: "upsert", UpdatedAt: env.now.Add(time.Second),
+			Payload: map[string]any{"type": "total", "amount": 500.0, "period": "monthly", "startDay": 5, "enabled": false},
+		},
 	)
 
 	var (
@@ -368,8 +382,10 @@ func TestFullSnapshotContentUsesPythonJSON(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := env.ctx
 	ts := env.now.Format(time.RFC3339)
-	env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now,
-		Payload: map[string]any{"type": "expense", "amount": 12.0, "happenedAt": ts, "note": "中文<&>"}})
+	env.push("d1", PushChange{
+		LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: env.now,
+		Payload: map[string]any{"type": "expense", "amount": 12.0, "happenedAt": ts, "note": "中文<&>"},
+	})
 	full, err := env.engine.Full(ctx, "u1", "L1")
 	if err != nil {
 		t.Fatal(err)
@@ -440,31 +456,41 @@ func TestLWWClockClampTieAndRejectPreservesData(t *testing.T) {
 func TestEntityDeletedRestoreAndRejectedReasons(t *testing.T) {
 	env := newTestEnv(t)
 	ts := env.now
-	env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts,
-		Payload: map[string]any{"type": "expense", "amount": 1.0, "happenedAt": ts.Format(time.RFC3339)}})
+	env.push("d1", PushChange{
+		LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts,
+		Payload: map[string]any{"type": "expense", "amount": 1.0, "happenedAt": ts.Format(time.RFC3339)},
+	})
 	del := env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "delete", UpdatedAt: ts.Add(time.Second), Payload: map[string]any{}})
 	if del.Accepted != 1 || del.Results[0].ChangeID == nil {
 		t.Fatalf("delete failed: %+v", del)
 	}
 	deleteSeq := *del.Results[0].ChangeID
 
-	late := env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(2 * time.Second),
-		Payload: map[string]any{"type": "expense", "amount": 2.0, "happenedAt": ts.Format(time.RFC3339)}})
+	late := env.push("d1", PushChange{
+		LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(2 * time.Second),
+		Payload: map[string]any{"type": "expense", "amount": 2.0, "happenedAt": ts.Format(time.RFC3339)},
+	})
 	if late.ConflictCount != 1 || late.Rejected != 1 || late.ConflictSamples[0].Reason != ReasonEntityDeleted {
 		t.Fatalf("entity_deleted missing: %+v", late)
 	}
-	restoredSnapshot := env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(3 * time.Second),
-		Payload: map[string]any{"type": "expense", "amount": 3.0, "happenedAt": ts.Format(time.RFC3339), "restoredSnapshot": true}, RestoreAfterChangeID: new(deleteSeq)})
+	restoredSnapshot := env.push("d1", PushChange{
+		LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(3 * time.Second),
+		Payload: map[string]any{"type": "expense", "amount": 3.0, "happenedAt": ts.Format(time.RFC3339), "restoredSnapshot": true}, RestoreAfterChangeID: new(deleteSeq),
+	})
 	if restoredSnapshot.ConflictSamples[0].Reason != ReasonRestoreDeletedTransaction {
 		t.Fatalf("restore_deleted_transaction missing: %+v", restoredSnapshot)
 	}
-	wrong := env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(4 * time.Second),
-		Payload: map[string]any{"type": "expense", "amount": 4.0, "happenedAt": ts.Format(time.RFC3339)}, RestoreAfterChangeID: new(int64(1))})
+	wrong := env.push("d1", PushChange{
+		LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(4 * time.Second),
+		Payload: map[string]any{"type": "expense", "amount": 4.0, "happenedAt": ts.Format(time.RFC3339)}, RestoreAfterChangeID: new(int64(1)),
+	})
 	if wrong.Rejected != 1 || wrong.ConflictCount != 0 || wrong.Results[0].Reason != ReasonRestoreVersionMismatch {
 		t.Fatalf("restore_version_mismatch wrong: %+v", wrong)
 	}
-	ok := env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(5 * time.Second),
-		Payload: map[string]any{"type": "expense", "amount": 5.0, "happenedAt": ts.Format(time.RFC3339)}, RestoreAfterChangeID: new(deleteSeq)})
+	ok := env.push("d1", PushChange{
+		LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx", Action: "upsert", UpdatedAt: ts.Add(5 * time.Second),
+		Payload: map[string]any{"type": "expense", "amount": 5.0, "happenedAt": ts.Format(time.RFC3339)}, RestoreAfterChangeID: new(deleteSeq),
+	})
 	if ok.Accepted != 1 {
 		t.Fatalf("explicit restore should be accepted: %+v", ok)
 	}
@@ -600,8 +626,10 @@ func TestPullCursorDeviceRestoreAndScope(t *testing.T) {
 	env := newTestEnv(t)
 	ts := env.now
 	env.push("d1", txChange("L1", "tx1", "upsert", ts.Format(time.RFC3339), map[string]any{"type": "expense", "amount": 1.0, "happenedAt": ts.Format(time.RFC3339)}))
-	env.push("d1", PushChange{LedgerID: new("L1"), EntityType: "category", EntitySyncID: "c1", Action: "upsert", UpdatedAt: ts.Add(time.Second),
-		Payload: map[string]any{"name": "Food", "kind": "expense"}})
+	env.push("d1", PushChange{
+		LedgerID: new("L1"), EntityType: "category", EntitySyncID: "c1", Action: "upsert", UpdatedAt: ts.Add(time.Second),
+		Payload: map[string]any{"name": "Food", "kind": "expense"},
+	})
 
 	// since=0 时恢复模式不排除本设备自己的变更，并写 sync_cursors（含 sentinel）。
 	restore, err := env.engine.Pull(env.ctx, PullRequest{UserID: "u1", Since: 0, DeviceID: new("d1")})
@@ -655,10 +683,14 @@ func TestFullLatestCursorUnionAndInaccessibleLedger(t *testing.T) {
 	env := newTestEnv(t)
 	ts := env.now
 	env.push("d1",
-		PushChange{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: ts,
-			Payload: map[string]any{"type": "expense", "amount": 1.0, "happenedAt": ts.Format(time.RFC3339)}},
-		PushChange{LedgerID: new("L2"), EntityType: "category", EntitySyncID: "c1", Action: "upsert", UpdatedAt: ts.Add(time.Second),
-			Payload: map[string]any{"name": "Food", "kind": "expense"}},
+		PushChange{
+			LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "tx1", Action: "upsert", UpdatedAt: ts,
+			Payload: map[string]any{"type": "expense", "amount": 1.0, "happenedAt": ts.Format(time.RFC3339)},
+		},
+		PushChange{
+			LedgerID: new("L2"), EntityType: "category", EntitySyncID: "c1", Action: "upsert", UpdatedAt: ts.Add(time.Second),
+			Payload: map[string]any{"name": "Food", "kind": "expense"},
+		},
 	)
 	full, err := env.engine.Full(env.ctx, "u1", "L1")
 	if err != nil {
@@ -689,10 +721,14 @@ func TestPushRollsBackWholeBatchOnError(t *testing.T) {
 	env := newTestEnv(t)
 	ts := env.now
 	_, err := env.engine.Push(env.ctx, "u1", PushRequest{DeviceID: "d1", Changes: []PushChange{
-		{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "ok", Action: "upsert", UpdatedAt: ts,
-			Payload: map[string]any{"type": "expense", "amount": 1.0, "happenedAt": ts.Format(time.RFC3339)}},
-		{LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "bad", Action: "upsert", UpdatedAt: ts,
-			Payload: map[string]any{"attachments": "not-an-array"}},
+		{
+			LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "ok", Action: "upsert", UpdatedAt: ts,
+			Payload: map[string]any{"type": "expense", "amount": 1.0, "happenedAt": ts.Format(time.RFC3339)},
+		},
+		{
+			LedgerID: new("L1"), EntityType: "transaction", EntitySyncID: "bad", Action: "upsert", UpdatedAt: ts,
+			Payload: map[string]any{"attachments": "not-an-array"},
+		},
 	}})
 	if !errors.Is(err, ErrMalformedPayload) {
 		t.Fatalf("expected malformed payload error: %v", err)

@@ -34,7 +34,7 @@ func NewScheduler(svc *Service) *Scheduler {
 	return &Scheduler{svc: svc, loc: loc, jobs: map[int64]scheduledJob{}, inFlight: map[int64]bool{}}
 }
 
-// ResolveSchedulerLocation displays explicit SCHEDULER_TIMEZONE → local → UTC fallback.
+// ResolveSchedulerLocation 的解析顺序：显式 SCHEDULER_TIMEZONE → 本地时区 → UTC 回退。
 func ResolveSchedulerLocation(explicit string, logger interface{ Warn(string, ...any) }) *time.Location {
 	name := strings.TrimSpace(explicit)
 	if name != "" {
@@ -144,16 +144,16 @@ func (sc *Scheduler) Reload() error {
 	for rows.Next() {
 		var r rowSpec
 		if err := rows.Scan(&r.id, &r.userID, &r.cron); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		rowsList = append(rowsList, r)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	newJobs := map[int64]scheduledJob{}
 	for _, r := range rowsList {
@@ -213,11 +213,11 @@ func (sc *Scheduler) runDue(now time.Time) {
 		if ok {
 			job.next = nextAfter
 			sc.jobs[id] = job
-			_, _ = sc.svc.st.DB().Exec(`UPDATE backup_schedules SET next_run_at = ? WHERE id = ?`,
+			_, _ = sc.svc.st.DB().ExecContext(context.Background(), `UPDATE backup_schedules SET next_run_at = ? WHERE id = ?`,
 				storeFormatTime(nextAfter.UTC()), id)
 		} else {
 			delete(sc.jobs, id)
-			_, _ = sc.svc.st.DB().Exec(`UPDATE backup_schedules SET next_run_at = NULL WHERE id = ?`, id)
+			_, _ = sc.svc.st.DB().ExecContext(context.Background(), `UPDATE backup_schedules SET next_run_at = NULL WHERE id = ?`, id)
 			sc.svc.logger.Warn("cron_expr has no next run time", "schedule_id", id)
 		}
 		if sc.inFlight[id] {

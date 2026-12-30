@@ -12,7 +12,7 @@
 - 备份与恢复：rclone 远端与定时计划、加密 zip 备份、恢复准备/下载/提取、备份产物上传与管理。
 - 管理能力：用户与设备管理、日志与健康检查、数据清理、RAG 索引状态、同步失败记录与调试快照。
 - MCP 服务：55 个工具（26 读 / 29 写）、2 个 resources、2 个 prompts，PAT 专属鉴权、调用审计、周期规则与可查询/续跑的操作状态。
-- 私有部署：单二进制 + SQLite + 单数据卷，非 root 容器镜像内置 rclone、时区数据与构建时拉取的 RAG 文档索引；Web 控制台通过运行时挂载静态产物提供。
+- 私有部署：单二进制 + SQLite + 单数据卷，非 root 容器镜像内置 rclone、时区数据、构建时拉取的 RAG 文档索引与上游 AGPL Web 控制台静态产物；裸二进制仍通过 `WEB_STATIC_DIR` 提供 Web。
 - 从 BeeCount Cloud 迁移：标准镜像内置 `beecount-cloud-migrate`，支持受控离线迁移、`--verify` 校验、`--resume` 续跑、`--copy-assets` 资产复制与 `--reverse-export` 反向导出回滚；提供一次性 Compose 样例与 PowerShell/POSIX sh 封装脚本。迁移结果启动时自动前滚到当前 Go schema。
 - 兼容 BeeCount Cloud 1.13.0：账户支持“不计入总资产”偏好（`excludeFromTotal`）、年度回顾提醒（`POST /api/v1/profile/annual-reminder`）与年度故事只读汇总（`GET /api/v1/read/ledgers/{id}/annual-story`）；共享账本对非 Owner 隐藏账户期初余额，并校验交易引用的账户与分类属于账本所有者；账户类型与资产/负债余额规则与上游一致。
 
@@ -34,4 +34,4 @@
 - 从 1.12.0 或更早的 BeeCount Cloud 迁移前，先用官方 1.13.0 镜像将旧 Python 实例升级到 Alembic `0030_annual_reminders`，停服后再执行 `beecount-cloud-migrate`。
 - 写入开启后回滚优先使用 `--reverse-export --verify` 生成 Python 版 schema 启动旧镜像；需阅读并接受损失报告（`change_log.created_at` 等无法无损还原）。不接受损失时只能恢复切换前备份，将丢失切换后的写入。
 - schema 没有降级迁移；旧 Go 二进制会拒绝打开较新版本的数据库，换回旧 Go 镜像前须恢复升级前备份。
-- Web 控制台不随镜像内置，需要把含 `index.html` 的静态产物目录挂载到 `WEB_STATIC_DIR`；面向网络提供时页面需带可访问的源码入口（AGPL §13）。
+- Docker 镜像在构建时从上游固定 commit 生成并内置 Web 控制台静态产物（AGPL-3.0-only，含 `UPSTREAM-*` 许可/来源与页脚源码入口）；裸二进制部署仍需自备含 `index.html` 的目录并通过 `WEB_STATIC_DIR` 指定；面向网络提供时页面需带可访问的源码入口（AGPL §13）。

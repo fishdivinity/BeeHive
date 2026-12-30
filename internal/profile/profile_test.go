@@ -49,7 +49,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	for _, name := range []string{"u1", "u2"} {
 		id := "user-" + name
 		e.users[name] = id
-		if _, err := st.DB().Exec(`INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at)
+		if _, err := st.DB().ExecContext(context.Background(), `INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at)
 			VALUES (?, ?, 'x', 0, 1, ?)`, id, name+"@example.com", store.FormatTime(e.now)); err != nil {
 			t.Fatalf("insert user: %v", err)
 		}
@@ -68,8 +68,10 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 		t.Fatalf("get empty profile: %v", err)
 	}
 	out := p.Out()
-	for _, k := range []string{"user_id", "email", "display_name", "avatar_url", "avatar_version",
-		"income_is_red", "theme_primary_color", "appearance", "ai_config", "primary_currency"} {
+	for _, k := range []string{
+		"user_id", "email", "display_name", "avatar_url", "avatar_version",
+		"income_is_red", "theme_primary_color", "appearance", "ai_config", "primary_currency",
+	} {
 		if _, ok := out[k]; !ok {
 			t.Fatalf("profile out missing %q: %v", k, out)
 		}
@@ -139,7 +141,8 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 		" yes ", "on ", "1.0", "0.0", "", "2", "1_0", " maybe ",
 		json.Number("2"), json.Number("-1"), json.Number("1.5"), json.Number("2.0"), json.Number("1e2"),
 		float64(2), float64(-1), float64(1.5), int(2), int(-1),
-		[]any{}, map[string]any{},
+		[]any{},
+		map[string]any{},
 	} {
 		if _, verr := BuildPatch(map[string]any{"income_is_red": raw}); verr == nil || verr.Field != "income_is_red" {
 			t.Fatalf("bad income_is_red %#v verr = %+v", raw, verr)
@@ -177,7 +180,7 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 	}
 	var appRaw, aiRaw sql.NullString
 	var avatarVer int64
-	if err := e.st.DB().QueryRow(`SELECT appearance_json, ai_config_json, avatar_version FROM user_profiles WHERE user_id=?`, uid).Scan(&appRaw, &aiRaw, &avatarVer); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT appearance_json, ai_config_json, avatar_version FROM user_profiles WHERE user_id=?`, uid).Scan(&appRaw, &aiRaw, &avatarVer); err != nil {
 		t.Fatalf("read stored profile: %v", err)
 	}
 	wantApp := `{"a": [1, 2], "b": "中文", "compact_amount": true, "nested": {"x": "q\"t", "z": null}}`
@@ -218,7 +221,7 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 	if p.Out()["appearance"] != nil || p.Out()["ai_config"] != nil {
 		t.Fatalf("clear response = %v", p.Out())
 	}
-	if err := e.st.DB().QueryRow(`SELECT appearance_json, ai_config_json FROM user_profiles WHERE user_id=?`, uid).Scan(&appRaw, &aiRaw); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT appearance_json, ai_config_json FROM user_profiles WHERE user_id=?`, uid).Scan(&appRaw, &aiRaw); err != nil {
 		t.Fatalf("read cleared: %v", err)
 	}
 	if appRaw.Valid || aiRaw.Valid {
@@ -227,7 +230,7 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 
 	// 非法 JSON / 非对象 JSON 读取时降级为 nil。
 	for _, raw := range []string{"not-json", "[1,2]", `"str"`, "123"} {
-		if _, err := e.st.DB().Exec(`UPDATE user_profiles SET appearance_json=? WHERE user_id=?`, raw, uid); err != nil {
+		if _, err := e.st.DB().ExecContext(context.Background(), `UPDATE user_profiles SET appearance_json=? WHERE user_id=?`, raw, uid); err != nil {
 			t.Fatal(err)
 		}
 		p, err := e.svc.Get(ctx, uid, email)
@@ -236,7 +239,7 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 		}
 	}
 	// 空对象字符串按对象解析。
-	if _, err := e.st.DB().Exec(`UPDATE user_profiles SET appearance_json='{}' WHERE user_id=?`, uid); err != nil {
+	if _, err := e.st.DB().ExecContext(context.Background(), `UPDATE user_profiles SET appearance_json='{}' WHERE user_id=?`, uid); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := e.svc.Get(ctx, uid, email); p.Out()["appearance"] == nil {
@@ -250,7 +253,7 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 		t.Fatalf("create empty profile: %v", err)
 	}
 	var cnt int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM user_profiles WHERE user_id=?`, u2).Scan(&cnt); err != nil || cnt != 1 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM user_profiles WHERE user_id=?`, u2).Scan(&cnt); err != nil || cnt != 1 {
 		t.Fatalf("empty patch insert row count=%d err=%v", cnt, err)
 	}
 	if p2.Out()["avatar_version"] != int64(0) || p2.Out()["display_name"] != nil || p2.Out()["appearance"] != nil {
@@ -374,13 +377,13 @@ func TestMCPCallsEmptyFiltersJoinAndPagination(t *testing.T) {
 	}
 
 	patT := store.FormatTime(e.now)
-	if _, err := e.st.DB().Exec(`INSERT INTO personal_access_tokens
+	if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO personal_access_tokens
 		(id,user_id,name,token_hash,prefix,scopes_json,created_at)
 		VALUES ('pat-1', ?, 'Current Name', 'hash1', 'bc_pat_aaaa', '["mcp:read"]', ?)`, u1, patT); err != nil {
 		t.Fatalf("insert pat: %v", err)
 	}
 	insertCall := func(id int, userID string, patID, patPrefix, patName any, tool, status string, errMsg, summary any, dur int, ip any, calledAt string) {
-		if _, err := e.st.DB().Exec(`INSERT INTO mcp_call_logs
+		if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO mcp_call_logs
 			(id,user_id,pat_id,pat_prefix,pat_name,tool_name,status,error_message,args_summary,duration_ms,client_ip,called_at)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 			id, userID, patID, patPrefix, patName, tool, status, errMsg, summary, dur, ip, calledAt); err != nil {
@@ -470,7 +473,7 @@ func TestPythonJSONFormatAndBuildPatchNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	var raw sql.NullString
-	if err := e.st.DB().QueryRow(`SELECT appearance_json FROM user_profiles WHERE user_id=?`, uid).Scan(&raw); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT appearance_json FROM user_profiles WHERE user_id=?`, uid).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"a": [true, null, "é"], "z": 1.0}`
@@ -503,7 +506,7 @@ func TestAppearanceJSONMatchesPythonOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored sql.NullString
-	if err := e.st.DB().QueryRow(`SELECT appearance_json FROM user_profiles WHERE user_id=?`, uid).Scan(&stored); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT appearance_json FROM user_profiles WHERE user_id=?`, uid).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"a": [100.0, 1.5, 0.01, 1e+16, 1000000000000000.0, 1e-05, 0.0001, 9007199254740993, 0, -0.0]}`

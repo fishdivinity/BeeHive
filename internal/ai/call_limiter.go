@@ -47,6 +47,7 @@ type CallLease struct {
 	once    sync.Once
 }
 
+// NewCallLimiter 构造 AI 外部调用限流器；非正参数回落到内置默认值。
 func NewCallLimiter(window time.Duration, maxRequests, maxPerUser, maxGlobal int, now func() time.Time) *CallLimiter {
 	if window <= 0 {
 		window = defaultCallWindow

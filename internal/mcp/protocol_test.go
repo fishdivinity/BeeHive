@@ -445,7 +445,7 @@ func TestToolCallResultShapesAndErrors(t *testing.T) {
 func countCallLogs(t *testing.T, env *testEnv) int {
 	t.Helper()
 	var count int
-	if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM mcp_call_logs`).Scan(&count); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_call_logs`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count
@@ -522,7 +522,7 @@ func TestScopeAndAuditMatrix(t *testing.T) {
 		clientIP     *string
 		calledAt     string
 	}
-	rows, err := env.st.DB().Query(`SELECT tool_name, status, pat_prefix, pat_name, pat_id, args_summary, error_message,
+	rows, err := env.st.DB().QueryContext(context.Background(), `SELECT tool_name, status, pat_prefix, pat_name, pat_id, args_summary, error_message,
 		duration_ms, client_ip, called_at FROM mcp_call_logs ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
@@ -635,7 +635,7 @@ func TestResourcesReadAndPromptAudit(t *testing.T) {
 		t.Fatalf("missing attachment should be JSON-RPC error: %s", missing.text())
 	}
 	// 审计记录用 read_attachment_resource / read_export_resource 作为 tool_name。
-	rows, err := env.st.DB().Query(`SELECT tool_name, status, args_summary FROM mcp_call_logs ORDER BY id`)
+	rows, err := env.st.DB().QueryContext(context.Background(), `SELECT tool_name, status, args_summary FROM mcp_call_logs ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -760,7 +760,7 @@ type noFatalResp struct {
 
 func doRawNoFatal(client *http.Client, baseURL string, tokenIdx int, payload any) noFatalResp {
 	raw, _ := json.Marshal(payload)
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(string(raw)))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, baseURL+"/mcp", strings.NewReader(string(raw)))
 	if err != nil {
 		return noFatalResp{err: err}
 	}
@@ -771,7 +771,7 @@ func doRawNoFatal(client *http.Client, baseURL string, tokenIdx int, payload any
 	if err != nil {
 		return noFatalResp{err: err}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return noFatalResp{err: err}

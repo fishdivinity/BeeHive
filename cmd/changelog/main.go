@@ -1,12 +1,12 @@
 // Command changelog 维护更新日志与发布说明。
 //
 // 两个文件用途不同：CHANGELOG 逐条记录每次变更，会一直增长；
-// releases/vX.Y.Z.md 是单版摘要，只说明改了什么、是否需要升级。
+// releases/X.Y.Z.md 是单版摘要，只说明改了什么、是否需要升级。
 // 下面的子命令和自动检查保证两者一致：
 //
 //	check    标题格式、版本顺序、中英两份一致、归档链完整（make verify 里跑）
 //	archive  版本数超过保留量时，把最老的一组搬进归档文件
-//	notes    由 releases/vX.Y.Z.md 生成 Release 正文，并把相对链接展开成绝对地址
+//	notes    由 releases/X.Y.Z.md 生成 Release 正文，并把相对链接展开成绝对地址
 package main
 
 import (
@@ -37,9 +37,9 @@ const (
 	archiveRefBase = "https://github.com/"
 )
 
-// 版本小节：`## v1.0.1 - 2026-12-03`。未发布单独一个正则。
+// 版本小节：`## 1.0.1 - 2026-12-03`。未发布单独一个正则。
 var (
-	releasedRE   = regexp.MustCompile(`^## (v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?) - (\d{4}-\d{2}-\d{2})$`)
+	releasedRE   = regexp.MustCompile(`^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?) - (\d{4}-\d{2}-\d{2})$`)
 	unreleasedRE = regexp.MustCompile(`^## (` + unreleasedZH + `|` + unreleasedEN + `)$`)
 	relLinkRE    = regexp.MustCompile(`\]\(\.\./([^)\s]+)\)`)
 )
@@ -83,7 +83,7 @@ type doc struct {
 // section 是一个版本小节，text 含标题行。
 type section struct {
 	heading string // 去掉行尾的标题行
-	name    string // "v1.0.1"；未发布为空
+	name    string // "1.0.1"；未发布为空
 	date    string
 	text    string
 }
@@ -188,7 +188,7 @@ func validate(d *doc) error {
 			continue
 		}
 		if s.name == "" {
-			return fmt.Errorf("%s：版本标题格式不对：%q（要 \"## vX.Y.Z - YYYY-MM-DD\"）", d.path, s.heading)
+			return fmt.Errorf("%s：版本标题格式不对：%q（要 \"## X.Y.Z - YYYY-MM-DD\"）", d.path, s.heading)
 		}
 		if _, err := time.Parse("2006-01-02", s.date); err != nil {
 			return fmt.Errorf("%s：%s 的日期不是 YYYY-MM-DD：%q", d.path, s.name, s.date)
@@ -414,7 +414,7 @@ func langFiles() []files {
 
 func runNotes(args []string) error {
 	fs := flag.NewFlagSet("notes", flag.ExitOnError)
-	version := fs.String("version", "", "版本标签，如 v1.0.0")
+	version := fs.String("version", "", "版本标签，如 1.0.0")
 	repo := fs.String("repo", "", "owner/name，相对链接要展开成这个仓库的绝对地址")
 	ref := fs.String("ref", "", "链接指向的 ref，默认同版本")
 	dir := fs.String("dir", releasesDir, "发布说明目录")
@@ -488,7 +488,6 @@ func compareVersion(a, b string) int {
 }
 
 func splitVersion(v string) ([3]int, string) {
-	v = strings.TrimPrefix(v, "v")
 	pre := ""
 	if i := strings.IndexByte(v, '-'); i >= 0 {
 		v, pre = v[:i], v[i+1:]

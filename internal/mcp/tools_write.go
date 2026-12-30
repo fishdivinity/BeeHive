@@ -100,7 +100,7 @@ func (s *Service) dictionaryEntry(ctx context.Context, q queryer, table, owner, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var found []dictEntry
 	for rows.Next() {
 		var e dictEntry
@@ -163,7 +163,7 @@ func (s *Service) resolveTransactionAttachments(ctx context.Context, q queryer, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type fileRow struct {
 		name, mime, sha sql.NullString
 		size            int64
@@ -225,7 +225,7 @@ func (s *Service) lookupTagSyncIDs(ctx context.Context, q queryer, ownerID strin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	byName := map[string]string{}
 	for rows.Next() {
 		var name, syncID string
@@ -581,8 +581,10 @@ func validateBatchItem(raw map[string]any) (map[string]any, error) {
 		return nil, ValueError("tx_type must be expense, income or transfer")
 	}
 	item["tx_type"] = txType
-	for _, key := range []string{"happened_at", "note", "category", "account", "currency", "category_id",
-		"account_id", "from_account_id", "to_account_id", "from_account", "to_account"} {
+	for _, key := range []string{
+		"happened_at", "note", "category", "account", "currency", "category_id",
+		"account_id", "from_account_id", "to_account_id", "from_account", "to_account",
+	} {
 		if v, ok := raw[key]; ok && v != nil {
 			if _, ok := v.(string); !ok {
 				return nil, ValueError("%s must be a string", key)
@@ -908,8 +910,10 @@ func (s *Service) updateOne(ctx context.Context, userID, syncID, ledgerID string
 	if kind == "" {
 		kind = existing.TxType
 	}
-	common := []string{"tx_type", "amount", "happened_at", "note", "exclude_from_stats", "exclude_from_budget",
-		"category_id", "category_name", "category_kind"}
+	common := []string{
+		"tx_type", "amount", "happened_at", "note", "exclude_from_stats", "exclude_from_budget",
+		"category_id", "category_name", "category_kind",
+	}
 	var order []string
 	if kind == "transfer" {
 		order = append(common, "from_account_id", "from_account_name", "to_account_id", "to_account_name",

@@ -1,6 +1,7 @@
 package ragdocs
 
 import (
+	"context"
 	"database/sql"
 	"math"
 	"os"
@@ -182,8 +183,8 @@ func (l *LoadedIndex) keywordChunkIDs(query string, limit int) []int {
 	if err != nil {
 		return nil
 	}
-	defer db.Close()
-	rows, err := db.Query(`
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(context.Background(), `
 		SELECT rowid
 		FROM chunks_fts
 		WHERE chunks_fts MATCH ?
@@ -192,7 +193,7 @@ func (l *LoadedIndex) keywordChunkIDs(query string, limit int) []int {
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []int
 	for rows.Next() {
 		var rowid int64

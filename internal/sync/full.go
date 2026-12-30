@@ -11,6 +11,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/pyjson"
 )
 
+// Full 返回账本全量同步快照（含按权限裁切后的变更与附件引用）。
 func (e *Engine) Full(ctx context.Context, userID, ledgerExternalID string) (*FullResponse, error) {
 	now := e.now()
 	resp := &FullResponse{LedgerID: ledgerExternalID}
@@ -264,7 +265,7 @@ func buildSnapshotItems(ctx context.Context, tx *sql.Tx, ledgerID string) ([]any
 	if err != nil {
 		return nil, fmt.Errorf("读交易快照：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]any, 0)
 	for rows.Next() {
 		var (
@@ -348,7 +349,7 @@ func buildSnapshotAccounts(ctx context.Context, tx *sql.Tx, userID string) ([]an
 	if err != nil {
 		return nil, fmt.Errorf("读账户快照：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]any, 0)
 	for rows.Next() {
 		var (
@@ -411,7 +412,7 @@ func buildSnapshotCategories(ctx context.Context, tx *sql.Tx, userID string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("读分类快照：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]any, 0)
 	for rows.Next() {
 		var (
@@ -458,7 +459,7 @@ func buildSnapshotTags(ctx context.Context, tx *sql.Tx, userID string) ([]any, e
 	if err != nil {
 		return nil, fmt.Errorf("读标签快照：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]any, 0)
 	for rows.Next() {
 		var syncID, name string
@@ -484,7 +485,7 @@ func buildSnapshotBudgets(ctx context.Context, tx *sql.Tx, ledger *LedgerRef) ([
 	if err != nil {
 		return nil, fmt.Errorf("读预算快照：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]any, 0)
 	for rows.Next() {
 		var (

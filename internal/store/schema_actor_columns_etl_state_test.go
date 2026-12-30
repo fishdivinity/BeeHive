@@ -49,7 +49,7 @@ func TestActorColumnsAndWorkflowTablesMigration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		out := map[string]struct {
 			notNull int
 			pk      int
@@ -243,11 +243,15 @@ func TestAppendChangeNullableDeviceAndActor(t *testing.T) {
 	user := "u1"
 	ledger := "l1"
 	rows := []*Change{
-		{Scope: ScopeLedger, ScopeKey: ledger, LedgerID: &ledger, UserID: user, EntityType: "ledger_snapshot",
-			EntitySyncID: "snap", Action: ActionUpsert, Payload: []byte(`{}`), UpdatedAt: now, UpdatedByUserID: &user},
-		{Scope: ScopeLedger, ScopeKey: ledger, LedgerID: &ledger, UserID: user, EntityType: "transaction",
+		{
+			Scope: ScopeLedger, ScopeKey: ledger, LedgerID: &ledger, UserID: user, EntityType: "ledger_snapshot",
+			EntitySyncID: "snap", Action: ActionUpsert, Payload: []byte(`{}`), UpdatedAt: now, UpdatedByUserID: &user,
+		},
+		{
+			Scope: ScopeLedger, ScopeKey: ledger, LedgerID: &ledger, UserID: user, EntityType: "transaction",
 			EntitySyncID: "tx-1", Action: ActionUpsert, Payload: []byte(`{"a":1}`), UpdatedAt: now,
-			UpdatedByDeviceID: new("d1"), UpdatedByUserID: &user},
+			UpdatedByDeviceID: new("d1"), UpdatedByUserID: &user,
+		},
 	}
 	for _, r := range rows {
 		if err := s.WithTx(ctx, func(tx *sql.Tx) error { return Append(ctx, tx, r) }); err != nil {

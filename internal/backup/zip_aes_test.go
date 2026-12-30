@@ -74,7 +74,7 @@ func TestTargzRoundTripAndHardlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != len(files) {
-		t.Fatalf("hardlinked %d want %d", n, len(files))
+		t.Fatalf("hard-linked %d want %d", n, len(files))
 	}
 	out := filepath.Join(root, "out.tar.gz")
 	size, err := BuildTargz(linkDst, out)

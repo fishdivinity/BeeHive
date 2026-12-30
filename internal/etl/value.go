@@ -262,7 +262,7 @@ func canonicalJSON(raw string) (string, error) {
 		return "", err
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			err = errors.New("JSON 后存在多余值")
 		}

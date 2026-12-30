@@ -200,7 +200,7 @@ func (e *testEnv) changes() []changeRow {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var r changeRow
 			if err := rows.Scan(&r.Seq, &r.Scope, &r.EntityType, &r.SyncID, &r.Action, &r.RawPayload); err != nil {
@@ -950,8 +950,10 @@ func TestLedgerAccessAndRequiredRoles(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	editor := Scope{UserID: testUser2, DeviceID: "d-ed", LedgerExternalID: testLedger,
-		Method: "POST", Path: "/editor"}
+	editor := Scope{
+		UserID: testUser2, DeviceID: "d-ed", LedgerExternalID: testLedger,
+		Method: "POST", Path: "/editor",
+	}
 	if _, err := env.eng.CreateTransaction(env.ctx, editor, txCreatePayload()); err != nil {
 		t.Fatalf("editor without role restriction: %v", err)
 	}
@@ -1157,8 +1159,10 @@ func TestBatchDeletePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	u1Tx := *env.createTx("", txCreatePayload()).EntityID
-	u2Sc := Scope{UserID: testUser2, DeviceID: "d-u2", LedgerExternalID: testLedger,
-		Method: "POST", Path: "/api/v1/write/ledgers/L1/transactions"}
+	u2Sc := Scope{
+		UserID: testUser2, DeviceID: "d-u2", LedgerExternalID: testLedger,
+		Method: "POST", Path: "/api/v1/write/ledgers/L1/transactions",
+	}
 	u2Meta, err := env.eng.CreateTransaction(env.ctx, u2Sc, txCreatePayload())
 	if err != nil {
 		t.Fatalf("u2 create tx: %v", err)

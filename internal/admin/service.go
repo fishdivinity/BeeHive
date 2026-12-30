@@ -114,13 +114,6 @@ func (s *Service) Now() time.Time { return s.now() }
 
 func formatTime(t time.Time) string { return httpx.FormatTime(t) }
 
-func formatTimePtr(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return httpx.FormatTime(*t)
-}
-
 func isNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
 func httpError(status int, message string) *httpx.APIError {
@@ -152,13 +145,6 @@ func expandHome(raw string) string {
 	return pathutil.ExpandHome(strings.TrimSpace(raw))
 }
 
-func nullableString(v string) *string {
-	if v == "" {
-		return nil
-	}
-	return &v
-}
-
 func normalizeEmail(raw string) (string, *httpx.APIError) {
 	normalized := strings.ToLower(strings.TrimSpace(raw))
 	at := strings.LastIndex(normalized, "@")
@@ -185,7 +171,7 @@ func (s *Service) backupMaxUpload() int64 {
 	return s.cfg.BackupMaxUploadBytes
 }
 
-// userAdminOut 是 /admin/users 系列端点的响应形状。
+// UserAdminOut 是 /admin/users 系列端点的响应形状。
 type UserAdminOut struct {
 	ID            string  `json:"id"`
 	Email         string  `json:"email"`

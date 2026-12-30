@@ -36,7 +36,7 @@ func (s *Service) OnlineDevices(ctx context.Context, userID string) (*OnlineDevi
 	if err != nil {
 		return nil, s.internalErr("online devices", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	devices := make([]OnlineDevice, 0)
 	for rows.Next() {
 		var id, name, platform, lastSeenRaw string
@@ -134,7 +134,7 @@ func (s *Service) ListDevices(ctx context.Context, callerID string, callerIsAdmi
 	if err != nil {
 		return nil, s.internalErr("list devices", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]AdminDeviceOut, 0)
 	for rows.Next() {
 		var (
@@ -340,7 +340,7 @@ func (s *Service) DebugSnapshot(ctx context.Context, externalID string, recentCh
 	if err != nil {
 		return nil, s.internalErr("debug recent changes", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	entityTypeCounts := map[string]int{}
 	recent := make([]map[string]any, 0)
 	for rows.Next() {

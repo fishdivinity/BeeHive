@@ -29,7 +29,7 @@ type SchedulerOptions struct {
 	RetentionTicks    <-chan time.Time
 	RecurringTicks    <-chan time.Time
 	Prune             func(ctx context.Context, cutoff time.Time) (int64, error)
-	// PruneState overrides the default mcp_state_records retention pass.
+	// PruneState 覆盖默认的 mcp_state_records 保留期清理流程。
 	PruneState   func(ctx context.Context, now time.Time) (StatePruneResult, error)
 	RunRecurring func(ctx context.Context, now time.Time)
 	Logger       *slog.Logger

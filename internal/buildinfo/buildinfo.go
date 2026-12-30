@@ -1,4 +1,4 @@
-// Package buildinfo reports the running binary's build and toolchain metadata.
+// Package buildinfo 报告当前运行二进制的构建与工具链元数据。
 package buildinfo
 
 import (
@@ -10,9 +10,9 @@ import (
 	"strings"
 )
 
-// Info is the local process build metadata used by CLI diagnostics and logs.
-// Version, Commit and BuildTime come from -ldflags; GoVersion and the platform
-// fields describe the toolchain that actually produced the binary.
+// Info 是本进程的构建元数据，供 CLI 诊断与日志使用。
+// Version、Commit 与 BuildTime 来自 -ldflags；GoVersion 与平台相关
+// 字段描述实际产出该二进制的工具链。
 type Info struct {
 	Version     string `json:"version"`
 	Commit      string `json:"commit"`
@@ -25,7 +25,7 @@ type Info struct {
 	VCSModified *bool  `json:"vcs_modified,omitempty"`
 }
 
-// Collect combines injected build variables with runtime and embedded VCS data.
+// Collect 把注入的构建变量与运行时、内嵌的 VCS 数据合并起来。
 func Collect(version, commit, buildTime string) Info {
 	info := Info{
 		Version:   version,
@@ -64,7 +64,7 @@ func applyBuildInfo(info *Info, bi *debug.BuildInfo) {
 	}
 }
 
-// WriteText writes a human-readable key/value diagnostic report.
+// WriteText 输出人类可读的 key/value 诊断报告。
 func WriteText(w io.Writer, info Info) error {
 	if _, err := fmt.Fprintf(w, "version: %s\ncommit: %s\nbuild_time: %s\ngo_version: %s\ngoos: %s\ngoarch: %s\n",
 		info.Version, info.Commit, info.BuildTime, info.GoVersion, info.GOOS, info.GOARCH); err != nil {
@@ -88,7 +88,7 @@ func WriteText(w io.Writer, info Info) error {
 	return nil
 }
 
-// WriteJSON writes one compact JSON object followed by a newline.
+// WriteJSON 输出一个紧凑的 JSON 对象并追加换行。
 func WriteJSON(w io.Writer, info Info) error {
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)

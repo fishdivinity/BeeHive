@@ -61,16 +61,20 @@ func NewRealRclone(confPath, binary string) RcloneClient {
 	return &realRclone{manager: NewRcloneConfigManager(confPath, binary), binary: binary}
 }
 
+// RewriteFromDB 按数据库中的远端配置原子重写 rclone.conf。
 func (r *realRclone) RewriteFromDB(ctx context.Context, st *store.Store, userID string) error {
 	return r.manager.RewriteFromDB(ctx, st, userID)
 }
 
+// ReadText 返回当前 rclone.conf 的文本内容。
 func (r *realRclone) ReadText() (string, error) { return r.manager.ReadText() }
 
+// RevealPassword 从 rclone 混淆文本中恢复密码。
 func (r *realRclone) RevealPassword(ctx context.Context, obscured string) string {
 	return r.manager.RevealPasswordContext(ctx, obscured)
 }
 
+// TestPath 校验远端路径是否可用，并返回对应的错误信息与日志。
 func (r *realRclone) TestPath(ctx context.Context, path string) (bool, *string, []string) {
 	return r.manager.TestPathContext(ctx, path)
 }
@@ -83,6 +87,7 @@ func (r *realRclone) runner() *RcloneRunner {
 	return runner
 }
 
+// CopyTo 执行 rclone copyto 并返回退出码与日志。
 func (r *realRclone) CopyTo(ctx context.Context, srcPath, dstPath string, onProgress func(Progress), timeout time.Duration) (int, string) {
 	rc, logText, err := r.runner().Run(ctx, []string{"copyto", srcPath, dstPath}, onProgress, timeout)
 	if err != nil {
@@ -94,10 +99,12 @@ func (r *realRclone) CopyTo(ctx context.Context, srcPath, dstPath string, onProg
 	return rc, logText
 }
 
+// LsJSON 列出远端目录结构。
 func (r *realRclone) LsJSON(ctx context.Context, remote string, maxDepth int) ([]map[string]any, error) {
 	return r.runner().LsJSON(ctx, remote, maxDepth)
 }
 
+// DeleteFile 删除远端单个文件。
 func (r *realRclone) DeleteFile(ctx context.Context, remotePath string) error {
 	rc, out, err := r.runner().Run(ctx, []string{"deletefile", remotePath}, nil, 60*time.Second)
 	if err != nil {
@@ -129,7 +136,6 @@ type Service struct {
 	rclone RcloneClient
 	sched  *Scheduler
 
-	mu    sync.Mutex
 	runWG sync.WaitGroup
 
 	restoreMu       sync.Mutex
@@ -244,14 +250,6 @@ func (s *Service) internalErr(op string, err error) error {
 	return apiErr(http.StatusInternalServerError, "Internal server error")
 }
 
-func (s *Service) backupRoot() string {
-	root := pathutil.ExpandHome(strings.TrimSpace(s.cfg.BackupStorageDir))
-	if root == "" {
-		root = "./data/backups"
-	}
-	return root
-}
-
 func (s *Service) stagingRoot() string {
 	root := pathutil.ExpandHome(strings.TrimSpace(s.cfg.BackupStagingDir))
 	if root == "" {
@@ -313,7 +311,8 @@ const remoteSelectCols = `id, user_id, name, backend_type, encrypted, config_sum
 
 func (s *Service) remoteByID(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, id int64) (*Remote, error) {
+}, id int64,
+) (*Remote, error) {
 	row, err := scanRemoteRow(q.QueryRowContext(ctx, `SELECT `+remoteSelectCols+` FROM backup_remotes WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -373,7 +372,7 @@ func (s *Service) ListRemotes(ctx context.Context, userID string) ([]RemoteOut, 
 	if err != nil {
 		return nil, s.internalErr("list remotes", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]RemoteOut, 0)
 	for rows.Next() {
 		r, err := scanRemoteRow(rows)
@@ -455,8 +454,10 @@ func (s *Service) CreateRemote(ctx context.Context, userID string, in RemoteCrea
 			map[string]any{"remoteId": id, "name": in.Name, "backend": in.BackendType}, s.Now()); err != nil {
 			return err
 		}
-		created = &Remote{ID: id, UserID: userID, Name: in.Name, BackendType: in.BackendType,
-			Encrypted: in.Encrypted, ConfigSummary: summaryText, CreatedAt: nowText, UpdatedAt: nowText}
+		created = &Remote{
+			ID: id, UserID: userID, Name: in.Name, BackendType: in.BackendType,
+			Encrypted: in.Encrypted, ConfigSummary: summaryText, CreatedAt: nowText, UpdatedAt: nowText,
+		}
 		return nil
 	})
 	if err != nil {
@@ -636,8 +637,10 @@ func (s *Service) RevealRemote(ctx context.Context, userID string, id int64) (*R
 	if err != nil {
 		return nil, s.internalErr("reveal audit", err)
 	}
-	return &RemoteRevealOut{ID: row.ID, Name: row.Name, BackendType: row.BackendType,
-		Encrypted: row.Encrypted, Config: outConfig, AgePassphrase: age}, nil
+	return &RemoteRevealOut{
+		ID: row.ID, Name: row.Name, BackendType: row.BackendType,
+		Encrypted: row.Encrypted, Config: outConfig, AgePassphrase: age,
+	}, nil
 }
 
 func pyStr(v any) string {

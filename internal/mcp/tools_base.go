@@ -230,7 +230,7 @@ func queryTxRows(ctx context.Context, q queryer, query string, args ...any) ([]t
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]txRow, 0)
 	for rows.Next() {
 		row, err := scanTxRow(rows)
@@ -591,12 +591,11 @@ func (s *Service) toolListCategories(ctx context.Context, call *ToolCall) (any, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type cat struct {
 		id, name, kind, parentName, parentID, icon string
 		level, sortOrder                           int
 		hasLevel, hasSort                          bool
-		key                                        string
 	}
 	seen := map[string]cat{}
 	for rows.Next() {
@@ -669,7 +668,7 @@ func (s *Service) toolListAccounts(ctx context.Context, call *ToolCall) (any, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type acc struct {
 		id, name, accountType, currency, bankName, cardLastFour string
 		initialBalance, creditLimit                             *float64
@@ -765,7 +764,7 @@ func (s *Service) toolListTags(ctx context.Context, call *ToolCall) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type tag struct{ id, name, color string }
 	seen := map[string]tag{}
 	for rows.Next() {

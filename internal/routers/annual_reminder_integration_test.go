@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestAnnualReminderStateMachine(t *testing.T) {
 		t.Fatalf("默认 status = %v", status)
 	}
 	var rows int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM annual_reminders WHERE user_id = ?`, ownerID).Scan(&rows); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM annual_reminders WHERE user_id = ?`, ownerID).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 0 {

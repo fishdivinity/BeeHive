@@ -3,7 +3,7 @@
      五节顺序固定：这版做了什么 / 怎么做到的 / 升级 / 兼容 / 完整变更。
      写摘要，不写清单：逐条记录在 CHANGELOG，两边不重复。 -->
 
-# BeeHive vX.Y.Z
+# BeeHive X.Y.Z
 
 ## 这版做了什么
 
@@ -27,7 +27,7 @@
 
 ---
 
-# BeeHive vX.Y.Z
+# BeeHive X.Y.Z
 
 ## What changed
 

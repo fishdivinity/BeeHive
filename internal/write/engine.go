@@ -35,7 +35,7 @@ type idempotencyRaceError struct{}
 
 func (*idempotencyRaceError) Error() string { return "idempotency key duplicate" }
 
-// engine 全局唯一的写锁；与 sync.Engine 一样，单进程内把写请求串行化，
+// Engine 是全局唯一的写锁；与 sync.Engine 一样，单进程内把写请求串行化，
 // 让"查幂等回执 → 执行业务写入 → 写回执"不可交错。跨进程由唯一约束保证。
 type Engine struct {
 	store                 *store.Store
@@ -197,9 +197,7 @@ type ledgerRef struct {
 // loadLedgerTx 按外部 ID 解析调用方可访问的账本；共享账本按 ledger_members 判定。
 // 角色校验（scope 在 handler）由 Scope.RequiredRoles 驱动；未传时不限制。
 func loadLedgerTx(ctx context.Context, tx *sql.Tx, userID, externalID string, requiredRoles []string) (*ledgerRef, error) {
-	var (
-		ref ledgerRef
-	)
+	var ref ledgerRef
 	err := tx.QueryRowContext(ctx, `
 		SELECT l.id, l.user_id, l.external_id, COALESCE(lm.role, 'owner'), COALESCE(l.currency, '')
 		FROM ledgers l
@@ -476,11 +474,3 @@ func putEntity(ctx context.Context, tx *sql.Tx, scopeKey, entityType, syncID str
 	}
 	return nil
 }
-
-func ledgerIDPtr(id string) *string {
-	v := id
-	return &v
-}
-
-//go:fix inline
-func strPtr(v string) *string { return new(v) }

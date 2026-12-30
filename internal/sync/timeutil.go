@@ -41,34 +41,6 @@ func parseLooseTime(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// parsePayloadTime 把 payload 里的时间值转成 time.Time。
-func parsePayloadTime(v any, loc *time.Location) (time.Time, bool) {
-	switch x := v.(type) {
-	case time.Time:
-		return x.UTC(), true
-	case string:
-		s := strings.TrimSpace(x)
-		if s == "" {
-			return time.Time{}, false
-		}
-		if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-			return t.UTC(), true
-		}
-		if t, err := time.ParseInLocation("2006-01-02 15:04:05.999999999", s, time.UTC); err == nil {
-			return t.UTC(), true
-		}
-		if t, err := time.ParseInLocation("2006-01-02T15:04:05.999999999", s, time.UTC); err == nil {
-			return t.UTC(), true
-		}
-		if loc != nil {
-			if t, err := time.ParseInLocation("2006-01-02 15:04:05", s, loc); err == nil {
-				return t.UTC(), true
-			}
-		}
-	}
-	return time.Time{}, false
-}
-
 func isTruthy(v any) bool {
 	switch x := v.(type) {
 	case nil:

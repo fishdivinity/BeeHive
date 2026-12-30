@@ -13,11 +13,10 @@ Environment=DATA_DIR=/data
 Environment=WEB_STATIC_DIR=/app/static
 Environment=TZ=Asia/Shanghai
 Environment=CORS_ORIGINS=http://localhost:8080
+# 文件必须存在，但可以留空；JWT 密钥只保存在下面的数据卷 .jwt_secret（自动生成/读取，勿手改），不走环境变量。
 EnvironmentFile=%h/.config/beehive/env
 Volume=beehive-data.volume:/data
-# Web 产物目录必须先准备好（含 index.html 与可见 AGPL §13 源码链接）；没有 Web 产物时注释掉下方 Volume=%h/.local/share/beehive/web:/app/static:ro,Z 行。
-# :Z 给静态目录打上容器私有 SELinux 标签（SELinux enforcing 主机必需，会改写源目录标签；非 SELinux 主机忽略）。
-Volume=%h/.local/share/beehive/web:/app/static:ro,Z
+# Web 控制台已内置在镜像 /app/static；如需自备前端覆盖，可挂载自定义只读目录到 /app/static。
 
 [Service]
 Restart=always

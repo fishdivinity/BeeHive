@@ -124,7 +124,7 @@ func loadImportSnapshotTx(ctx context.Context, tx *sql.Tx, ledger *ledgerRef) (*
 			happenedAt sql.NullString
 		)
 		if err := rows.Scan(&txType, &amount, &happenedAt); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, nil, &UnexpectedError{Err: fmt.Errorf("扫描交易投影：%w", err)}
 		}
 		item := map[string]any{
@@ -139,10 +139,10 @@ func loadImportSnapshotTx(ctx context.Context, tx *sql.Tx, ledger *ledgerRef) (*
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, nil, &UnexpectedError{Err: err}
 	}
-	rows.Close()
+	_ = rows.Close()
 	snapshot := map[string]any{
 		"accounts":   asAnyMapSlice(accounts),
 		"categories": asAnyMapSlice(categories),
@@ -493,7 +493,7 @@ func mapImportErr(code string, row int, field, message, rawLine string) *ImportR
 	}
 }
 
-// ImportErrorCode 返回执行错误是否是可识别的 ImportRunError。
+// AsImportRunError 返回执行错误是否是可识别的 ImportRunError。
 func AsImportRunError(err error) (*ImportRunError, bool) {
 	if runErr, ok := errors.AsType[*ImportRunError](err); ok {
 		return runErr, true

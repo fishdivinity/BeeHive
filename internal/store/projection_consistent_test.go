@@ -114,7 +114,7 @@ func tableColumns(t *testing.T, s *Store, table string) projectionInfo {
 	if err != nil {
 		t.Fatalf("读 %s 的列定义：%v", table, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := projectionInfo{columns: map[string]bool{}, kind: map[string]string{}}
 	type pkColumn struct {
@@ -157,7 +157,7 @@ func projectionTables(t *testing.T, s *Store) []string {
 	if err != nil {
 		t.Fatalf("列举投影表：%v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var names []string
 	for rows.Next() {

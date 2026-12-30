@@ -20,51 +20,51 @@ const (
 	fernetMACSize    = sha256.Size
 )
 
-// ErrInvalidFernetToken covers malformed base64, bad version, bad MAC,
-// malformed ciphertext, and invalid padding. Callers only need one outcome:
-// the token must be rejected as a whole.
+// ErrInvalidFernetToken 覆盖 base64 格式错误、版本错误、MAC 错误、
+// 密文格式错误与填充无效。调用方只需一种结果：
+// 整体拒绝该令牌。
 var ErrInvalidFernetToken = errors.New("security: invalid Fernet token")
 
-// Fernet implements cryptography.fernet.Fernet's 0x80 token format.
+// Fernet 实现 cryptography.fernet.Fernet 的 0x80 令牌格式。
 type Fernet struct {
 	signingKey    [16]byte
 	encryptionKey [16]byte
-	// Unexported seams keep tests deterministic without weakening production
-	// defaults (crypto/rand and the wall clock).
+	// 非导出的可替换点使测试结果确定，同时不削弱生产默认值
+	// （crypto/rand 与系统时钟）。
 	rand io.Reader
 	now  func() time.Time
 }
 
-// DeriveFernetKey returns the 32 raw key bytes derived from JWT_SECRET.
-// Python wraps these bytes with urlsafe_b64encode to satisfy Fernet's string
-// key format; the decoded key material is identical.
+// DeriveFernetKey 返回从 JWT_SECRET 派生出的 32 字节原始密钥。
+// Python 用 urlsafe_b64encode 包装这些字节以满足 Fernet 的字符串
+// 密钥格式；解码后的密钥材料完全相同。
 func DeriveFernetKey(jwtSecret string) []byte {
 	sum := sha256.Sum256([]byte(jwtSecret))
 	return sum[:]
 }
 
-// NewFernet derives a Fernet cipher from JWT_SECRET, matching upstream
-// urlsafe_b64encode(sha256(jwt_secret)) key derivation.
+// NewFernet 从 JWT_SECRET 派生 Fernet 密码器，与上游
+// urlsafe_b64encode(sha256(jwt_secret)) 的密钥派生一致。
 func NewFernet(jwtSecret string) *Fernet {
 	key := DeriveFernetKey(jwtSecret)
-	f, _ := NewFernetFromKey(key) // SHA-256 always produces 32 bytes.
+	f, _ := NewFernetFromKey(key) // SHA-256 总是产生 32 字节。
 	return f
 }
 
-// NewFernetFromKey constructs a Fernet cipher from a raw 32-byte key.
+// NewFernetFromKey 用 32 字节原始密钥构造 Fernet 密码器。
 func NewFernetFromKey(rawKey []byte) (*Fernet, error) {
 	if len(rawKey) != 32 {
 		return nil, fmt.Errorf("security: Fernet key must be 32 bytes, got %d", len(rawKey))
 	}
 	f := &Fernet{rand: rand.Reader, now: time.Now}
-	// cryptography.fernet splits the key into signing_key = key[:16] and
-	// encryption_key = key[16:]; swapping halves makes every Python token fail.
+	// cryptography.fernet 把密钥拆成 signing_key = key[:16] 与
+	// encryption_key = key[16:]；两半对调会让所有 Python 令牌校验失败。
 	copy(f.signingKey[:], rawKey[:16])
 	copy(f.encryptionKey[:], rawKey[16:])
 	return f, nil
 }
 
-// Encrypt encrypts plaintext into a padded URL-safe base64 Fernet token.
+// Encrypt 把明文加密为带填充的 URL-safe base64 Fernet 令牌。
 func (f *Fernet) Encrypt(plaintext []byte) (string, error) {
 	unix := f.now().Unix()
 	if unix < 0 {
@@ -99,15 +99,15 @@ func (f *Fernet) Encrypt(plaintext []byte) (string, error) {
 	return base64.URLEncoding.EncodeToString(token), nil
 }
 
-// Decrypt verifies the HMAC before decrypting or removing PKCS#7 padding.
-// Upstream uses plain Fernet without a TTL or MultiFernet, so timestamp age is
-// intentionally not enforced here.
+// Decrypt 先校验 HMAC，再解密并移除 PKCS#7 填充。
+// 上游使用无 TTL、无 MultiFernet 的普通 Fernet，因此这里故意
+// 不强制时间戳时效。
 func (f *Fernet) Decrypt(token string) ([]byte, error) {
 	raw, err := base64.URLEncoding.Strict().DecodeString(token)
 	if err != nil {
 		return nil, ErrInvalidFernetToken
 	}
-	// version(1) + timestamp(8) + IV(16) + at least one ciphertext block + MAC.
+	// version(1) + timestamp(8) + IV(16) + 至少一个密文块 + MAC。
 	if len(raw) < fernetHeaderSize+aes.BlockSize+fernetMACSize {
 		return nil, ErrInvalidFernetToken
 	}
@@ -146,13 +146,13 @@ func (f *Fernet) Decrypt(token string) ([]byte, error) {
 	return plaintext[:len(plaintext)-padding], nil
 }
 
-// EncryptTOTPSecret encrypts a base32 TOTP secret the way upstream's
-// encrypt_totp_secret stores it.
+// EncryptTOTPSecret 按上游 encrypt_totp_secret 的方式
+// 加密 base32 TOTP 密钥后存储。
 func EncryptTOTPSecret(jwtSecret, secret string) (string, error) {
 	return NewFernet(jwtSecret).Encrypt([]byte(secret))
 }
 
-// DecryptTOTPSecret decrypts a stored TOTP secret.
+// DecryptTOTPSecret 解密已存储的 TOTP 密钥。
 func DecryptTOTPSecret(jwtSecret, encryptedSecret string) (string, error) {
 	plain, err := NewFernet(jwtSecret).Decrypt(encryptedSecret)
 	if err != nil {

@@ -160,7 +160,7 @@ func (s *Store) ListMCPWriteOperations(ctx context.Context, userID, ledgerID str
 	if err != nil {
 		return nil, fmt.Errorf("列 MCP operation：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]MCPWriteOperation, 0)
 	for rows.Next() {
 		op, err := scanMCPWriteOperation(rows)
@@ -332,7 +332,7 @@ func (s *Store) ListMCPStateRecords(ctx context.Context, f MCPStateRecordFilter)
 	if err != nil {
 		return nil, 0, fmt.Errorf("列 MCP 状态记录：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]MCPStateRecord, 0)
 	for rows.Next() {
 		rec, err := scanMCPStateRecord(rows)
@@ -370,7 +370,7 @@ func (s *Store) ListDueMCPStateRecords(ctx context.Context, kind string, statuse
 	if err != nil {
 		return nil, fmt.Errorf("列到期 MCP 状态记录：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]MCPStateRecord, 0)
 	for rows.Next() {
 		rec, err := scanMCPStateRecord(rows)
@@ -441,7 +441,7 @@ func (s *Store) ListMCPSourceReferencesByTx(ctx context.Context, ledgerID, txSyn
 	if err != nil {
 		return nil, fmt.Errorf("列交易 MCP 来源引用：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]MCPSourceReference, 0)
 	for rows.Next() {
 		ref, err := scanMCPSourceReference(rows)

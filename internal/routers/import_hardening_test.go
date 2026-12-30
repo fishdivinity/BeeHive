@@ -227,8 +227,10 @@ func TestImportUploadRejectsOversizedXLSXColumn(t *testing.T) {
 
 func TestImportTokenLocksUseFixedShards(t *testing.T) {
 	var imp Import
-	requireImportLockArray(&imp.tokenLocks) // compile-time guard: lock table must be a fixed array
-	if importTokenShard("imp_same") != importTokenShard("imp_same") {
+	requireImportLockArray(&imp.tokenLocks) // 编译期守卫：锁表必须为固定长度数组
+	firstShard := importTokenShard("imp_same")
+	secondShard := importTokenShard("imp_same")
+	if firstShard != secondShard {
 		t.Fatal("shard selection must be deterministic")
 	}
 	seen := make(map[int]struct{})

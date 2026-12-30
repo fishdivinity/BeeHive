@@ -2,6 +2,7 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -53,7 +54,7 @@ func TestMCPUploadAttachmentOverFourMiB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader(rawJSON))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mcp", bytes.NewReader(rawJSON))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+pat)

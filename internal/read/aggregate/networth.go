@@ -10,12 +10,14 @@ import (
 	"time"
 )
 
+// ExchangeRateOverride 是用户配置的手动汇率覆盖。
 type ExchangeRateOverride struct {
 	BaseCurrency  string
 	QuoteCurrency string
 	Rate          string
 }
 
+// Account 是净值计算所用的账户初始信息。
 type Account struct {
 	SyncID         string
 	AccountType    string
@@ -23,6 +25,7 @@ type Account struct {
 	InitialBalance float64
 }
 
+// NetWorthInput 是净值历史聚合的输入。
 type NetWorthInput struct {
 	Now             time.Time
 	TZOffsetMinutes int
@@ -131,6 +134,7 @@ type NetWorthAccumulator struct {
 	lastBucket      string
 }
 
+// NewNetWorthAccumulator 根据账户与汇率设置初始化净值累加器。
 func NewNetWorthAccumulator(in NetWorthInput) *NetWorthAccumulator {
 	initByAccount := make(map[string]float64, len(in.Accounts))
 	isLiability := make(map[string]bool, len(in.Accounts))
@@ -213,6 +217,7 @@ func (a *NetWorthAccumulator) netValues() (assets, liabilities float64) {
 	return assets, liabilities
 }
 
+// Add 在月份切换时结算净值并累计交易影响。
 func (a *NetWorthAccumulator) Add(tx Transaction) {
 	if a == nil || tx.HappenedAt.IsZero() {
 		return
@@ -228,6 +233,7 @@ func (a *NetWorthAccumulator) Add(tx Transaction) {
 	a.lastBucket = bucket
 }
 
+// Finish 返回按月份排列的净值历史。
 func (a *NetWorthAccumulator) Finish() NetWorthHistoryOut {
 	if a == nil {
 		return NetWorthHistoryOut{Series: []NetWorthHistorySeriesItemOut{}}

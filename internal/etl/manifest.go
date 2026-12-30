@@ -2,7 +2,6 @@ package etl
 
 import (
 	"fmt"
-	"strings"
 )
 
 // FieldKind 是列在源/目标之间的语义类型；验证时按语义规范化后比较，
@@ -10,11 +9,17 @@ import (
 type FieldKind int
 
 const (
+	// KText 是按原始文本比较的列类型。
 	KText FieldKind = iota
+	// KInt 是按整数比较的列类型。
 	KInt
+	// KFloat 是按浮点数比较的列类型。
 	KFloat
+	// KTime 是按时间比较的列类型。
 	KTime
+	// KBool 是按布尔值比较的列类型。
 	KBool
+	// KJSON 是语义为 JSON 且按对象结构比较的列类型。
 	KJSON
 	// KJSONText 是 Text 列但语义为 JSON（上游按 json.loads 读写）：
 	// 读写按 JSON 语义比较，但允许上游兼容的空串（`x or "[]"`），非空必须合法。
@@ -233,7 +238,7 @@ func CopiedSpecs() ([]*TableSpec, error) {
 	return out, nil
 }
 
-// PairTargetCols 返回 target 列名（Pairs + Derived）。
+// TargetCols 返回 target 列名（Pairs + Derived）。
 func (s *TableSpec) TargetCols() []string {
 	cols := make([]string, 0, len(s.Pairs)+len(s.Derived))
 	for _, p := range s.Pairs {
@@ -286,12 +291,4 @@ var GoOnlyTables = []string{"entity", "seq_counter", "schema_migrations", "etl_r
 // DroppedColumns 记录 Go 独有、反向导出时会被丢弃的列级数据。
 var DroppedColumns = []struct{ Table, Column, Reason string }{
 	{"change_log", "created_at", "上游 sync_changes 没有创建时间列；时间含义可由 updated_at 近似但无法无损还原"},
-}
-
-// lossNote 把表/列名拼成可读标识。
-func lossNote(table, column string) string {
-	if column == "" {
-		return table
-	}
-	return strings.Join([]string{table, column}, ".")
 }

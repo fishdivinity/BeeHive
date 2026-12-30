@@ -16,10 +16,10 @@ func writeBackupFixture(t *testing.T, path string) {
 	}
 }
 
-// TestAttachmentBackupExcludesRegenerableCaches locks the backup copy step:
-// thumbnails under <attachment root>/.thumbnails are skipped (restore rebuilds
-// them on demand), while real attachments, category icons and user avatars are
-// preserved for both the hardlink and copy fallback paths.
+// TestAttachmentBackupExcludesRegenerableCaches 锁定备份拷贝步骤：
+// <attachment root>/.thumbnails 下的缩略图会被跳过（恢复时按需重建），
+// 而真实附件、分类图标与用户头像在 hardlink 与拷贝回退两条路径中
+// 都会保留。
 func TestAttachmentBackupExcludesRegenerableCaches(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "attachments")
 	keep := []string{
@@ -32,7 +32,7 @@ func TestAttachmentBackupExcludesRegenerableCaches(t *testing.T) {
 	}
 	writeBackupFixture(t, filepath.Join(src, ".thumbnails", "deadbeef.jpg"))
 	writeBackupFixture(t, filepath.Join(src, ".thumbnails", "nested", "more.jpg"))
-	// A same-named directory below a user directory is not the root cache.
+	// 用户目录下同名的目录不是根级缓存。
 	nestedKeep := filepath.Join("u1", ".thumbnails", "nested-data.bin")
 	writeBackupFixture(t, filepath.Join(src, nestedKeep))
 
@@ -55,8 +55,8 @@ func TestAttachmentBackupExcludesRegenerableCaches(t *testing.T) {
 		}
 	}
 
-	// The backup archive is built from the staged work directory, so lock the
-	// packaged result as well: no .thumbnails directory, real files present.
+	// 备份归档由暂存的工作目录构建，因此也要锁定
+	// 打包结果：不含 .thumbnails 目录，真实文件存在。
 	workDir := filepath.Join(t.TempDir(), "work")
 	if _, err := copyAttachmentTree(src, filepath.Join(workDir, "attachments"), true); err != nil {
 		t.Fatalf("stage attachments: %v", err)

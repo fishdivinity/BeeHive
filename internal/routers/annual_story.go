@@ -628,28 +628,6 @@ func (s *annualRollupState) finish() (annualStoryPayload, error) {
 	return payload, nil
 }
 
-func annualRollup(
-	rows []annualStoryRow,
-	ledgerCurrency string,
-	firstDay int,
-	hierarchy *annualCategoryHierarchy,
-	year int,
-	zoneName string,
-	loc *time.Location,
-	bounds annualStoryBounds,
-) (annualStoryPayload, error) {
-	state, err := newAnnualRollupState(ledgerCurrency, firstDay, hierarchy, year, zoneName, loc, bounds)
-	if err != nil {
-		return annualStoryPayload{}, err
-	}
-	for _, row := range rows {
-		if err := state.add(row); err != nil {
-			return annualStoryPayload{}, err
-		}
-	}
-	return state.finish()
-}
-
 type annualStoryLedger struct {
 	ID            string
 	OwnerID       string
@@ -775,18 +753,6 @@ func parseAnnualStoredTime(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("无法解析年度交易时间 %q", raw)
 }
 
-func loadAnnualStoryRowsTx(ctx context.Context, tx *sql.Tx, ledgerID string, bounds annualStoryBounds) ([]annualStoryRow, error) {
-	out := make([]annualStoryRow, 0)
-	err := streamAnnualStoryRowsTx(ctx, tx, ledgerID, bounds, func(row annualStoryRow) error {
-		out = append(out, row)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // streamAnnualStoryRowsTx 逐行消费年度交易，不把全年与同期交易同时留在内存里。
 func streamAnnualStoryRowsTx(ctx context.Context, tx *sql.Tx, ledgerID string, bounds annualStoryBounds, fn func(annualStoryRow) error) error {
 	rows, err := tx.QueryContext(ctx, `
@@ -799,7 +765,7 @@ func streamAnnualStoryRowsTx(ctx context.Context, tx *sql.Tx, ledgerID string, b
 	if err != nil {
 		return fmt.Errorf("查询年度交易：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
 			row           annualStoryRow

@@ -31,7 +31,7 @@ func mcpHTTP(t *testing.T, env *sharedTestEnv, method, path string, body any, he
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -47,7 +47,7 @@ func mcpHTTP(t *testing.T, env *sharedTestEnv, method, path string, body any, he
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, resp.Header, raw
 }
@@ -304,6 +304,7 @@ func TestMCPCustomAPIPrefix(t *testing.T) {
 		t.Fatalf("default prefix should not be registered under custom prefix: %d", status)
 	}
 }
+
 func TestMCPToolsResourcesAndWorkflows(t *testing.T) {
 	env := newSharedTestEnv(t, nil)
 	jwt, userID := env.register("mcp-tools@example.com", "web")
@@ -614,7 +615,7 @@ func TestMCPToolsResourcesAndWorkflows(t *testing.T) {
 	if !strings.Contains(exportText, "sync_id,tx_type,amount") || !strings.Contains(exportText, "attached") {
 		t.Fatalf("export resource text = %q", exportText)
 	}
-	// prompts。
+	// prompts 列表与获取。
 	prompts := mcpRPC(t, env, pat, "prompts/list", nil)
 	if len(prompts["result"].(map[string]any)["prompts"].([]any)) != 2 {
 		t.Fatalf("prompts/list = %v", prompts)
@@ -775,13 +776,6 @@ func unwrapMCPResult(m map[string]any) map[string]any {
 	return m
 }
 
-func minTest(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 func TestMCPReadOnlyPATAndCallLogs(t *testing.T) {
 	env := newSharedTestEnv(t, nil)
 	jwt, _ := env.register("mcp-ro@example.com", "web")
@@ -798,14 +792,14 @@ func TestMCPReadOnlyPATAndCallLogs(t *testing.T) {
 		t.Fatalf("read-only write error = %s", text)
 	}
 	var count int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM mcp_call_logs WHERE tool_name = 'list_ledgers' AND status = 'ok'`).Scan(&count); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_call_logs WHERE tool_name = 'list_ledgers' AND status = 'ok'`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
 		t.Fatalf("list_ledgers call log count = %d", count)
 	}
 	// scope 拒绝发生在审计之前：不写 call log。
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM mcp_call_logs WHERE tool_name = 'create_transaction'`).Scan(&count); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mcp_call_logs WHERE tool_name = 'create_transaction'`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
@@ -839,23 +833,23 @@ func TestMCPRevokedExpiredAndDisabledPATEnvelope(t *testing.T) {
 	}
 	// 过期 → 401 Token expired。
 	past := "2020-01-01 00:00:00.000000"
-	if _, err := env.store.DB().Exec(`UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?`, past, row.ID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?`, past, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	expect("expired", http.StatusUnauthorized, "Token expired")
-	if _, err := env.store.DB().Exec(`UPDATE personal_access_tokens SET expires_at = NULL WHERE id = ?`, row.ID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE personal_access_tokens SET expires_at = NULL WHERE id = ?`, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	// 撤销 → 401 Token revoked。
-	if _, err := env.store.DB().Exec(`UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ?`, past, row.ID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ?`, past, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	expect("revoked", http.StatusUnauthorized, "Token revoked")
-	if _, err := env.store.DB().Exec(`UPDATE personal_access_tokens SET revoked_at = NULL WHERE id = ?`, row.ID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE personal_access_tokens SET revoked_at = NULL WHERE id = ?`, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	// 禁用用户 → 403 User disabled。
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_enabled = 0 WHERE id = ?`, userID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_enabled = 0 WHERE id = ?`, userID); err != nil {
 		t.Fatal(err)
 	}
 	expect("disabled user", http.StatusForbidden, "User disabled")

@@ -44,7 +44,7 @@ func newTestStore(t *testing.T) *store.Store {
 
 func mustExec(t *testing.T, st *store.Store, query string, args ...any) {
 	t.Helper()
-	if _, err := st.DB().Exec(query, args...); err != nil {
+	if _, err := st.DB().ExecContext(context.Background(), query, args...); err != nil {
 		t.Fatalf("exec %q: %v", query, err)
 	}
 }
@@ -503,8 +503,8 @@ func writeAIIndex(t *testing.T, dir, lang string, chunks []indexChunk) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE chunks (
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(context.Background(), `CREATE TABLE chunks (
 		id INTEGER PRIMARY KEY, content TEXT NOT NULL, doc_path TEXT NOT NULL,
 		doc_title TEXT, section TEXT, url TEXT, vector BLOB NOT NULL);
 		CREATE VIRTUAL TABLE chunks_fts USING fts5(content, doc_title, section, tokenize='trigram');
@@ -516,16 +516,16 @@ func writeAIIndex(t *testing.T, dir, lang string, chunks []indexChunk) {
 		for i, f := range c.vector {
 			binary.LittleEndian.PutUint32(vec[i*4:], math.Float32bits(f))
 		}
-		if _, err := db.Exec(`INSERT INTO chunks (id, content, doc_path, doc_title, section, url, vector) VALUES (?,?,?,?,?,?,?)`,
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks (id, content, doc_path, doc_title, section, url, vector) VALUES (?,?,?,?,?,?,?)`,
 			c.id, c.content, c.path, c.title, c.section, c.url, vec); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(`INSERT INTO chunks_fts(rowid, content, doc_title, section) VALUES (?,?,?,?)`,
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks_fts(rowid, content, doc_title, section) VALUES (?,?,?,?)`,
 			c.id, c.content, c.title, c.section); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO meta VALUES ('dim','2'),('embedding_model','test-model'),('build_time','2026-01-01T00:00:00Z')`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO meta VALUES ('dim','2'),('embedding_model','test-model'),('build_time','2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -577,27 +577,6 @@ func profileFunc(cfg string) func(context.Context, string) (*string, error) {
 		v := cfg
 		return &v, nil
 	}
-}
-
-func chatDraftsServer(t *testing.T, contentFn func(call int, payload map[string]any) (int, string), captures *[]map[string]any, calls *atomic.Int32) *httptest.Server {
-	t.Helper()
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		var payload map[string]any
-		_ = json.Unmarshal(raw, &payload)
-		n := int(calls.Add(1))
-		mu.Lock()
-		if captures != nil {
-			*captures = append(*captures, payload)
-		}
-		mu.Unlock()
-		status, body := contentFn(n, payload)
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, body)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
 }
 
 func chatCompletionJSON(content string) string {
@@ -903,9 +882,6 @@ func TestParseTxImageAndText(t *testing.T) {
 		t.Fatalf("captures = %d", len(captures))
 	}
 	payload := captures[0]
-	if payload["model"] != "vm1" || payload["response_format"] != nil {
-		// attempt0 带 response_format，由 calls[0] 确认非 nil 即可；这里只检查 model。
-	}
 	if payload["model"] != "vm1" {
 		t.Fatalf("vision model = %v", payload["model"])
 	}

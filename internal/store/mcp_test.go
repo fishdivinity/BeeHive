@@ -283,7 +283,7 @@ func TestMCPStateRecordCRUDAndCAS(t *testing.T) {
 	}
 
 	// 分页 + 过滤 + total + 排序（created_at DESC, id DESC）。
-	var paused = "paused"
+	paused := "paused"
 	items, total, err := s.ListMCPStateRecords(ctx, MCPStateRecordFilter{
 		UserID: "u1", LedgerID: "l1", Kind: "recurring_rule", Status: &paused, Limit: 10,
 	})
@@ -360,12 +360,18 @@ func TestMCPSourceReferenceCRUDAndUnique(t *testing.T) {
 	seedMCPFixture(t, s)
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	refs := []*MCPSourceReference{
-		{ID: "sr1", LedgerID: "l1", TxSyncID: "tx1", SourceSystem: "file", SourceID: "u1/row1",
-			MetadataJSON: `{"row":1}`, CreatedByUserID: "u1", CreatedAt: now},
-		{ID: "sr2", LedgerID: "l1", TxSyncID: "tx1", SourceSystem: "file", SourceID: "u1/row2",
-			MetadataJSON: `{"row":2}`, CreatedByUserID: "u1", CreatedAt: now.Add(time.Second)},
-		{ID: "sr3", LedgerID: "l1", TxSyncID: "tx2", SourceSystem: "bank", SourceID: "u1/row1",
-			MetadataJSON: `{"row":3}`, CreatedByUserID: "u1", CreatedAt: now.Add(2 * time.Second)},
+		{
+			ID: "sr1", LedgerID: "l1", TxSyncID: "tx1", SourceSystem: "file", SourceID: "u1/row1",
+			MetadataJSON: `{"row":1}`, CreatedByUserID: "u1", CreatedAt: now,
+		},
+		{
+			ID: "sr2", LedgerID: "l1", TxSyncID: "tx1", SourceSystem: "file", SourceID: "u1/row2",
+			MetadataJSON: `{"row":2}`, CreatedByUserID: "u1", CreatedAt: now.Add(time.Second),
+		},
+		{
+			ID: "sr3", LedgerID: "l1", TxSyncID: "tx2", SourceSystem: "bank", SourceID: "u1/row1",
+			MetadataJSON: `{"row":3}`, CreatedByUserID: "u1", CreatedAt: now.Add(2 * time.Second),
+		},
 	}
 	if err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		for _, ref := range refs {
@@ -450,7 +456,7 @@ func TestMCPCallLogInsertAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var tools []string
 	for rows.Next() {
 		var name string

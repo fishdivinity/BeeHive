@@ -6,33 +6,55 @@ import (
 	"github.com/fishdivinity/beehive/internal/read/aggregate"
 )
 
-type WorkspaceAnalyticsOut = aggregate.WorkspaceAnalyticsOut
-type WorkspaceAnalyticsSummaryOut = aggregate.WorkspaceAnalyticsSummaryOut
-type WorkspaceAnalyticsSeriesItemOut = aggregate.WorkspaceAnalyticsSeriesItemOut
-type WorkspaceAnalyticsCategoryRankOut = aggregate.WorkspaceAnalyticsCategoryRankOut
-type WorkspaceAnalyticsAnomalyAttributionOut = aggregate.WorkspaceAnalyticsAnomalyAttributionOut
-type WorkspaceAnalyticsAnomalyMonthOut = aggregate.WorkspaceAnalyticsAnomalyMonthOut
-type WorkspaceAnalyticsRangeOut = aggregate.WorkspaceAnalyticsRangeOut
-type NetWorthHistoryOut = aggregate.NetWorthHistoryOut
-type NetWorthHistorySeriesItemOut = aggregate.NetWorthHistorySeriesItemOut
-type ReadBudgetUsageItemOut = aggregate.BudgetUsageItem
+type (
+	// WorkspaceAnalyticsOut 是工作区分析结果的对外类型。
+	WorkspaceAnalyticsOut = aggregate.WorkspaceAnalyticsOut
+	// WorkspaceAnalyticsSummaryOut 是工作区分析汇总的对外类型。
+	WorkspaceAnalyticsSummaryOut = aggregate.WorkspaceAnalyticsSummaryOut
+	// WorkspaceAnalyticsSeriesItemOut 是分析时间序列项的对外类型。
+	WorkspaceAnalyticsSeriesItemOut = aggregate.WorkspaceAnalyticsSeriesItemOut
+	// WorkspaceAnalyticsCategoryRankOut 是分类排行的对外类型。
+	WorkspaceAnalyticsCategoryRankOut = aggregate.WorkspaceAnalyticsCategoryRankOut
+	// WorkspaceAnalyticsAnomalyAttributionOut 是异常归因项的对外类型。
+	WorkspaceAnalyticsAnomalyAttributionOut = aggregate.WorkspaceAnalyticsAnomalyAttributionOut
+	// WorkspaceAnalyticsAnomalyMonthOut 是异常月份项的对外类型。
+	WorkspaceAnalyticsAnomalyMonthOut = aggregate.WorkspaceAnalyticsAnomalyMonthOut
+	// WorkspaceAnalyticsRangeOut 是分析范围信息的对外类型。
+	WorkspaceAnalyticsRangeOut = aggregate.WorkspaceAnalyticsRangeOut
+	// NetWorthHistoryOut 是净值历史结果的对外类型。
+	NetWorthHistoryOut = aggregate.NetWorthHistoryOut
+	// NetWorthHistorySeriesItemOut 是净值历史序列项的对外类型。
+	NetWorthHistorySeriesItemOut = aggregate.NetWorthHistorySeriesItemOut
+	// ReadBudgetUsageItemOut 是预算使用项的对外类型。
+	ReadBudgetUsageItemOut = aggregate.BudgetUsageItem
+)
 
 const (
+	// ScopeMonth 表示按月范围聚合。
 	ScopeMonth = aggregate.ScopeMonth
-	ScopeYear  = aggregate.ScopeYear
-	ScopeAll   = aggregate.ScopeAll
+	// ScopeYear 表示按年范围聚合。
+	ScopeYear = aggregate.ScopeYear
+	// ScopeAll 表示全部时间范围。
+	ScopeAll = aggregate.ScopeAll
 
+	// MetricExpense 表示支出指标。
 	MetricExpense = aggregate.MetricExpense
-	MetricIncome  = aggregate.MetricIncome
+	// MetricIncome 表示收入指标。
+	MetricIncome = aggregate.MetricIncome
+	// MetricBalance 表示收支结余指标。
 	MetricBalance = aggregate.MetricBalance
 )
 
 var (
+	// ErrInvalidAnalyticsPeriod 表示分析查询的周期不合法。
 	ErrInvalidAnalyticsPeriod = aggregate.ErrInvalidAnalyticsPeriod
-	ErrInvalidAnalyticsScope  = aggregate.ErrInvalidAnalyticsScope
+	// ErrInvalidAnalyticsScope 表示分析查询的范围不合法。
+	ErrInvalidAnalyticsScope = aggregate.ErrInvalidAnalyticsScope
+	// ErrInvalidAnalyticsMetric 表示分析查询的指标不合法。
 	ErrInvalidAnalyticsMetric = aggregate.ErrInvalidAnalyticsMetric
 )
 
+// ReadLedgerOut 是账本列表项。
 type ReadLedgerOut struct {
 	LedgerID         string  `json:"ledger_id"`
 	LedgerName       string  `json:"ledger_name"`
@@ -49,11 +71,13 @@ type ReadLedgerOut struct {
 	MemberCount      int     `json:"member_count"`
 }
 
+// ReadLedgerDetailOut 是附带源变更编号的账本详情。
 type ReadLedgerDetailOut struct {
 	ReadLedgerOut
 	SourceChangeID int64 `json:"source_change_id"`
 }
 
+// ReadTransactionOut 是读路径的交易响应。
 type ReadTransactionOut struct {
 	ID                        string           `json:"id"`
 	TxIndex                   int              `json:"tx_index"`
@@ -93,8 +117,10 @@ type ReadTransactionOut struct {
 	LastEditedByAvatarVersion *int             `json:"last_edited_by_avatar_version"`
 }
 
+// WorkspaceTransactionOut 是工作区交易项。
 type WorkspaceTransactionOut = ReadTransactionOut
 
+// WorkspaceTransactionPageOut 是工作区交易分页响应。
 type WorkspaceTransactionPageOut struct {
 	Items  []WorkspaceTransactionOut `json:"items"`
 	Total  int                       `json:"total"`
@@ -102,6 +128,7 @@ type WorkspaceTransactionPageOut struct {
 	Offset int                       `json:"offset"`
 }
 
+// ReadAccountOut 是读路径的账户响应。
 type ReadAccountOut struct {
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
@@ -124,6 +151,7 @@ type ReadAccountOut struct {
 	ExcludeFromTotal bool     `json:"exclude_from_total"`
 }
 
+// WorkspaceAccountOut 是附带交易统计的工作区账户。
 type WorkspaceAccountOut struct {
 	ReadAccountOut
 	TxCount      int     `json:"tx_count"`
@@ -132,6 +160,7 @@ type WorkspaceAccountOut struct {
 	Balance      float64 `json:"balance"`
 }
 
+// ReadCategoryOut 是读路径的分类响应。
 type ReadCategoryOut struct {
 	ID              string  `json:"id"`
 	Name            string  `json:"name"`
@@ -152,11 +181,13 @@ type ReadCategoryOut struct {
 	CreatedByEmail  *string `json:"created_by_email"`
 }
 
+// WorkspaceCategoryOut 是附带交易数的工作区分类。
 type WorkspaceCategoryOut struct {
 	ReadCategoryOut
 	TxCount int `json:"tx_count"`
 }
 
+// ReadTagOut 是读路径的标签响应。
 type ReadTagOut struct {
 	ID              string  `json:"id"`
 	Name            string  `json:"name"`
@@ -168,6 +199,7 @@ type ReadTagOut struct {
 	CreatedByEmail  *string `json:"created_by_email"`
 }
 
+// WorkspaceTagOut 是附带交易统计的工作区标签。
 type WorkspaceTagOut struct {
 	ReadTagOut
 	TxCount      int     `json:"tx_count"`
@@ -175,6 +207,7 @@ type WorkspaceTagOut struct {
 	IncomeTotal  float64 `json:"income_total"`
 }
 
+// ReadBudgetOut 是读路径的预算响应。
 type ReadBudgetOut struct {
 	ID           string  `json:"id"`
 	Type         string  `json:"type"`
@@ -189,10 +222,12 @@ type ReadBudgetOut struct {
 	LedgerName   *string `json:"ledger_name"`
 }
 
+// ReadBudgetUsageOut 是预算使用情况响应。
 type ReadBudgetUsageOut struct {
 	Items []ReadBudgetUsageItemOut `json:"items"`
 }
 
+// ReadSummaryOut 是账本收支汇总响应。
 type ReadSummaryOut struct {
 	LedgerID         string  `json:"ledger_id"`
 	TransactionCount int     `json:"transaction_count"`
@@ -202,6 +237,7 @@ type ReadSummaryOut struct {
 	LatestHappenedAt *string `json:"latest_happened_at"`
 }
 
+// LedgerStatsOut 是账本及可见范围的计数统计。
 type LedgerStatsOut struct {
 	TransactionCount        int `json:"transaction_count"`
 	TransactionTotal        int `json:"transaction_total"`
@@ -218,6 +254,7 @@ type LedgerStatsOut struct {
 	TagTotal                int `json:"tag_total"`
 }
 
+// WorkspaceLedgerCountsOut 是工作区交易数量与活跃天数统计。
 type WorkspaceLedgerCountsOut struct {
 	TxCount          int     `json:"tx_count"`
 	DaysSinceFirstTx int     `json:"days_since_first_tx"`
@@ -225,6 +262,7 @@ type WorkspaceLedgerCountsOut struct {
 	FirstTxAt        *string `json:"first_tx_at"`
 }
 
+// ExchangeRateOverrideOut 是汇率覆盖项。
 type ExchangeRateOverrideOut struct {
 	SyncID        string `json:"sync_id"`
 	BaseCurrency  string `json:"base_currency"`
@@ -233,6 +271,7 @@ type ExchangeRateOverrideOut struct {
 	UpdatedAt     string `json:"updated_at"`
 }
 
+// LedgerTransactionFilter 是账本内交易查询的筛选条件。
 type LedgerTransactionFilter struct {
 	TxType  string
 	Q       string
@@ -242,6 +281,7 @@ type LedgerTransactionFilter struct {
 	Offset  int
 }
 
+// WorkspaceTransactionFilter 是工作区交易查询的筛选条件。
 type WorkspaceTransactionFilter struct {
 	LedgerID       string
 	UserID         string
@@ -261,6 +301,7 @@ type WorkspaceTransactionFilter struct {
 	Offset         int
 }
 
+// WorkspaceListFilter 是工作区账户、分类或标签列表的筛选条件。
 type WorkspaceListFilter struct {
 	LedgerID string
 	UserID   string
@@ -269,6 +310,7 @@ type WorkspaceListFilter struct {
 	Offset   int
 }
 
+// AnalyticsFilter 是工作区分析查询的筛选条件。
 type AnalyticsFilter struct {
 	Scope           string
 	Metric          string
@@ -279,12 +321,14 @@ type AnalyticsFilter struct {
 	NaturalMonth    bool
 }
 
+// NetWorthFilter 是净值历史查询的筛选条件。
 type NetWorthFilter struct {
 	LedgerID        string
 	UserID          string
 	TZOffsetMinutes int
 }
 
+// LedgerCountsFilter 是工作区计数查询的筛选条件。
 type LedgerCountsFilter struct {
 	LedgerID string
 	UserID   string

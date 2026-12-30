@@ -88,17 +88,6 @@ func localizeWall(wall time.Time, loc *time.Location) []time.Time {
 	return out
 }
 
-func (s *Service) loadZone(name string) (*time.Location, error) {
-	if strings.TrimSpace(name) == "" {
-		name = "UTC"
-	}
-	loc, err := time.LoadLocation(name)
-	if err != nil {
-		return nil, fmt.Errorf("Invalid IANA time zone: '%s'", name)
-	}
-	return loc, nil
-}
-
 // zone 对齐上游 query_context.zone：显式参数 > SCHEDULER_TIMEZONE > TZ > UTC。
 func (s *Service) zone(timeZone string) (*time.Location, string, error) {
 	cfg := s.opts.Config
@@ -114,7 +103,7 @@ func (s *Service) zone(timeZone string) (*time.Location, string, error) {
 	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
-		return nil, name, fmt.Errorf("Invalid IANA time zone: '%s'", name)
+		return nil, name, fmt.Errorf("invalid IANA time zone: '%s'", name)
 	}
 	return loc, name, nil
 }

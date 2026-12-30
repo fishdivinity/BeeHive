@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-// TestRenderThumbnailImageMemoryBoundedFor64MP runs only without the race
-// detector: race instrumentation inflates TotalAlloc and is not a memory
-// measurement. A single full-frame RGBA copy at 64 MP is 256 MiB; staying
-// below 64 MiB (including encoder scratch) proves no full-size intermediate.
+// TestRenderThumbnailImageMemoryBoundedFor64MP 只在未启用 race
+// 检测器时运行：race 插桩会放大 TotalAlloc，不能作为内存
+// 测量。64 MP 的整帧 RGBA 副本为 256 MiB；保持
+// 低于 64 MiB（包含编码器临时内存）即可证明不存在全尺寸中间图。
 func TestRenderThumbnailImageMemoryBoundedFor64MP(t *testing.T) {
 	src := solidImage{width: 8000, height: 8000, c: color.RGBA{R: 10, G: 200, B: 30, A: 255}}
 	runtime.GC()

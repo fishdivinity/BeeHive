@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -53,7 +54,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 		t.Fatalf("ai_config = %v", ai)
 	}
 	var appJSON, aiJSON sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT appearance_json, ai_config_json FROM user_profiles WHERE user_id=?`, userID).Scan(&appJSON, &aiJSON); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT appearance_json, ai_config_json FROM user_profiles WHERE user_id=?`, userID).Scan(&appJSON, &aiJSON); err != nil {
 		t.Fatal(err)
 	}
 	if appJSON.String != `{"a": "中", "b": 1}` {
@@ -95,7 +96,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 	if body["appearance"] != nil || body["ai_config"] != nil {
 		t.Fatalf("clear response = %s", raw)
 	}
-	if err := env.store.DB().QueryRow(`SELECT appearance_json, ai_config_json FROM user_profiles WHERE user_id=?`, userID).Scan(&appJSON, &aiJSON); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT appearance_json, ai_config_json FROM user_profiles WHERE user_id=?`, userID).Scan(&appJSON, &aiJSON); err != nil {
 		t.Fatal(err)
 	}
 	if appJSON.Valid || aiJSON.Valid {
@@ -141,7 +142,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 		readSharedFrame(t, ws, "lax income_is_red profile_change")
 	}
 	// 尾随非空白内容是非法 JSON body → 422（不是先截断成功）。
-	req := httptest.NewRequest(http.MethodPatch, "/api/v1/profile/me", strings.NewReader(`{"display_name":"X"} garbage`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPatch, "/api/v1/profile/me", strings.NewReader(`{"display_name":"X"} garbage`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := env.app.Test(req, defaultAppTestConfig)
@@ -149,7 +150,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 		t.Fatalf("trailing patch: %v", err)
 	}
 	trailingRaw, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("trailing garbage patch = %d %s", resp.StatusCode, trailingRaw)
 	}
@@ -160,9 +161,11 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 	if body["total"] != float64(0) || body["items"] == nil || len(body["items"].([]any)) != 0 {
 		t.Fatalf("empty mcp calls = %s", raw)
 	}
-	for _, q := range []string{"limit=0", "limit=201", "limit=abc", "offset=-1", "offset=x", "status=bad",
-		"limit=", "offset=", "status=", "limit=50.5", "offset=1e2"} {
-		status, body, raw = env.send(tok, http.MethodGet, "/api/v1/profile/mcp-calls?"+q, nil, nil)
+	for _, q := range []string{
+		"limit=0", "limit=201", "limit=abc", "offset=-1", "offset=x", "status=bad",
+		"limit=", "offset=", "status=", "limit=50.5", "offset=1e2",
+	} {
+		status, _, raw = env.send(tok, http.MethodGet, "/api/v1/profile/mcp-calls?"+q, nil, nil)
 		if status != http.StatusUnprocessableEntity {
 			t.Fatalf("mcp calls ?%s = %d %s", q, status, raw)
 		}
@@ -190,7 +193,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 	}
 
 	// 头像上传：缺 file → 422；格式优先于空；MIME/扩展名回退；1MiB 上限。
-	status, body, raw = attMultipart(t, env.app, tok, "/api/v1/profile/avatar", nil, "", "", "", nil)
+	status, _, raw = attMultipart(t, env.app, tok, "/api/v1/profile/avatar", nil, "", "", "", nil)
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("avatar missing file = %d %s", status, raw)
 	}
@@ -217,7 +220,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 		t.Fatalf("avatar profile_change must not include ai_config: %v", frame)
 	}
 	var avatarFileID string
-	if err := env.store.DB().QueryRow(`SELECT avatar_file_id FROM user_profiles WHERE user_id=?`, userID).Scan(&avatarFileID); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT avatar_file_id FROM user_profiles WHERE user_id=?`, userID).Scan(&avatarFileID); err != nil {
 		t.Fatal(err)
 	}
 	avatarPath := filepath.Join(root, "profile-avatars", userID, avatarFileID)
@@ -237,11 +240,11 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 		hdr.Get("Cache-Control") != "public, max-age=31536000, immutable" {
 		t.Fatalf("download avatar status=%d headers=%v body=%q", status, hdr, raw)
 	}
-	status, hdr, raw = attDoRaw(t, env.app, http.MethodGet, "/api/v1/profile/avatar/"+userID, "")
+	status, hdr, _ = attDoRaw(t, env.app, http.MethodGet, "/api/v1/profile/avatar/"+userID, "")
 	if status != http.StatusOK || hdr.Get("Cache-Control") != "no-cache" {
 		t.Fatalf("download avatar no version status=%d headers=%v", status, hdr)
 	}
-	status, hdr, raw = attDoRaw(t, env.app, http.MethodGet, "/api/v1/profile/avatar/"+userID+"?v=", "")
+	status, hdr, _ = attDoRaw(t, env.app, http.MethodGet, "/api/v1/profile/avatar/"+userID+"?v=", "")
 	if status != http.StatusOK || hdr.Get("Cache-Control") != "no-cache" {
 		t.Fatalf("download avatar empty v status=%d headers=%v", status, hdr)
 	}
@@ -273,7 +276,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 	// 写入 mcp_call_logs 数据后 HTTP 查询字段/过滤/排序/join。
 	patID := pat["id"].(string)
 	insertCall := func(id int, patIDArg any, tool, status string, calledAt string) {
-		if _, err := env.store.DB().Exec(`INSERT INTO mcp_call_logs
+		if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO mcp_call_logs
 			(id,user_id,pat_id,pat_prefix,pat_name,tool_name,status,error_message,args_summary,duration_ms,client_ip,called_at)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 			id, userID, patIDArg, "bc_a", "cached", tool, status, "err-msg", "sum", 7, "9.9.9.9", calledAt); err != nil {
@@ -313,7 +316,7 @@ func TestProfileHTTPMePatchAvatarMCPCallsWS(t *testing.T) {
 func guessAvatarName(t *testing.T, env *writeTestEnv, userID string) string {
 	t.Helper()
 	var name string
-	if err := env.store.DB().QueryRow(`SELECT avatar_file_id FROM user_profiles WHERE user_id=?`, userID).Scan(&name); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT avatar_file_id FROM user_profiles WHERE user_id=?`, userID).Scan(&name); err != nil {
 		t.Fatalf("read avatar_file_id: %v", err)
 	}
 	return name

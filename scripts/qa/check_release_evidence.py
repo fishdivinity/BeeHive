@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
-# Fixed schema sets (do not derive these from the record being validated).
+# 固定 schema 集合（不要从正在校验的记录推导这些集合）。
 REQUIRED_AC_ITEMS = tuple(f"AC-{i:02d}" for i in range(1, 17))
 REQUIRED_CHECKS = tuple(f"C-{i:02d}" for i in range(1, 14))
 REQUIRED_STOPS = tuple(f"STOP-{i:02d}" for i in range(1, 11))
@@ -163,7 +163,7 @@ class Validator:
         if build_time and parse_iso8601(build_time) is None:
             self.err(f"{where}.service.build_time must be ISO-8601 with timezone (got {build_time!r})")
 
-        # --require-complete / --require-passed / status=passed require all of them.
+        # --require-complete / --require-passed / status=passed 都要求这些字段全部填写。
         if strict or record_status == "passed":
             for label, raw in (("release", release), ("service.base_url", values["base_url"]),
                                ("service.version", values["version"]), ("service.commit", values["commit"]),
@@ -171,7 +171,7 @@ class Validator:
                 if not raw.strip():
                     self.err(f"{where}.{label} is required for a complete/passed record")
 
-    # ---------- device acceptance ----------
+    # ---------- 设备验收 ----------
 
     def validate_device(self, data: dict, require_complete: bool, require_passed: bool) -> None:
         where = "device"
@@ -249,7 +249,7 @@ class Validator:
                 self.err(f"{rw}.result must be one of {sorted(RESULT_VALUES)}")
                 continue
             if status == "Pending":
-                # A Pending row must not carry evidence or an execution timestamp.
+                # Pending 行不得带证据或执行时间戳。
                 ev = result.get("evidence")
                 if ev is not None and not (isinstance(ev, list) and len(ev) == 0):
                     self.err(f"{rw}: Pending must not carry evidence")
@@ -281,7 +281,7 @@ class Validator:
                     self.err(f"{rw}: Fail requires a non-empty note")
                 if self.check_evidence(result.get("evidence"), rw) == 0:
                     self.warn(f"{rw}: Fail has no evidence; attach the failing screenshot/log/report")
-            else:  # Blocked
+            else:  # Blocked（阻塞）
                 blocked += 1
                 if not isinstance(result.get("blocker"), str) or not result.get("blocker", "").strip():
                     self.err(f"{rw}: Blocked requires a non-empty blocker")
@@ -349,7 +349,7 @@ class Validator:
             f"pass={passed} fail={failed} blocked={blocked}"
         )
 
-    # ---------- gray / rollback drill ----------
+    # ---------- 灰度 / 回滚演练 ----------
 
     def _validate_marked(
         self,
@@ -365,7 +365,7 @@ class Validator:
             self.err(f"{where}.status must be one of {sorted(status_set)}")
             return ""
         if status == "Pending":
-            # Pending rows must not carry evidence or timestamps (hard errors).
+            # Pending 行不得带证据或时间戳（硬错误）。
             ev = obj.get("evidence")
             if ev is not None and not (isinstance(ev, list) and len(ev) == 0):
                 self.err(f"{where}: Pending must not carry evidence")

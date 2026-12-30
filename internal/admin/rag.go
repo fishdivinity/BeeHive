@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+
 	"github.com/fishdivinity/beehive/internal/ragdocs"
 )
 

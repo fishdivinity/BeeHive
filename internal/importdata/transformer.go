@@ -616,10 +616,7 @@ func parseFromISOFormat(s string) (time.Time, bool, bool) {
 	rest = rest[pos:]
 	var minute, second, micro int
 	// 若下一位是 ':' / '.' / ',' / '+' / '-' / 结束 → 仅小时。
-	basicTime := false
-	if len(rest) > 0 && rest[0] != ':' && rest[0] != '.' && rest[0] != ',' && rest[0] != '+' && rest[0] != '-' && rest[0] != 'Z' && rest[0] != 'z' {
-		basicTime = true
-	}
+	basicTime := len(rest) > 0 && rest[0] != ':' && rest[0] != '.' && rest[0] != ',' && rest[0] != '+' && rest[0] != '-' && rest[0] != 'Z' && rest[0] != 'z'
 	if len(rest) > 0 && (rest[0] == ':' || basicTime) {
 		if rest[0] == ':' {
 			rest = rest[1:]
@@ -798,8 +795,10 @@ func transformRow(row ParsedRow, mapping ImportFieldMapping) (*ImportTransaction
 	rawType := cell(mapping.TxType)
 	txType, ok := ParseTxType(rawType, mapping.ExpenseIsNegative)
 	if !ok {
-		return nil, &rowError{code: "PARSE_INVALID_FIELD", fieldName: "tx_type",
-			message: fmt.Sprintf("unrecognized tx_type %s", pyReprString(rawType))}
+		return nil, &rowError{
+			code: "PARSE_INVALID_FIELD", fieldName: "tx_type",
+			message: fmt.Sprintf("unrecognized tx_type %s", pyReprString(rawType)),
+		}
 	}
 	rawAmount := cell(mapping.Amount)
 	if rawAmount == "" {
@@ -829,8 +828,10 @@ func transformRow(row ParsedRow, mapping ImportFieldMapping) (*ImportTransaction
 	}
 	dt := ParseDatetime(rawDT, mapping.DatetimeFormat, mapping.TZOffsetMinutes)
 	if dt == nil {
-		return nil, &rowError{code: "PARSE_INVALID_FIELD", fieldName: "happened_at",
-			message: fmt.Sprintf("could not parse datetime %s", pyReprString(rawDT))}
+		return nil, &rowError{
+			code: "PARSE_INVALID_FIELD", fieldName: "happened_at",
+			message: fmt.Sprintf("could not parse datetime %s", pyReprString(rawDT)),
+		}
 	}
 
 	opt := func(col *string) *string {

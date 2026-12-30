@@ -40,8 +40,8 @@ func versionBlock(version, body string) string {
 func TestCheckRejectsPreamble(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, zhLogPath),
-		"# 更新日志\n\n格式参考 Keep a Changelog。\n\n"+versionBlock("v1.0.0", "甲"))
-	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "Unreleased", versionBlock("v1.0.0", "a")))
+		"# 更新日志\n\n格式参考 Keep a Changelog。\n\n"+versionBlock("1.0.0", "甲"))
+	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "Unreleased", versionBlock("1.0.0", "a")))
 
 	err := runCheck([]string{"-dir", dir})
 	if err == nil || !strings.Contains(err.Error(), "开头") {
@@ -51,8 +51,8 @@ func TestCheckRejectsPreamble(t *testing.T) {
 
 func TestCheckAcceptsCleanLogs(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, zhLogPath), logBody("# 更新日志", "未发布", versionBlock("v1.0.0", "甲")))
-	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "Unreleased", versionBlock("v1.0.0", "a")))
+	writeFile(t, filepath.Join(dir, zhLogPath), logBody("# 更新日志", "未发布", versionBlock("1.0.0", "甲")))
+	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "Unreleased", versionBlock("1.0.0", "a")))
 
 	if err := runCheck([]string{"-dir", dir}); err != nil {
 		t.Fatalf("干净的更新日志不该失败：%v", err)
@@ -62,8 +62,8 @@ func TestCheckAcceptsCleanLogs(t *testing.T) {
 func TestCheckRejectsVersionMismatch(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, zhLogPath),
-		logBody("# 更新日志", "", versionBlock("v1.1.0", "甲"), versionBlock("v1.0.0", "乙")))
-	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", versionBlock("v1.0.0", "a")))
+		logBody("# 更新日志", "", versionBlock("1.1.0", "甲"), versionBlock("1.0.0", "乙")))
+	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", versionBlock("1.0.0", "a")))
 
 	err := runCheck([]string{"-dir", dir})
 	if err == nil || !strings.Contains(err.Error(), "对不上") {
@@ -73,9 +73,9 @@ func TestCheckRejectsVersionMismatch(t *testing.T) {
 
 func TestCheckRejectsVersionOrder(t *testing.T) {
 	dir := t.TempDir()
-	body := "# 更新日志\n\n" + versionBlock("v1.0.0", "甲") + versionBlock("v1.1.0", "乙")
+	body := "# 更新日志\n\n" + versionBlock("1.0.0", "甲") + versionBlock("1.1.0", "乙")
 	writeFile(t, filepath.Join(dir, zhLogPath), body)
-	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", versionBlock("v1.1.0", "b"), versionBlock("v1.0.0", "a")))
+	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", versionBlock("1.1.0", "b"), versionBlock("1.0.0", "a")))
 
 	err := runCheck([]string{"-dir", dir})
 	if err == nil || !strings.Contains(err.Error(), "从新到旧") {
@@ -83,10 +83,23 @@ func TestCheckRejectsVersionOrder(t *testing.T) {
 	}
 }
 
+func TestCheckRejectsVPrefixedVersion(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, zhLogPath), logBody("# 更新日志", "", versionBlock("v1.0.0", "甲")))
+	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", versionBlock("v1.0.0", "a")))
+
+	err := runCheck([]string{"-dir", dir})
+	if err == nil || !strings.Contains(err.Error(), "版本标题格式不对") {
+		t.Fatalf("带 v 前缀的版本标题应被拒绝，得到 %v", err)
+	}
+}
+
 func TestArchiveMovesOldestAndKeepsChain(t *testing.T) {
 	dir := t.TempDir()
-	versions := []string{"v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0",
-		"v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"}
+	versions := []string{
+		"1.9.0", "1.8.0", "1.7.0", "1.6.0", "1.5.0",
+		"1.4.0", "1.3.0", "1.2.0", "1.1.0", "1.0.0",
+	}
 	var zh, en strings.Builder
 	for _, v := range versions {
 		zh.WriteString(versionBlock(v, "条目 "+v))
@@ -100,18 +113,18 @@ func TestArchiveMovesOldestAndKeepsChain(t *testing.T) {
 	}
 
 	root := readFile(t, filepath.Join(dir, zhLogPath))
-	if strings.Contains(root, "v1.1.0") || strings.Contains(root, "v1.0.0") {
+	if strings.Contains(root, "1.1.0") || strings.Contains(root, "1.0.0") {
 		t.Fatal("最老的两个版本应当已从根文件移走")
 	}
 	if !strings.Contains(root, "CHANGELOG-archive.md") {
 		t.Fatal("根文件末尾应当有归档链接")
 	}
-	if !strings.Contains(root, "v1.2.0") {
+	if !strings.Contains(root, "1.2.0") {
 		t.Fatal("保留的版本不该被误删")
 	}
 
 	archive := readFile(t, filepath.Join(dir, zhArchivePath))
-	if strings.Index(archive, "v1.1.0") > strings.Index(archive, "v1.0.0") {
+	if strings.Index(archive, "1.1.0") > strings.Index(archive, "1.0.0") {
 		t.Fatal("归档文件里也必须从新到旧")
 	}
 	if readFile(t, filepath.Join(dir, enArchivePath)) == "" {
@@ -133,11 +146,11 @@ func TestArchiveMovesOldestAndKeepsChain(t *testing.T) {
 
 func TestCheckRejectsBrokenArchiveChain(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, zhLogPath), logBody("# 更新日志", "", versionBlock("v1.0.0", "甲")))
-	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", versionBlock("v1.0.0", "a")))
+	writeFile(t, filepath.Join(dir, zhLogPath), logBody("# 更新日志", "", versionBlock("1.0.0", "甲")))
+	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", versionBlock("1.0.0", "a")))
 	// 归档文件存在、根文件却没有链接。
-	writeFile(t, filepath.Join(dir, zhArchivePath), "# 更新日志归档\n\n"+versionBlock("v0.9.0", "旧"))
-	writeFile(t, filepath.Join(dir, enArchivePath), "# Changelog archive\n\n"+versionBlock("v0.9.0", "old"))
+	writeFile(t, filepath.Join(dir, zhArchivePath), "# 更新日志归档\n\n"+versionBlock("0.9.0", "旧"))
+	writeFile(t, filepath.Join(dir, enArchivePath), "# Changelog archive\n\n"+versionBlock("0.9.0", "old"))
 
 	err := runCheck([]string{"-dir", dir})
 	if err == nil || !strings.Contains(err.Error(), "归档链接") {
@@ -147,13 +160,13 @@ func TestCheckRejectsBrokenArchiveChain(t *testing.T) {
 
 func TestNotesExpandsRelativeLinks(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), logBody("# 更新日志", "", versionBlock("v1.0.0", "甲")))
-	writeFile(t, filepath.Join(dir, "v1.0.0.md"),
+	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), logBody("# 更新日志", "", versionBlock("1.0.0", "甲")))
+	writeFile(t, filepath.Join(dir, "1.0.0.md"),
 		"# 1.0.0\n\n见 [CHANGELOG](../CHANGELOG.md)。\n")
 	out := filepath.Join(dir, "out.md")
 
 	err := runNotes([]string{
-		"-version", "v1.0.0",
+		"-version", "1.0.0",
 		"-repo", "fishdivinity/BeeHive",
 		"-log", filepath.Join(dir, "CHANGELOG.md"),
 		"-dir", dir,
@@ -163,7 +176,7 @@ func TestNotesExpandsRelativeLinks(t *testing.T) {
 		t.Fatalf("生成正文失败：%v", err)
 	}
 	body := readFile(t, out)
-	want := "https://github.com/fishdivinity/BeeHive/blob/v1.0.0/CHANGELOG.md"
+	want := "https://github.com/fishdivinity/BeeHive/blob/1.0.0/CHANGELOG.md"
 	if !strings.Contains(body, want) {
 		t.Fatalf("相对链接没展开成 %s：\n%s", want, body)
 	}
@@ -174,9 +187,9 @@ func TestNotesExpandsRelativeLinks(t *testing.T) {
 
 func TestNotesMissingFile(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), logBody("# 更新日志", "", versionBlock("v1.0.0", "甲")))
+	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), logBody("# 更新日志", "", versionBlock("1.0.0", "甲")))
 	err := runNotes([]string{
-		"-version", "v1.0.0", "-repo", "a/b",
+		"-version", "1.0.0", "-repo", "a/b",
 		"-log", filepath.Join(dir, "CHANGELOG.md"),
 		"-dir", dir,
 	})
@@ -187,11 +200,11 @@ func TestNotesMissingFile(t *testing.T) {
 
 func TestNotesRejectsVersionMissingFromChangelog(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), logBody("# 更新日志", "", versionBlock("v1.0.0", "甲")))
-	writeFile(t, filepath.Join(dir, "v1.1.0.md"), "# 1.1.0\n")
+	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), logBody("# 更新日志", "", versionBlock("1.0.0", "甲")))
+	writeFile(t, filepath.Join(dir, "1.1.0.md"), "# 1.1.0\n")
 
 	err := runNotes([]string{
-		"-version", "v1.1.0", "-repo", "a/b",
+		"-version", "1.1.0", "-repo", "a/b",
 		"-log", filepath.Join(dir, "CHANGELOG.md"),
 		"-dir", dir,
 	})
@@ -205,12 +218,12 @@ func TestCompareVersion(t *testing.T) {
 		a, b string
 		want int
 	}{
-		{"v1.0.1", "v1.0.0", 1},
-		{"v1.0.0", "v1.0.1", -1},
-		{"v1.10.0", "v1.9.0", 1},
-		{"v1.0.0", "v1.0.0", 0},
-		{"v1.0.0", "v1.0.0-alpha.1", 1},
-		{"v1.0.0-alpha.2", "v1.0.0-alpha.1", 1},
+		{"1.0.1", "1.0.0", 1},
+		{"1.0.0", "1.0.1", -1},
+		{"1.10.0", "1.9.0", 1},
+		{"1.0.0", "1.0.0", 0},
+		{"1.0.0", "1.0.0-alpha.1", 1},
+		{"1.0.0-alpha.2", "1.0.0-alpha.1", 1},
 	}
 	for _, c := range cases {
 		if got := compareVersion(c.a, c.b); got != c.want {

@@ -66,7 +66,7 @@ func fakeRcloneProcess(mode string) int {
 			fmt.Fprintln(os.Stderr, line)
 		}
 		if line := os.Getenv("FAKE_STDOUT"); line != "" {
-			fmt.Fprintln(os.Stdout, line)
+			_, _ = fmt.Fprintln(os.Stdout, line)
 		}
 		if timeout := os.Getenv("FAKE_SLEEP_MS"); timeout != "" {
 			ms, _ := strconv.Atoi(timeout)
@@ -160,7 +160,7 @@ func TestRcloneConfigManagerRewriteAndTestPath(t *testing.T) {
 		t.Fatalf("obscure: %v", err)
 	}
 	now := "2026-03-04 05:06:07.000000"
-	if _, err := env.st.DB().Exec(`INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at) VALUES
+	if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at) VALUES
 		('u1','s3r','s3',0,?,?,?),
 		('u1','wd','webdav',0,?,?,?),
 		('u1','cryptage','local',1,?,?,?)`,
@@ -200,7 +200,7 @@ func TestRcloneConfigManagerRewriteAndTestPath(t *testing.T) {
 	}
 	// DB 里历史 obscured s3 secret 已修复为明文，其余 secrets 保留。
 	var fixed string
-	if err := env.st.DB().QueryRow(`SELECT config_summary FROM backup_remotes WHERE name='s3r'`).Scan(&fixed); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT config_summary FROM backup_remotes WHERE name='s3r'`).Scan(&fixed); err != nil {
 		t.Fatal(err)
 	}
 	var parsed map[string]any
@@ -284,7 +284,7 @@ func TestVacuumIntoExcludesDataKeepsSchemaAndEscapesPath(t *testing.T) {
 	env := newBackupTestEnv(t)
 	ctx := context.Background()
 	env.seedUser("u1", "u1@example.com")
-	if _, err := env.st.DB().Exec(`INSERT INTO audit_logs(user_id, action, metadata_json, created_at) VALUES ('u1','a','{}','t')`); err != nil {
+	if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO audit_logs(user_id, action, metadata_json, created_at) VALUES ('u1','a','{}','t')`); err != nil {
 		t.Fatal(err)
 	}
 	// 路径含单引号也必须可用。
@@ -297,16 +297,16 @@ func TestVacuumIntoExcludesDataKeepsSchemaAndEscapesPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM audit_logs`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("audit_logs in copy = %d err=%v", count, err)
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM users`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("users in copy = %d err=%v", count, err)
 	}
 	var name string
-	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='ws_relay_frames'`).Scan(&name); !errors.Is(err, sql.ErrNoRows) {
+	if err := db.QueryRowContext(context.Background(), `SELECT name FROM sqlite_master WHERE type='table' AND name='ws_relay_frames'`).Scan(&name); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("absent excluded table lookup err = %v", err)
 	}
 	// target 目录为文件 → 报错（快照失败可被 runner 捕获）。

@@ -19,13 +19,13 @@ import (
 const (
 	// DefaultImageCacheTTL 对齐上游 image_cache._TTL_SECONDS（30 分钟）。
 	DefaultImageCacheTTL = 30 * time.Minute
-	// DefaultImageCacheMaxBytes bounds the process-wide cached image bytes.
-	// A single parse-tx-image upload is capped at 5 MiB, so the default keeps
-	// roughly twelve largest images without letting an unconsumed cache grow
-	// with process lifetime.
+	// DefaultImageCacheMaxBytes 限制进程范围内缓存的图片总字节数。
+	// 单次 parse-tx-image 上传上限为 5 MiB，因此默认值大约保留
+	// 十二张最大图片，同时避免未被消费的缓存随进程生命周期
+	// 无限增长。
 	DefaultImageCacheMaxBytes int64 = 64 << 20
-	// DefaultImageCacheSweepInterval is how often expired entries are evicted
-	// without waiting for a Store/Consume/Peek call.
+	// DefaultImageCacheSweepInterval 是无需等待 Store/Consume/Peek 调用
+	// 就淘汰过期条目的频率。
 	DefaultImageCacheSweepInterval = time.Minute
 )
 
@@ -55,7 +55,7 @@ type ImageCache struct {
 	sweepEvery time.Duration
 	mu         sync.Mutex
 	entries    map[string]*cachedImage
-	order      *list.List // front = most recently used; values are cache keys
+	order      *list.List // front 为最近使用项；值为缓存 key
 	leases     map[string]string
 	totalBytes int64
 	stop       chan struct{}
@@ -270,11 +270,11 @@ func (c *ImageCache) ConsumeImage(_ context.Context, userID, imageID string) ([]
 	return entry.data, entry.mimeType, true
 }
 
-// ReserveImage reserves a cached image for one in-flight write and returns its
-// bytes, MIME type and a lease token. While reserved the entry cannot be
-// consumed, reserved again or evicted; CommitImage removes it after the write
-// commits, while ReleaseImage returns it for a retry. A reservation that is
-// never committed or released expires with the cache TTL.
+// ReserveImage 为一次进行中的写入保留缓存图片，并返回其
+// 字节、MIME 类型与租约令牌。保留期间该条目不能被
+// 消费、再次保留或淘汰；写入提交后由 CommitImage 删除，
+// 而 ReleaseImage 会把它交还缓存以便重试。从未提交或释放的
+// 保留会随缓存 TTL 过期。
 func (c *ImageCache) ReserveImage(userID, imageID string) (data []byte, mimeType, lease string, ok bool) {
 	if c == nil || imageID == "" {
 		return nil, "", "", false
@@ -300,8 +300,8 @@ func (c *ImageCache) ReserveImage(userID, imageID string) (data []byte, mimeType
 	return entry.data, entry.mimeType, entry.lease, true
 }
 
-// CommitImage consumes a reservation and removes the cached image. It returns
-// false when the lease is unknown, expired or already settled.
+// CommitImage 消费一个保留并删除缓存的图片。租约未知、
+// 已过期或已结算时返回 false。
 func (c *ImageCache) CommitImage(lease string) bool {
 	if c == nil || lease == "" {
 		return false
@@ -323,8 +323,8 @@ func (c *ImageCache) CommitImage(lease string) bool {
 	return true
 }
 
-// ReleaseImage returns a reserved image to the cache for a retry with a fresh
-// TTL. It returns false when the lease is unknown, expired or already settled.
+// ReleaseImage 把保留的图片交还缓存，赋予新的 TTL 以便重试。
+// 租约未知、已过期或已结算时返回 false。
 func (c *ImageCache) ReleaseImage(lease string) bool {
 	if c == nil || lease == "" {
 		return false

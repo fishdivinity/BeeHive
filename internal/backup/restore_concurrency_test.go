@@ -176,12 +176,20 @@ func TestRestoreConcurrentGetDeleteDuringProgress(t *testing.T) {
 				}
 				st, err := env.svc.GetRestore(ctx, run.ID)
 				if err != nil || st == nil || st.RunID != run.ID || st.Phase == "" {
-					readErrs <- fmt.Errorf("GetRestore during progress: st=%+v err=%v", st, err)
+					if err != nil {
+						readErrs <- fmt.Errorf("GetRestore during progress: st=%+v err=%w", st, err)
+					} else {
+						readErrs <- fmt.Errorf("GetRestore during progress: st=%+v err=<nil>", st)
+					}
 					return
 				}
 				items, err := env.svc.ListRestores(ctx)
 				if err != nil || len(items) == 0 {
-					readErrs <- fmt.Errorf("ListRestores during progress: items=%d err=%v", len(items), err)
+					if err != nil {
+						readErrs <- fmt.Errorf("ListRestores during progress: items=%d err=%w", len(items), err)
+					} else {
+						readErrs <- fmt.Errorf("ListRestores during progress: items=%d err=<nil>", len(items))
+					}
 					return
 				}
 				local++
@@ -224,7 +232,7 @@ func TestRestorePrepareAuditFailureHasNoSideEffects(t *testing.T) {
 	env.fake.mu.Lock()
 	copiesBefore := len(env.fake.copies)
 	env.fake.mu.Unlock()
-	if _, err := env.st.DB().Exec(`DROP TABLE audit_logs`); err != nil {
+	if _, err := env.st.DB().ExecContext(context.Background(), `DROP TABLE audit_logs`); err != nil {
 		t.Fatal(err)
 	}
 	_, err := env.svc.PrepareRestore(ctx, "u1", run.ID)
@@ -245,7 +253,7 @@ func TestRestorePrepareAuditFailureHasNoSideEffects(t *testing.T) {
 		t.Fatalf("audit failure started download goroutine: copies %d -> %d", copiesBefore, copiesAfter)
 	}
 	// 恢复审计表后同一 run 可再次 PrepareRestore（inFlight 已复位）。
-	if _, err := env.st.DB().Exec(`CREATE TABLE audit_logs (
+	if _, err := env.st.DB().ExecContext(context.Background(), `CREATE TABLE audit_logs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		user_id TEXT,
 		ledger_id TEXT,

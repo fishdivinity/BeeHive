@@ -9,10 +9,10 @@ import (
 	"github.com/fishdivinity/beehive/internal/store"
 )
 
-// TestBuildComposesFullRuntimeWithoutInjection verifies the unified
-// composition root: with only Config + Store, Build constructs auth, hub,
-// rate proxy/read/write, RAG, admin, MCP, image cache and the attachment GC
-// loop, and reports them through OnRuntime.
+// TestBuildComposesFullRuntimeWithoutInjection 验证统一的组合根：
+// 只给 Config + Store，Build 就构造出 auth、hub、
+// rate proxy/read/write、RAG、admin、MCP、image cache 与附件 GC 循环，
+// 并通过 OnRuntime 报告它们。
 func TestBuildComposesFullRuntimeWithoutInjection(t *testing.T) {
 	ctx := context.Background()
 	cfg := writeTestConfig(t)
@@ -49,7 +49,7 @@ func TestBuildComposesFullRuntimeWithoutInjection(t *testing.T) {
 		t.Fatalf("runtime hub limits = %+v, want config limits", runtime.Hub.limits)
 	}
 
-	// The composed graph serves auth, probe, read and write routes.
+	// 组合出的依赖图提供 auth、probe、read 与 write 路由。
 	if status, body, raw := authRequest(t, app, http.MethodGet, "/ready", nil, nil); status != http.StatusOK || body["status"] != "ready" {
 		t.Fatalf("GET /ready = %d %s", status, raw)
 	}

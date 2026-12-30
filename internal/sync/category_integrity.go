@@ -206,7 +206,7 @@ func findValidCategoryParent(
 	if err != nil {
 		return "", sql.NullString{}, false, false, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type candidate struct {
 		id   string
 		name sql.NullString

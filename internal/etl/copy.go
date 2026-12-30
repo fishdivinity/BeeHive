@@ -111,7 +111,7 @@ func OpenReadOnly(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("连接只读库 %s：%w", path, err)
 	}
@@ -141,7 +141,7 @@ func fileSHA256(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -371,12 +371,12 @@ func backupSource(ctx context.Context, src *sql.DB, opts Options) (string, strin
 		bq.Add("_pragma", "busy_timeout(5000)")
 		backupDB, oerr := sql.Open("sqlite", "file:"+filepath.ToSlash(absFrom)+"?"+bq.Encode())
 		if oerr != nil {
-			return "", "", fmt.Errorf("VACUUM INTO 源库备份失败：%v（打开备份连接：%v）", roErr, oerr)
+			return "", "", fmt.Errorf("VACUUM INTO 源库备份失败：%w（打开备份连接：%w）", roErr, oerr)
 		}
 		_, err = backupDB.ExecContext(ctx, "VACUUM INTO '"+safe+"'")
 		_ = backupDB.Close()
 		if err != nil {
-			return "", "", fmt.Errorf("VACUUM INTO 源库备份失败：%w（只读连接错误：%v）", err, roErr)
+			return "", "", fmt.Errorf("VACUUM INTO 源库备份失败：%w（只读连接错误：%w）", err, roErr)
 		}
 	}
 	sum, err := fileSHA256(absOut)
@@ -456,7 +456,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return setErr(err)
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	res.SourceFingerprint = fp
 
 	// 目标资产布局（--copy-assets 时先验证，避免复制开始后才冲突）。
@@ -784,14 +784,14 @@ func copyTable(ctx context.Context, src *sql.DB, dst *store.Store, spec *TableSp
 				ptrs[i] = &raw[i]
 			}
 			if err := rows.Scan(ptrs...); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return tr, fmt.Errorf("扫描源表：%w", err)
 			}
 			pk := make([]any, len(srcPK))
 			for i, c := range srcPK {
 				idx, ok := srcIndex[c]
 				if !ok {
-					rows.Close()
+					_ = rows.Close()
 					return tr, fmt.Errorf("源分页键 %s 不在 SELECT 列里", c)
 				}
 				pk[i] = raw[idx]
@@ -799,10 +799,10 @@ func copyTable(ctx context.Context, src *sql.DB, dst *store.Store, spec *TableSp
 			batch = append(batch, srcRow{values: raw, pkKey: pk})
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return tr, err
 		}
-		rows.Close()
+		_ = rows.Close()
 		if len(batch) == 0 {
 			break
 		}
@@ -873,7 +873,7 @@ func copyTable(ctx context.Context, src *sql.DB, dst *store.Store, spec *TableSp
 			if err != nil {
 				return err
 			}
-			defer stmt.Close()
+			defer func() { _ = stmt.Close() }()
 			for _, row := range targetRows {
 				if _, err := stmt.ExecContext(ctx, row...); err != nil {
 					return fmt.Errorf("写入 %s：%w", spec.Target, err)

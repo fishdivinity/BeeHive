@@ -78,7 +78,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 		dbPath   string
 		kind     string
 	)
-	if err := env.store.DB().QueryRow(`SELECT ledger_id, user_id, file_name, mime_type, sha256, size_bytes, storage_path, attachment_kind
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT ledger_id, user_id, file_name, mime_type, sha256, size_bytes, storage_path, attachment_kind
 		FROM attachment_files WHERE id=?`, attachmentID).Scan(&dbLedger, &dbUser, &dbName, &dbMime, &dbSha, &dbSize, &dbPath, &kind); err != nil {
 		t.Fatalf("query image attachment: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 	// 每笔交易投影和 wire 事件都注入共享 attachment。
 	for _, id := range created {
 		var atts sql.NullString
-		if err := env.store.DB().QueryRow(`SELECT attachments_json FROM read_tx_projection WHERE ledger_id='l-img' AND sync_id=?`, id.(string)).Scan(&atts); err != nil {
+		if err := env.store.DB().QueryRowContext(context.Background(), `SELECT attachments_json FROM read_tx_projection WHERE ledger_id='l-img' AND sync_id=?`, id.(string)).Scan(&atts); err != nil {
 			t.Fatalf("query tx projection: %v", err)
 		}
 		if !atts.Valid || !strings.Contains(atts.String, `"cloudFileId": "`+attachmentID+`"`) ||
@@ -107,7 +107,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 		}
 	}
 	// change_log 事件 payload 也带附件。
-	rows, err := env.store.DB().Query(`SELECT payload FROM change_log WHERE ledger_id='l-img' AND entity_type='transaction'`)
+	rows, err := env.store.DB().QueryContext(context.Background(), `SELECT payload FROM change_log WHERE ledger_id='l-img' AND entity_type='transaction'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 			t.Fatalf("event payload missing attachment: %s", payload)
 		}
 	}
-	rows.Close()
+	_ = rows.Close()
 	if events != 2 {
 		t.Fatalf("transaction events = %d", events)
 	}
@@ -139,7 +139,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 	}
 	missTxID := miss["created_sync_ids"].([]any)[0].(string)
 	var missAtts sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT attachments_json FROM read_tx_projection WHERE ledger_id='l-img' AND sync_id=?`, missTxID).Scan(&missAtts); err != nil || missAtts.Valid {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT attachments_json FROM read_tx_projection WHERE ledger_id='l-img' AND sync_id=?`, missTxID).Scan(&missAtts); err != nil || missAtts.Valid {
 		t.Fatalf("miss tx attachments = %+v err=%v", missAtts, err)
 	}
 	if n := countFilesUnder(t, root); n != 1 {
@@ -158,7 +158,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 		t.Fatalf("dedup attachment_id = %v want %s", dedup["attachment_id"], attachmentID)
 	}
 	var attCount int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE ledger_id='l-img'`).Scan(&attCount); err != nil || attCount != 1 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE ledger_id='l-img'`).Scan(&attCount); err != nil || attCount != 1 {
 		t.Fatalf("attachment count after dedup = %d err=%v", attCount, err)
 	}
 	if n := countFilesUnder(t, root); n != 1 {
@@ -181,7 +181,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 		t.Fatalf("batch rollback envelope = %s", raw)
 	}
 	var failCount int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE ledger_id='l-img' AND sha256=?`, shaHex(failData)).Scan(&failCount); err != nil || failCount != 0 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE ledger_id='l-img' AND sha256=?`, shaHex(failData)).Scan(&failCount); err != nil || failCount != 0 {
 		t.Fatalf("rollback attachment rows = %d err=%v", failCount, err)
 	}
 	if n := countFilesUnder(t, root); n != 1 {
@@ -203,7 +203,7 @@ func TestBatchAttachImageIDHTTPChain(t *testing.T) {
 	requireOK(t, status, resolved, raw, "batch item attachments")
 	resolvedTxID := resolved["created_sync_ids"].([]any)[0].(string)
 	var itemAtts sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT attachments_json FROM read_tx_projection WHERE ledger_id='l-img' AND sync_id=?`, resolvedTxID).Scan(&itemAtts); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT attachments_json FROM read_tx_projection WHERE ledger_id='l-img' AND sync_id=?`, resolvedTxID).Scan(&itemAtts); err != nil {
 		t.Fatal(err)
 	}
 	if !itemAtts.Valid || !strings.Contains(itemAtts.String, `"cloudFileId": "`+itemFileID+`"`) ||
@@ -264,7 +264,7 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	requireOK(t, status, up, raw, "editor upload")
 	editorFileID := up["file_id"].(string)
 	var editorPath string
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id=?`, editorFileID).Scan(&editorPath); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id=?`, editorFileID).Scan(&editorPath); err != nil {
 		t.Fatal(err)
 	}
 	status, batch, raw := env.send(ownerTok, http.MethodPost, "/api/v1/write/ledgers/GC1/transactions/batch", map[string]any{
@@ -280,7 +280,7 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	status, body, raw := env.send(ownerTok, http.MethodDelete, "/api/v1/write/ledgers/GC1/transactions/"+txID, map[string]any{"base_change_id": 0}, nil)
 	requireOK(t, status, body, raw, "delete tx with attachment")
 	var cnt int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, editorFileID).Scan(&cnt); err != nil || cnt != 0 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, editorFileID).Scan(&cnt); err != nil || cnt != 0 {
 		t.Fatalf("deleted tx attachment row count=%d err=%v", cnt, err)
 	}
 	if _, err := os.Stat(editorPath); !os.IsNotExist(err) {
@@ -293,7 +293,7 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	requireOK(t, status, up2, raw, "owner upload pending")
 	pendingFileID := up2["file_id"].(string)
 	var pendingPath string
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id=?`, pendingFileID).Scan(&pendingPath); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id=?`, pendingFileID).Scan(&pendingPath); err != nil {
 		t.Fatal(err)
 	}
 	status, batch2, raw := env.send(ownerTok, http.MethodPost, "/api/v1/write/ledgers/GC1/transactions/batch", map[string]any{
@@ -310,14 +310,14 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 		map[string]any{"base_change_id": 0, "attachments": []any{map[string]any{"fileName": "incomplete.png"}}}, nil)
 	requireOK(t, status, body, raw, "patch tx incomplete attachments")
 	var pendingJSON, gcAfter sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE ledger_id='l-gc' AND sync_id=?`, tx2).Scan(&pendingJSON, &gcAfter); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE ledger_id='l-gc' AND sync_id=?`, tx2).Scan(&pendingJSON, &gcAfter); err != nil {
 		t.Fatal(err)
 	}
 	wantDeadline := store.FormatTime(env.now.Add(24 * time.Hour))
 	if !pendingJSON.Valid || !strings.Contains(pendingJSON.String, `"`+pendingFileID+`"`) || !gcAfter.Valid || gcAfter.String != wantDeadline {
 		t.Fatalf("pending hold columns = %q / %q want deadline %s", pendingJSON.String, gcAfter.String, wantDeadline)
 	}
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, pendingFileID).Scan(&cnt); err != nil || cnt != 1 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, pendingFileID).Scan(&cnt); err != nil || cnt != 1 {
 		t.Fatalf("held attachment removed early: count=%d err=%v", cnt, err)
 	}
 	if _, err := os.Stat(pendingPath); err != nil {
@@ -327,13 +327,13 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	status, body, raw = env.send(ownerTok, http.MethodPatch, "/api/v1/write/ledgers/GC1/transactions/"+tx2,
 		map[string]any{"base_change_id": 0, "attachments": []any{}}, nil)
 	requireOK(t, status, body, raw, "patch tx clear attachments")
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, pendingFileID).Scan(&cnt); err != nil || cnt != 0 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, pendingFileID).Scan(&cnt); err != nil || cnt != 0 {
 		t.Fatalf("cleared attachment row count=%d err=%v", cnt, err)
 	}
 	if _, err := os.Stat(pendingPath); !os.IsNotExist(err) {
 		t.Fatalf("cleared attachment file still exists: %v", err)
 	}
-	if err := env.store.DB().QueryRow(`SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE ledger_id='l-gc' AND sync_id=?`, tx2).Scan(&pendingJSON, &gcAfter); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE ledger_id='l-gc' AND sync_id=?`, tx2).Scan(&pendingJSON, &gcAfter); err != nil {
 		t.Fatal(err)
 	}
 	if pendingJSON.Valid || gcAfter.Valid {
@@ -345,7 +345,7 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	requireOK(t, status, iconUp, raw, "upload icon")
 	iconID := iconUp["file_id"].(string)
 	var iconPath string
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id=?`, iconID).Scan(&iconPath); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id=?`, iconID).Scan(&iconPath); err != nil {
 		t.Fatal(err)
 	}
 	status, cat, raw := env.send(ownerTok, http.MethodPost, "/api/v1/write/ledgers/GC1/categories",
@@ -362,20 +362,20 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	status, body, raw = env.send(ownerTok, http.MethodPatch, "/api/v1/write/ledgers/GC1/categories/"+catID,
 		map[string]any{"base_change_id": 0, "icon_cloud_file_id": icon2ID}, nil)
 	requireOK(t, status, body, raw, "update category icon")
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, iconID).Scan(&cnt); err != nil || cnt != 0 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, iconID).Scan(&cnt); err != nil || cnt != 0 {
 		t.Fatalf("old category icon row count=%d err=%v", cnt, err)
 	}
 	if _, err := os.Stat(iconPath); !os.IsNotExist(err) {
 		t.Fatalf("old category icon file still exists: %v", err)
 	}
 	var icon2Path string
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id=?`, icon2ID).Scan(&icon2Path); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id=?`, icon2ID).Scan(&icon2Path); err != nil {
 		t.Fatal(err)
 	}
 	status, body, raw = env.send(ownerTok, http.MethodDelete, "/api/v1/write/ledgers/GC1/categories/"+catID,
 		map[string]any{"base_change_id": 0}, nil)
 	requireOK(t, status, body, raw, "delete category with icon")
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, icon2ID).Scan(&cnt); err != nil || cnt != 0 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, icon2ID).Scan(&cnt); err != nil || cnt != 0 {
 		t.Fatalf("deleted category icon row count=%d err=%v", cnt, err)
 	}
 	if _, err := os.Stat(icon2Path); !os.IsNotExist(err) {
@@ -391,19 +391,23 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	requireOK(t, status, upB, raw, "upload pending B")
 	idA, idB := upA["file_id"].(string), upB["file_id"].(string)
 	var pathA, pathB string
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id=?`, idA).Scan(&pathA); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id=?`, idA).Scan(&pathA); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id=?`, idB).Scan(&pathB); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id=?`, idB).Scan(&pathB); err != nil {
 		t.Fatal(err)
 	}
 	status, batch4, raw := env.send(ownerTok, http.MethodPost, "/api/v1/write/ledgers/GC1/transactions/batch", map[string]any{
 		"base_change_id": 0,
 		"transactions": []any{
-			map[string]any{"tx_type": "expense", "amount": 11.0, "happened_at": "2026-05-06T00:00:00Z",
-				"attachments": []any{map[string]any{"cloudFileId": idA}}},
-			map[string]any{"tx_type": "expense", "amount": 12.0, "happened_at": "2026-05-06T01:00:00Z",
-				"attachments": []any{map[string]any{"cloudFileId": idB}}},
+			map[string]any{
+				"tx_type": "expense", "amount": 11.0, "happened_at": "2026-05-06T00:00:00Z",
+				"attachments": []any{map[string]any{"cloudFileId": idA}},
+			},
+			map[string]any{
+				"tx_type": "expense", "amount": 12.0, "happened_at": "2026-05-06T01:00:00Z",
+				"attachments": []any{map[string]any{"cloudFileId": idB}},
+			},
 		},
 		"auto_ai_tag": false, "extra_tag_name": nil, "attach_image_id": nil, "locale": "zh",
 	}, nil)
@@ -423,7 +427,7 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 		t.Fatalf("expire pending gc = %d err=%v, want 2", n, err)
 	}
 	for _, item := range []struct{ id, path string }{{idA, pathA}, {idB, pathB}} {
-		if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, item.id).Scan(&cnt); err != nil || cnt != 0 {
+		if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, item.id).Scan(&cnt); err != nil || cnt != 0 {
 			t.Fatalf("expired attachment %s row count=%d err=%v", item.id, cnt, err)
 		}
 		if _, err := os.Stat(item.path); !os.IsNotExist(err) {
@@ -432,7 +436,7 @@ func TestWriteAttachmentGCHTTPFlows(t *testing.T) {
 	}
 	for _, txID := range []string{txA, txB} {
 		var pendingCol, afterCol sql.NullString
-		if err := env.store.DB().QueryRow(`SELECT pending_attachment_gc_json, attachment_gc_after
+		if err := env.store.DB().QueryRowContext(context.Background(), `SELECT pending_attachment_gc_json, attachment_gc_after
 			FROM read_tx_projection WHERE ledger_id='l-gc' AND sync_id=?`, txID).Scan(&pendingCol, &afterCol); err != nil {
 			t.Fatal(err)
 		}

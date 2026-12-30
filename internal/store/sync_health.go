@@ -11,11 +11,15 @@ import (
 )
 
 const (
+	// SyncDirectionPush 是设备向服务端推送变更的同步方向。
 	SyncDirectionPush = "push"
+	// SyncDirectionPull 是设备从服务端拉取变更的同步方向。
 	SyncDirectionPull = "pull"
 
+	// SyncFailureReasonChangesRejected 表示同步因变更被拒绝而失败。
 	SyncFailureReasonChangesRejected = "changes_rejected"
-	SyncFailureReasonServerError     = "server_error"
+	// SyncFailureReasonServerError 表示同步因服务端错误而失败。
+	SyncFailureReasonServerError = "server_error"
 )
 
 // DeviceSyncFailure 是某台设备某个同步方向的连续失败计数。
@@ -65,7 +69,7 @@ func (s *Store) ListDeviceSyncFailures(ctx context.Context, deviceID string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("读取设备同步失败：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	return scanDeviceSyncFailures(rows, false)
 }
 
@@ -80,7 +84,7 @@ func (s *Store) ListActiveDeviceSyncFailures(ctx context.Context, userID string,
 	if err != nil {
 		return nil, fmt.Errorf("读取待通知同步失败：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	return scanDeviceSyncFailures(rows, true)
 }
 
@@ -138,16 +142,16 @@ func (s *Store) NotificationReceipts(ctx context.Context, userID string, keys []
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, fmt.Errorf("扫描通知回执：%w", err)
 			}
 			out[id] = true
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, fmt.Errorf("遍历通知回执：%w", err)
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return out, nil
 }

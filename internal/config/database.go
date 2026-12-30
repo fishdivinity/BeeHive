@@ -12,7 +12,7 @@ import (
 // 其余写法一律报错：写成 `sqlite://` 双斜杠时主机部分会被当成路径的一部分，
 // 静默接受会让数据落到意想不到的位置。
 //
-// 其它方言（postgresql / mysql）留到 v1.1.0，启动期直接拒绝。
+// 其它方言（postgresql / mysql）留到 1.1.0，启动期直接拒绝。
 // 不能回落成 SQLite：部署方会以为连上了自己的库，实际数据落在本地文件里。
 func (c *Config) DatabasePath() (string, error) {
 	raw := strings.TrimSpace(c.DatabaseURL)

@@ -79,8 +79,8 @@ func NewSync(a *Auth, hub *WSHub, opts ...SyncOption) (*Sync, error) {
 	if storageRoot == "" && a.cfg != nil {
 		storageRoot = a.cfg.AttachmentStorageDir
 	}
-	// Empty configured directory resolves to the same default root as attachment
-	// storage; sync GC must never fall back to unrooted deletion in production.
+	// 配置目录为空时解析到与附件存储相同的默认根目录；
+	// 生产环境的同步 GC 绝不能退回到无根目录的删除。
 	storageRoot = attach.ResolveStorageRoot(storageRoot)
 	engine, err := syncengine.New(a.st,
 		syncengine.WithClock(a.now),
@@ -459,16 +459,20 @@ func (s *Sync) broadcastPush(userID string, resp *syncengine.PushResponse) {
 			continue
 		}
 		for _, memberID := range members {
-			s.hub.BroadcastToUser(memberID, payload)
+			if err := s.hub.BroadcastToUser(memberID, payload); err != nil && s.logger != nil {
+				s.logger.Warn("WS 账本同步变更广播失败", "user_id", memberID, "ledger_id", touched.InternalID, "error", err)
+			}
 		}
 	}
 	if resp.TouchedUserGlobal {
-		s.hub.BroadcastToUser(userID, map[string]any{
+		if err := s.hub.BroadcastToUser(userID, map[string]any{
 			"type":            "sync_change",
 			"ledgerId":        syncengine.UserGlobalSentinel,
 			"serverCursor":    resp.ServerCursor,
 			"serverTimestamp": serverTimestamp,
-		})
+		}); err != nil && s.logger != nil {
+			s.logger.Warn("WS 用户全局同步变更广播失败", "user_id", userID, "error", err)
+		}
 	}
 	if len(resp.SharedEvents) == 0 {
 		return
@@ -496,13 +500,15 @@ func (s *Sync) broadcastPush(userID string, resp *syncengine.PushResponse) {
 				if ev.ResourceType == "account" && ev.Action != "delete" {
 					payload["initialBalance"] = 0.0
 				}
-				s.hub.BroadcastToUser(member.userID, map[string]any{
+				if err := s.hub.BroadcastToUser(member.userID, map[string]any{
 					"type":         "shared_resource_change",
 					"ledgerId":     lg.externalID,
 					"resourceType": ev.ResourceType,
 					"action":       ev.Action,
 					"payload":      payload,
-				})
+				}); err != nil && s.logger != nil {
+					s.logger.Warn("WS 共享资源变更广播失败", "user_id", member.userID, "ledger_id", lg.externalID, "error", err)
+				}
 			}
 		}
 	}
@@ -526,7 +532,7 @@ func (s *Sync) ledgerMemberUserIDs(ledgerID string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
@@ -569,7 +575,7 @@ func (s *Sync) sharedLedgersOwnedBy(userID string) ([]sharedLedger, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var lg sharedLedger
 			if err := rows.Scan(&lg.internalID, &lg.externalID); err != nil {
@@ -590,7 +596,7 @@ func (s *Sync) ledgerMembersWithRoles(ledgerID string) ([]memberRole, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var m memberRole
 			if err := rows.Scan(&m.userID, &m.role); err != nil {

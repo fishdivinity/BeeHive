@@ -7,6 +7,14 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 QA_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 GO=${GO:-go}
+SORT=${SORT:-sort}
+case "$(uname -s 2>/dev/null || true)" in
+MINGW* | MSYS* | CYGWIN*)
+	if [ -x /usr/bin/sort ]; then
+		SORT=/usr/bin/sort
+	fi
+	;;
+esac
 OUT_DIR=${COVERAGE_OUT_DIR:-"$QA_ROOT/.tmp/qa-results"}
 PROFILE="$OUT_DIR/coverage.out"
 BASELINE="$QA_ROOT/scripts/qa/coverage-baseline.tsv"
@@ -90,11 +98,11 @@ MODULE=$(cd "$QA_ROOT" && "$GO" list -m)
 TAB=$(printf '\t')
 METRICS="$OUT_DIR/coverage-metrics.tsv"
 PACKAGES="$OUT_DIR/coverage-packages.tsv"
-GROUPS="$OUT_DIR/coverage-groups.tsv"
-rm -f "$METRICS" "$PACKAGES" "$PACKAGES.unsorted" "$GROUPS"
+GROUP_ROWS="$OUT_DIR/coverage-groups.tsv"
+rm -f "$METRICS" "$METRICS.sorted" "$PACKAGES" "$PACKAGES.unsorted" "$GROUP_ROWS"
 
 # 每个 profile 块按语句数累计；count>0 表示该块全部语句已执行。
-awk -v module="$MODULE" -v metrics="$METRICS" -v groups="$GROUPS" -v packages_out="$PACKAGES.unsorted" '
+awk -v module="$MODULE" -v metrics="$METRICS" -v groups="$GROUP_ROWS" -v packages_out="$PACKAGES.unsorted" '
 function group_for(rel) {
 	if (rel ~ /^internal\/(httpx|routers|auth|mcp)(\/|$)/) return "http-auth-mcp"
 	if (rel ~ /^internal\/(store|ledger|sync|write|read)(\/|$)/) return "storage-sync-write"
@@ -118,6 +126,8 @@ END {
 	for (p in total) {
 		rel = p
 		sub("^" module "/", "", rel)
+		# tools/ 是仓库外的私有维护脚本，不进入公开覆盖率基线。
+		if (rel ~ /^tools(\/|$)/) continue
 		g = group_for(rel)
 		gtotal[g] += total[p]
 		gcovered[g] += covered[p]
@@ -137,9 +147,10 @@ END {
 }
 ' "$PROFILE"
 
-sort -t "$TAB" -k1,1 "$PACKAGES.unsorted" >"$PACKAGES"
+"$SORT" -t "$TAB" -k1,1 "$PACKAGES.unsorted" >"$PACKAGES"
 rm -f "$PACKAGES.unsorted"
-sort -t "$TAB" -k1,1 "$METRICS" -o "$METRICS"
+"$SORT" -t "$TAB" -k1,1 "$METRICS" >"$METRICS.sorted"
+mv -f "$METRICS.sorted" "$METRICS"
 
 printf '覆盖率摘要（Go 语句覆盖率）\n'
 printf 'profile：%s\n\n' "$PROFILE"
@@ -148,7 +159,7 @@ awk -F "$TAB" '$1 == "overall" { printf "%.2f%%\n", $2 }' "$METRICS"
 printf '\n'
 printf '关键路径分组\n'
 awk -F "$TAB" 'BEGIN { printf "%-24s %10s %17s\n", "分组", "覆盖率", "已覆盖/语句" }
-	{ printf "%-24s %9.2f%% %9d/%-8d\n", $1, $2, $3, $4 }' "$GROUPS"
+	{ printf "%-24s %9.2f%% %9d/%-8d\n", $1, $2, $3, $4 }' "$GROUP_ROWS"
 printf '\n按包（仅列出 profile 中的包）\n'
 awk -F "$TAB" 'BEGIN { printf "%-64s %10s %17s\n", "包", "覆盖率", "已覆盖/语句" }
 	{ printf "%-64s %9.2f%% %9d/%-8d\n", $1, $3, $4, $5 }' "$PACKAGES"

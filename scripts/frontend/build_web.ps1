@@ -171,6 +171,7 @@ try {
   if (Test-Path -LiteralPath $upstreamNotices -PathType Leaf) {
     Copy-Item -LiteralPath $upstreamNotices -Destination (Join-Path $OutputDir 'UPSTREAM-THIRD-PARTY-NOTICES.md') -Force
   }
+  Copy-Item -LiteralPath $PatchFile -Destination (Join-Path $OutputDir 'UPSTREAM-BUILD-PATCH.diff') -Force
   $upstreamRevision = ''
   $revisionOutput = & git -C $SourceDir rev-parse HEAD 2>$null
   if ($LASTEXITCODE -eq 0 -and $revisionOutput) { $upstreamRevision = ($revisionOutput | Out-String).Trim() }

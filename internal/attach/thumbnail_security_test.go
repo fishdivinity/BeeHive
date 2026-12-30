@@ -36,8 +36,8 @@ func decodeJPEGConfig(t *testing.T, data []byte) (int, int) {
 	return cfg.Width, cfg.Height
 }
 
-// TestThumbnailCacheHitDoesNotWaitForOtherRenders locks the render path with a
-// blocked miss for another file and asserts a cache hit still returns promptly.
+// TestThumbnailCacheHitDoesNotWaitForOtherRenders 用另一个文件阻塞
+// 未命中的渲染路径，并断言缓存命中仍能及时返回。
 func TestThumbnailCacheHitDoesNotWaitForOtherRenders(t *testing.T) {
 	e := newTestEnv(t, 1<<20)
 	ctx := context.Background()
@@ -55,7 +55,7 @@ func TestThumbnailCacheHitDoesNotWaitForOtherRenders(t *testing.T) {
 		t.Fatalf("prime thumbnail cache: %v", err)
 	}
 
-	// Hold every render slot. A cache hit must not need one.
+	// 占满所有渲染槽位。缓存命中不得需要槽位。
 	sem := e.svc.thumbs.sem
 	for range cap(sem) {
 		sem <- struct{}{}
@@ -121,8 +121,10 @@ func TestThumbnailSingleflightAndConcurrencyCap(t *testing.T) {
 	owner := e.user("owner")
 	ids := make([]string, 0, 5)
 	colors := []color.RGBA{
-		{R: 1, G: 2, B: 3, A: 255}, {R: 20, G: 30, B: 40, A: 255},
-		{R: 50, G: 60, B: 70, A: 255}, {R: 80, G: 90, B: 100, A: 255},
+		{R: 1, G: 2, B: 3, A: 255},
+		{R: 20, G: 30, B: 40, A: 255},
+		{R: 50, G: 60, B: 70, A: 255},
+		{R: 80, G: 90, B: 100, A: 255},
 		{R: 110, G: 120, B: 130, A: 255},
 	}
 	for i, c := range colors {
@@ -149,10 +151,10 @@ func TestThumbnailSingleflightAndConcurrencyCap(t *testing.T) {
 		current.Add(-1)
 		return out, err
 	}
-	// Parameterize the global render cap for this test.
+	// 为本测试调整全局渲染上限。
 	e.svc.thumbs.sem = make(chan struct{}, 2)
 
-	// Same cache key: all callers share one render and identical bytes.
+	// 相同缓存 key：所有调用方共享一次渲染与相同字节。
 	var wg sync.WaitGroup
 	results := make([][]byte, 6)
 	errs := make([]error, 6)
@@ -178,7 +180,7 @@ func TestThumbnailSingleflightAndConcurrencyCap(t *testing.T) {
 		t.Fatalf("thumbnail size = %dx%d, want 640x498", w, h)
 	}
 
-	// Distinct keys: concurrency is capped by the global semaphore.
+	// 不同 key：并发受全局信号量限制。
 	calls.Store(0)
 	maxSeen.Store(0)
 	current.Store(0)
@@ -204,8 +206,8 @@ func TestThumbnailSingleflightAndConcurrencyCap(t *testing.T) {
 	}
 }
 
-// solidImage is a zero-storage image.Image used to exercise large dimensions
-// without allocating a large decoded frame.
+// solidImage 是不占存储的 image.Image，用于覆盖大尺寸场景，
+// 而无需分配大的解码帧。
 type solidImage struct {
 	width, height int
 	c             color.RGBA
@@ -228,8 +230,8 @@ func TestRenderThumbnailImage64MPDimensions(t *testing.T) {
 }
 
 func TestThumbnailRejectsSourceAbovePixelBudget(t *testing.T) {
-	// 20.25 MP: above the default 20 MP cap, but still decodable when a test
-	// raises the limit and proves the rejection happened at the header stage.
+	// 20.25 MP：超过默认的 20 MP 上限，但测试一旦提高上限
+	// 仍可解码，从而证明拒绝发生在文件头阶段。
 	source := makeSolidPNG(t, 4500, 4500, color.RGBA{R: 5, G: 6, B: 7, A: 255})
 	if _, err := renderThumbnailJPEG(source); !errors.Is(err, ErrCannotPreview) {
 		t.Fatalf("default limit error = %v, want ErrCannotPreview", err)
@@ -242,14 +244,14 @@ func TestThumbnailRejectsSourceAbovePixelBudget(t *testing.T) {
 	if w != 640 || h != 640 {
 		t.Fatalf("raised limit thumbnail = %dx%d, want 640x640", w, h)
 	}
-	// A header-only JPEG with huge dimensions is rejected before decoding.
+	// 仅有文件头却尺寸巨大的 JPEG 会在解码前被拒绝。
 	if _, err := renderThumbnailJPEG([]byte("not an image")); !errors.Is(err, ErrCannotPreview) {
 		t.Fatalf("invalid image error = %v", err)
 	}
 }
 
 func TestRenderThumbnailImageOrientationDimensions(t *testing.T) {
-	// 1200x800 rotated by EXIF 6 becomes 800x1200, then fits into 427x640.
+	// 1200x800 经 EXIF 6 旋转后为 800x1200，再缩放至 427x640。
 	src := solidImage{width: 1200, height: 800, c: color.RGBA{R: 1, G: 2, B: 3, A: 255}}
 	out, err := renderThumbnailImage(src, 6)
 	if err != nil {
@@ -259,7 +261,7 @@ func TestRenderThumbnailImageOrientationDimensions(t *testing.T) {
 	if w != 427 || h != 640 {
 		t.Fatalf("oriented thumbnail = %dx%d, want 427x640", w, h)
 	}
-	// Re-encoding through the normal JPEG path keeps the same dimensions.
+	// 走正常 JPEG 路径重新编码后尺寸保持不变。
 	var jpg bytes.Buffer
 	if err := jpeg.Encode(&jpg, src, &jpeg.Options{Quality: 80}); err != nil {
 		t.Fatal(err)

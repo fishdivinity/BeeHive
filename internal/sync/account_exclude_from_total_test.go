@@ -67,20 +67,20 @@ func TestSyncPushAccountExcludeFromTotalMerge(t *testing.T) {
 		t.Fatalf("initial exclude_from_total = %d, want 1", exclude)
 	}
 
-	// Old client partial update omits excludeFromTotal: keep true.
+	// 旧客户端部分更新省略 excludeFromTotal：保持 true。
 	pushAccountChange(t, env, "acc-ex", map[string]any{"syncId": "acc-ex", "name": "个税改名"}, base.Add(time.Second))
 	exclude, name := accountExclusionRow(t, env, "acc-ex")
 	if exclude != 1 || name != "个税改名" {
 		t.Fatalf("partial update = exclude:%d name:%q, want 1 / 个税改名", exclude, name)
 	}
 
-	// Explicit false overrides.
+	// 显式 false 会覆盖。
 	pushAccountChange(t, env, "acc-ex", map[string]any{"syncId": "acc-ex", "excludeFromTotal": false}, base.Add(2*time.Second))
 	if exclude, _ := accountExclusionRow(t, env, "acc-ex"); exclude != 0 {
 		t.Fatalf("explicit false exclude_from_total = %d, want 0", exclude)
 	}
 
-	// New account omitting the key defaults to false.
+	// 新账户省略该键时默认为 false。
 	pushAccountChange(t, env, "acc-default", map[string]any{
 		"syncId": "acc-default", "name": "现金", "type": "cash", "currency": "CNY",
 	}, base.Add(3*time.Second))
@@ -88,7 +88,7 @@ func TestSyncPushAccountExcludeFromTotalMerge(t *testing.T) {
 		t.Fatalf("new account exclude_from_total = %d, want 0", exclude)
 	}
 
-	// Pull passes new types and the flag through unchanged.
+	// Pull 原样透传新类型与该标志。
 	pushAccountChange(t, env, "acc-deposit", map[string]any{
 		"syncId": "acc-deposit", "name": "三年定存", "type": "deposit", "currency": "CNY",
 		"initialBalance": 50000.0, "excludeFromTotal": true,
@@ -159,17 +159,17 @@ func TestFullSnapshotMasksNonOwnerInitialBalanceWithoutPoisoningCache(t *testing
 		}
 	}
 
-	// Order 1: cold cache, editor first, then owner hits the same cache entry.
+	// 顺序 1：冷缓存，先 editor，再 owner 命中同一条缓存。
 	assertEditor(fullAccountsBySyncID(t, env, "u2"))
 	assertOwner(fullAccountsBySyncID(t, env, "u1"))
 
-	// Order 2: clear cache; owner first, editor second, owner third.
+	// 顺序 2：清空缓存；先 owner，再 editor，最后 owner。
 	env.engine.snapshotCache.clear()
 	assertOwner(fullAccountsBySyncID(t, env, "u1"))
 	assertEditor(fullAccountsBySyncID(t, env, "u2"))
 	assertOwner(fullAccountsBySyncID(t, env, "u1"))
 
-	// The cached raw content must still carry the owner's initial balances.
+	// 缓存中的原始内容仍必须带上 owner 的初始余额。
 	accounts := fullAccountsBySyncID(t, env, "u1")
 	if accounts["acc-secret"]["excludeFromTotal"] != true {
 		t.Fatalf("owner full lost excludeFromTotal: %v", accounts["acc-secret"])

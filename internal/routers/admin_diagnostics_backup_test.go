@@ -2,6 +2,7 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -43,9 +44,10 @@ func TestAdminLogsAndDiagnosticsBoundaries(t *testing.T) {
 		requireOK(t, status, body, raw, "logs source boundary "+q)
 		got := len(body["items"].([]any))
 		want := 4 // 纯空白 token 被过滤后 sources=nil（不过滤），与上游 `if s.strip()] or None` 一致
-		if q == "source=src.routers.admin,%20" {
+		switch q {
+		case "source=src.routers.admin,%20":
 			want = 1
-		} else if q == "source=%E4%B8%AD%E6%96%87" {
+		case "source=%E4%B8%AD%E6%96%87":
 			want = 0
 		}
 		if got != want {
@@ -325,7 +327,7 @@ func TestAdminDebugSnapshotExtended(t *testing.T) {
 	}
 	// raw_preview 500 字符截断（中文按 rune/码点，不切坏 UTF-8）。
 	insertLedger("l-long", "EXT-LONG")
-	longSource := strings.Repeat("中文长文本", 180) // 900 runes
+	longSource := strings.Repeat("中文长文本", 180) // 900 个 rune
 	insertSnapshot("l-long", "{}", map[string]any{"source": longSource})
 	status, body, raw := env.send(adminTok, http.MethodGet, "/api/v1/admin/debug/snapshot/EXT-LONG", nil)
 	requireOK(t, status, body, raw, "debug raw preview long")
@@ -464,7 +466,7 @@ func TestAdminBackupBoundariesAndOwnerRestore(t *testing.T) {
 		t.Fatal("restore did not append exactly one change")
 	}
 	var deviceStored sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT updated_by_device_id FROM change_log WHERE ledger_id='l-admin-member'
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT updated_by_device_id FROM change_log WHERE ledger_id='l-admin-member'
 		AND entity_type='ledger_snapshot' ORDER BY seq DESC LIMIT 1`).Scan(&deviceStored); err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +475,7 @@ func TestAdminBackupBoundariesAndOwnerRestore(t *testing.T) {
 		t.Fatalf("missing device_id stored %q, want NULL", deviceStored.String)
 	}
 	var actorStored sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT updated_by_user_id FROM change_log WHERE ledger_id='l-admin-member'
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT updated_by_user_id FROM change_log WHERE ledger_id='l-admin-member'
 		AND entity_type='ledger_snapshot' ORDER BY seq DESC LIMIT 1`).Scan(&actorStored); err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +483,7 @@ func TestAdminBackupBoundariesAndOwnerRestore(t *testing.T) {
 		t.Fatalf("restore updated_by_user_id = %v, want acting user", actorStored)
 	}
 	actorID := actorStored.String
-	if err := env.store.DB().QueryRow(`SELECT updated_by_user_id FROM change_log WHERE ledger_id='l-admin-member'
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT updated_by_user_id FROM change_log WHERE ledger_id='l-admin-member'
 		AND entity_type='ledger_snapshot' ORDER BY seq DESC LIMIT 1`).Scan(&actorStored); err != nil || actorStored.String != actorID {
 		t.Fatalf("actor not stable: %v %v", actorStored, err)
 	}
@@ -499,7 +501,7 @@ func TestAdminBackupBoundariesAndOwnerRestore(t *testing.T) {
 	if status != http.StatusOK || restored["restored"] != true {
 		t.Fatalf("owner restore device null = %d %s", status, raw)
 	}
-	if err := env.store.DB().QueryRow(`SELECT updated_by_device_id FROM change_log WHERE ledger_id='l-admin-member'
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT updated_by_device_id FROM change_log WHERE ledger_id='l-admin-member'
 		AND entity_type='ledger_snapshot' ORDER BY seq DESC LIMIT 1`).Scan(&deviceStored); err != nil || deviceStored.Valid {
 		t.Fatalf("null device_id stored %v err=%v", deviceStored, err)
 	}
@@ -509,7 +511,7 @@ func TestAdminBackupBoundariesAndOwnerRestore(t *testing.T) {
 	if status != http.StatusOK || restored["restored"] != true {
 		t.Fatalf("owner restore device string = %d %s", status, raw)
 	}
-	if err := env.store.DB().QueryRow(`SELECT updated_by_device_id FROM change_log WHERE ledger_id='l-admin-member'
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT updated_by_device_id FROM change_log WHERE ledger_id='l-admin-member'
 		AND entity_type='ledger_snapshot' ORDER BY seq DESC LIMIT 1`).Scan(&deviceStored); err != nil || !deviceStored.Valid || deviceStored.String != "dev-restore-1" {
 		t.Fatalf("string device_id stored %v err=%v", deviceStored, err)
 	}

@@ -40,9 +40,9 @@ func execDBStmts(t *testing.T, dbPath string, stmts ...string) {
 	if err != nil {
 		t.Fatalf("open %s: %v", dbPath, err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	for _, stmt := range stmts {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 			t.Fatalf("exec %q: %v", stmt, err)
 		}
 	}
@@ -178,7 +178,7 @@ func TestReverseSchemaIndexesMatchFixtureAndEnforceUnique(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pyDB.Close()
+	defer func() { _ = pyDB.Close() }()
 	actualSnap, err := loadSchemaSnapshot(ctx, pyDB)
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestReverseSchemaIndexesMatchFixtureAndEnforceUnique(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	dups := []struct {
 		name string
 		stmt string
@@ -207,7 +207,7 @@ func TestReverseSchemaIndexesMatchFixtureAndEnforceUnique(t *testing.T) {
 			SELECT 99,user_id,display_name,avatar_file_id,avatar_version,income_is_red,theme_primary_color,appearance_json,ai_config_json,primary_currency,updated_at FROM user_profiles WHERE user_id='u1'`},
 	}
 	for _, tc := range dups {
-		if _, err := db.Exec(tc.stmt); err == nil {
+		if _, err := db.ExecContext(context.Background(), tc.stmt); err == nil {
 			t.Fatalf("duplicate %s insert unexpectedly succeeded", tc.name)
 		} else if !strings.Contains(strings.ToLower(err.Error()), "unique") {
 			t.Fatalf("duplicate %s failed without UNIQUE error: %v", tc.name, err)
@@ -375,8 +375,10 @@ func TestVerifyRejectsTrailingJSONGarbage(t *testing.T) {
 		t.Run("copy_fail_closed_"+tc.name, func(t *testing.T) {
 			badSrc := tamperedCopy(t, fixturePath(t), tc.stmt)
 			to := filepath.Join(t.TempDir(), "go.db")
-			res, err := Run(ctx, Options{From: badSrc, To: to, Verify: true,
-				AttachmentDir: assetsDir, BackupDir: backupsDir, BackupOut: filepath.Join(t.TempDir(), "bak.db")})
+			res, err := Run(ctx, Options{
+				From: badSrc, To: to, Verify: true,
+				AttachmentDir: assetsDir, BackupDir: backupsDir, BackupOut: filepath.Join(t.TempDir(), "bak.db"),
+			})
 			if err == nil || res == nil || res.OK {
 				t.Fatalf("invalid source JSON should fail copy: err=%v res=%+v", err, res)
 			}
@@ -694,8 +696,10 @@ func TestSampleAndUncheckedConsistencyForwardReverse(t *testing.T) {
 	}
 	// 正向：显式 allow-unchecked + sample 成功且表被抽样标记。
 	to := filepath.Join(t.TempDir(), "go.db")
-	res, err = Run(ctx, Options{From: srcPath, To: to, Verify: true, Sample: 2, AllowUncheckedAssets: true,
-		AttachmentDir: assetsDir, BackupDir: backupsDir})
+	res, err = Run(ctx, Options{
+		From: srcPath, To: to, Verify: true, Sample: 2, AllowUncheckedAssets: true,
+		AttachmentDir: assetsDir, BackupDir: backupsDir,
+	})
 	if err != nil || res == nil || !res.OK || res.Verify == nil || !res.Verify.OK {
 		t.Fatalf("forward sample+allow: err=%v res=%+v", err, res)
 	}
@@ -713,8 +717,10 @@ func TestSampleAndUncheckedConsistencyForwardReverse(t *testing.T) {
 		t.Fatalf("reverse sample verify without dirs should fail closed: err=%v res=%+v", err, r)
 	}
 	revOK := filepath.Join(t.TempDir(), "rev-ok.db")
-	r, err := RunReverse(ctx, ReverseOptions{From: to, To: revOK, Verify: true, Sample: 2, AllowUncheckedAssets: true,
-		AttachmentDir: assetsDir, BackupDir: backupsDir})
+	r, err := RunReverse(ctx, ReverseOptions{
+		From: to, To: revOK, Verify: true, Sample: 2, AllowUncheckedAssets: true,
+		AttachmentDir: assetsDir, BackupDir: backupsDir,
+	})
 	if err != nil || r == nil || !r.OK || r.Verify == nil || !r.Verify.OK {
 		t.Fatalf("reverse sample+allow: err=%v res=%+v", err, r)
 	}
@@ -733,8 +739,8 @@ func TestFixtureAuthVectorAndAssetSamples(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
-		return db.QueryRow(`SELECT password_hash FROM users WHERE id='u1'`).Scan(&hash)
+		defer func() { _ = db.Close() }()
+		return db.QueryRowContext(context.Background(), `SELECT password_hash FROM users WHERE id='u1'`).Scan(&hash)
 	}(); err != nil {
 		t.Fatal(err)
 	}

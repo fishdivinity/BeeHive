@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 )
@@ -40,7 +41,7 @@ func auditErrorMessage(err error) string {
 	}
 	kind := "Error"
 	message := err.Error()
-	if typed, ok := err.(*ToolError); ok {
+	if typed, ok := errors.AsType[*ToolError](err); ok {
 		kind = typed.Kind
 		message = typed.Message
 	}

@@ -34,10 +34,10 @@ func newBackupLimitEnv(t *testing.T, maxBytes int64) (*adminTestEnv, string, str
 	return env, adminTok, "EXT-LIMIT"
 }
 
-// TestAIParseTxImageOversizeRejectedByUploadBudget verifies the AI image
-// endpoint rejects a file larger than 5MiB from its multipart header/size
-// before passing it to the vision pipeline, keeping the existing error code
-// and detail.
+// TestAIParseTxImageOversizeRejectedByUploadBudget 验证 AI 图片
+// 端点会依据 multipart 请求头/大小拒绝大于 5MiB 的文件，
+// 且发生在交给视觉处理管线之前，同时保留现有的错误码
+// 与 detail。
 func TestAIParseTxImageOversizeRejectedByUploadBudget(t *testing.T) {
 	env := newAITestEnv(t, aiTestEnvOptions{emptyIndex: true})
 	tok, _ := env.register("ai-oversize@example.com", "web")
@@ -53,10 +53,10 @@ func TestAIParseTxImageOversizeRejectedByUploadBudget(t *testing.T) {
 	}
 }
 
-// TestBackupSnapshotUploadRejectsOversizedBodyBeforeParse verifies that the
-// request body budget is enforced before JSON decoding: a body larger than the
-// backup upload limit (plus wrapper slack) is rejected with the upload 413 even
-// when it is not valid JSON. A parse-first handler would return 422 instead.
+// TestBackupSnapshotUploadRejectsOversizedBodyBeforeParse 验证请求体
+// 预算在 JSON 解码之前执行：大于备份上传上限（加包装余量）的
+// 请求体即使不是合法 JSON，也会以上传 413 被拒绝。
+// 先解析的处理器则会返回 422。
 func TestBackupSnapshotUploadRejectsOversizedBodyBeforeParse(t *testing.T) {
 	const limit = 512
 	env, tok, _ := newBackupLimitEnv(t, limit)
@@ -81,15 +81,15 @@ func TestBackupSnapshotUploadRejectsOversizedBodyBeforeParse(t *testing.T) {
 	}
 }
 
-// rawAdminBodyHeadRequest sends only headers with a large Content-Length so the
-// route-level guard rejects before the body is read or parsed.
+// rawAdminBodyHeadRequest 只发送带较大 Content-Length 的请求头，
+// 好让路由级守卫在读取或解析请求体之前拒绝。
 func rawAdminBodyHeadRequest(t *testing.T, addr, path, token, contentType string, contentLength int64) (int, []byte) {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	head := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n",
 		path, addr, token, contentType, contentLength)
@@ -111,9 +111,9 @@ func rawAdminBodyHeadRequest(t *testing.T, addr, path, token, contentType string
 	return status, []byte(body)
 }
 
-// TestBackupSnapshotUploadConcurrencyBudget verifies the single process-wide
-// snapshot upload slot: while it is held, another upload is rejected with 429
-// before decoding and without creating rows; once released, uploads succeed.
+// TestBackupSnapshotUploadConcurrencyBudget 验证进程级唯一的上传
+// 快照名额：名额被占用时，另一次上传会在解码前以 429 被拒绝，
+// 且不创建记录；名额释放后，上传成功。
 func TestBackupSnapshotUploadConcurrencyBudget(t *testing.T) {
 	env, tok, ledger := newBackupLimitEnv(t, 1<<20)
 	if cap(backupSnapshotUploadSem) != 1 {
@@ -149,7 +149,7 @@ func TestBackupSnapshotUploadConcurrencyBudget(t *testing.T) {
 	if n := env.scalarInt(`SELECT COUNT(*) FROM backup_snapshots`); n != 1 {
 		t.Fatalf("successful upload created %d snapshots, want 1", n)
 	}
-	// The slot is released after a successful upload.
+	// 上传成功后名额会释放。
 	status, _, raw = env.send(tok, http.MethodPost, "/api/v1/admin/backups/upload-snapshot", body)
 	if status != http.StatusOK {
 		t.Fatalf("second upload after release = %d %s", status, raw)
@@ -159,8 +159,8 @@ func TestBackupSnapshotUploadConcurrencyBudget(t *testing.T) {
 	}
 }
 
-// TestUploadDBOversizeStillReturnsUploadTooLarge keeps the multipart backup DB
-// endpoint's existing 413 envelope while it switches to bounded reading.
+// TestUploadDBOversizeStillReturnsUploadTooLarge 保证 multipart 备份
+// 数据库端点改用有界读取后，仍返回原有的 413 错误响应。
 func TestUploadDBOversizeStillReturnsUploadTooLarge(t *testing.T) {
 	const limit = 512
 	env, tok, ledger := newBackupLimitEnv(t, limit)
@@ -229,11 +229,11 @@ func TestUploadDBBodyBudgetIndependentOfAttachmentLimit(t *testing.T) {
 
 func rawChunkedOversizeRequest(t *testing.T, addr, path, token, contentType string, chunkSize int) (int, []byte) {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	// 服务端在越界时立即写 413 并关闭连接；并发读响应，避免未读请求体触发
 	// RST 时把未取走的 413 响应一并丢掉。

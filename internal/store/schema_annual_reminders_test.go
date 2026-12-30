@@ -75,7 +75,7 @@ func TestAnnualRemindersUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	seen := 0
 	for rows.Next() {
 		var name string

@@ -157,6 +157,7 @@ cp -f -- "$UPSTREAM_ROOT/LICENSE" "$OUTPUT_DIR/UPSTREAM-LICENSE"
 if [ -f "$UPSTREAM_ROOT/THIRD-PARTY-NOTICES.md" ]; then
   cp -f -- "$UPSTREAM_ROOT/THIRD-PARTY-NOTICES.md" "$OUTPUT_DIR/UPSTREAM-THIRD-PARTY-NOTICES.md"
 fi
+cp -f -- "$PATCH_FILE" "$OUTPUT_DIR/UPSTREAM-BUILD-PATCH.diff"
 UPSTREAM_REVISION="$(git -C "$SOURCE_DIR" rev-parse HEAD 2>/dev/null || true)"
 cat > "$OUTPUT_DIR/UPSTREAM-REVISION.txt" <<EOF
 upstream_repository=https://github.com/TNT-Likely/BeeCount-Cloud

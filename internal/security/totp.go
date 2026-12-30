@@ -15,22 +15,24 @@ import (
 )
 
 const (
+	// TOTPDigits 是 TOTP 验证码位数。
 	TOTPDigits = 6
+	// TOTPPeriod 是 TOTP 时间步长（秒）。
 	TOTPPeriod = 30
-	// TOTPValidWindow is pyotp's valid_window=1: accept one 30-second step
-	// before and after the current one.
+	// TOTPValidWindow 对应 pyotp 的 valid_window=1：接受当前
+	// 30 秒步长前后各一个步长。
 	TOTPValidWindow = 1
-	// DefaultTOTPIssuer is settings.totp_issuer_name's upstream default.
+	// DefaultTOTPIssuer 是 settings.totp_issuer_name 的上游默认值。
 	DefaultTOTPIssuer = "BeeCount"
 )
 
 var totpBase32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// GenerateTOTPSecret returns a 32-character base32 secret (160 bits), matching
-// pyotp.random_base32()'s default alphabet and length.
+// GenerateTOTPSecret 返回 32 个字符的 base32 密钥（160 位），
+// 与 pyotp.random_base32() 的默认字母表和长度一致。
 func GenerateTOTPSecret() (string, error) {
-	// 20 random bytes encode to exactly 32 unpadded base32 characters. Drawing
-	// directly from crypto/rand avoids pyotp's historical generic random source.
+	// 20 个随机字节恰好编码为 32 个无填充 base32 字符。直接从
+	// crypto/rand 取材，避免 pyotp 历史上的通用随机源。
 	raw := make([]byte, 20)
 	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
 		return "", err
@@ -42,8 +44,8 @@ func decodeTOTPSecret(secret string) ([]byte, error) {
 	if secret == "" {
 		return nil, errors.New("security: empty TOTP secret")
 	}
-	// Python's base64.b32decode(casefold=True) accepts lowercase and missing
-	// padding. Re-add padding only for Go's standard decoder.
+	// Python 的 base64.b32decode(casefold=True) 接受小写和缺失填充。
+	// 仅为 Go 标准解码器补回填充。
 	upper := strings.ToUpper(secret)
 	if rem := len(upper) % 8; rem != 0 {
 		upper += strings.Repeat("=", 8-rem)
@@ -62,12 +64,12 @@ func totpCode(key []byte, counter uint64) string {
 	return fmt.Sprintf("%0*d", TOTPDigits, value%1_000_000)
 }
 
-// GenerateTOTPCode generates the current 6-digit TOTP code.
+// GenerateTOTPCode 生成当前 6 位 TOTP 验证码。
 func GenerateTOTPCode(secret string) (string, error) {
 	return GenerateTOTPCodeAt(secret, time.Now())
 }
 
-// GenerateTOTPCodeAt generates the 6-digit TOTP code at a specific instant.
+// GenerateTOTPCodeAt 生成指定时刻的 6 位 TOTP 验证码。
 func GenerateTOTPCodeAt(secret string, at time.Time) (string, error) {
 	key, err := decodeTOTPSecret(secret)
 	if err != nil {
@@ -80,20 +82,20 @@ func GenerateTOTPCodeAt(secret string, at time.Time) (string, error) {
 	return totpCode(key, uint64(unix/TOTPPeriod)), nil
 }
 
-// VerifyTOTPCode verifies a 6-digit code at the current time.
+// VerifyTOTPCode 校验当前时间的 6 位验证码。
 func VerifyTOTPCode(secret, code string) bool {
 	return VerifyTOTPCodeAt(secret, code, time.Now())
 }
 
-// VerifyTOTPCodeAt verifies a 6-digit code over the current step and its ±1
-// neighbours. Every candidate is compared with subtle.ConstantTimeCompare, and
-// all three windows are evaluated instead of returning early on a window hit.
+// VerifyTOTPCodeAt 在当前步长及其 ±1 相邻步长上校验 6 位验证码。
+// 每个候选值都用 subtle.ConstantTimeCompare 比较，并且三个窗口
+// 全部求值，而不是命中一个窗口就提前返回。
 func VerifyTOTPCodeAt(secret, code string, at time.Time) bool {
 	if secret == "" || code == "" {
 		return false
 	}
-	// Mirror upstream verify_totp_code: strip outer whitespace, remove ASCII
-	// spaces, then require exactly six ASCII digits.
+	// 镜像上游 verify_totp_code：去掉首尾空白、移除 ASCII 空格，
+	// 然后要求恰好六位 ASCII 数字。
 	cleaned := strings.ReplaceAll(strings.TrimSpace(code), " ", "")
 	if len(cleaned) != TOTPDigits {
 		return false
@@ -124,9 +126,9 @@ func VerifyTOTPCodeAt(secret, code string, at time.Time) bool {
 	return matched == 1
 }
 
-// pythonQuote mirrors urllib.parse.quote(s, safe=safe): RFC 3986 unreserved
-// bytes stay literal, safe adds caller-allowed punctuation, everything else
-// (including UTF-8 bytes) becomes uppercase %XX.
+// pythonQuote 镜像 urllib.parse.quote(s, safe=safe)：RFC 3986 非保留
+// 字节保持原样，safe 增加调用方允许的标点，其余字节
+// （包括 UTF-8 字节）变为大写 %XX。
 func pythonQuote(s, safe string) string {
 	const hexDigits = "0123456789ABCDEF"
 	var b strings.Builder
@@ -145,9 +147,9 @@ func pythonQuote(s, safe string) string {
 	return b.String()
 }
 
-// BuildOTPAuthURI builds the provisioning URI exactly as upstream's
-// build_otpauth_uri does. An empty issuer falls back to BeeCount; an empty or
-// whitespace-only imageURL omits the image parameter.
+// BuildOTPAuthURI 完全按上游 build_otpauth_uri 的方式生成配置 URI。
+// issuer 为空时回退到 BeeCount；imageURL 为空或仅含空白时
+// 省略 image 参数。
 func BuildOTPAuthURI(secret, accountLabel, issuer, imageURL string) string {
 	issuerName := issuer
 	if issuerName == "" {

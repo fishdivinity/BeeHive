@@ -23,6 +23,7 @@ var ErrBlocked = errors.New("target address is not allowed by network policy")
 
 const maxAllowRules = 256
 
+// Policy 是允许访问的主机、IP 与 CIDR 规则集合；零值策略不额外放行任何目标。
 type Policy struct {
 	hostRules []hostRule
 	ipRules   []ipRule
@@ -170,6 +171,7 @@ type guardedTransport struct {
 	policy *Policy
 }
 
+// RoundTrip 在发出请求前校验目标 URL 是否被网络策略允许。
 func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.policy == nil {
 		t.policy = &Policy{}

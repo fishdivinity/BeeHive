@@ -42,12 +42,18 @@ const (
 )
 
 var (
-	ErrInvalidDevice    = errors.New("Invalid device")
-	ErrInvalidRequest   = errors.New("invalid sync request")
-	ErrUnknownEntity    = errors.New("unknown entity type")
+	// ErrInvalidDevice 表示设备标识缺失、未知或与已有记录不匹配。
+	ErrInvalidDevice = errors.New("Invalid device") //nolint:staticcheck // 错误文案与上游/契约保持一致
+	// ErrInvalidRequest 表示同步请求体缺少必填字段或结构非法。
+	ErrInvalidRequest = errors.New("invalid sync request")
+	// ErrUnknownEntity 表示同步变更携带了未注册的实体类型。
+	ErrUnknownEntity = errors.New("unknown entity type")
+	// ErrMalformedPayload 表示实体载荷无法解码或缺少必要字段。
 	ErrMalformedPayload = payload.ErrMalformed
-	ErrInvalidLimit     = errors.New("invalid pull limit")
-	ErrDeviceConflict   = errors.New("Supply only one device identifier")
+	// ErrInvalidLimit 表示 pull 的 limit 超出允许范围。
+	ErrInvalidLimit = errors.New("invalid pull limit")
+	// ErrDeviceConflict 表示 pull 同时提供了互斥的设备标识。
+	ErrDeviceConflict = errors.New("Supply only one device identifier") //nolint:staticcheck // 错误文案与上游/契约保持一致
 )
 
 // PushRequest 对应 POST /sync/push 的请求体。scope 字段故意不接收：分流只看 entity_type。

@@ -284,7 +284,7 @@ func TestAdminLogsRealSlogRingPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestAdminLogsRealSlogRingPipeline(t *testing.T) {
 	if err != nil || user == nil {
 		t.Fatal("missing registered user")
 	}
-	if _, err := st.DB().Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, user.ID); err != nil {
+	if _, err := st.DB().ExecContext(context.Background(), `UPDATE users SET is_admin = 1 WHERE id = ?`, user.ID); err != nil {
 		t.Fatal(err)
 	}
 	// 业务写一个 admin 日志（Info），以及一条无 attr 的 root 日志。

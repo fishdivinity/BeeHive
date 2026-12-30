@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ func TestBuildUsesConfigTransportOverrides(t *testing.T) {
 	t.Setenv("HTTP_DEFAULT_BODY_LIMIT_BYTES", "3145728")
 	t.Setenv("HTTP_AUTH_BODY_LIMIT_BYTES", "131072")
 
-	// Empty Config fields fall back to the HTTP_* environment.
+	// Config 字段为空时回退到 HTTP_* 环境变量。
 	fallback := transportConfigFor(&config.Config{})
 	if fallback.DefaultBodyLimit != 3145728 || fallback.AuthBodyLimit != 131072 {
 		t.Fatalf("env body limit fallback = %d/%d", fallback.DefaultBodyLimit, fallback.AuthBodyLimit)
@@ -80,8 +81,8 @@ func TestBuildUsesConfigTransportOverrides(t *testing.T) {
 		t.Fatalf("stream write timeout = %v, want 35s", got)
 	}
 
-	// Header count from Config (55): 60 custom headers are rejected with 431.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
+	// 请求头数量取自 Config（55）：60 个自定义请求头会以 431 被拒绝。
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/version", nil)
 	for i := range 60 {
 		req.Header.Set("X-Cfg-Limit-"+strconv.Itoa(i), "1")
 	}

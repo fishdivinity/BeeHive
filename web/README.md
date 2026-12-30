@@ -1,6 +1,6 @@
 # Web 控制台静态产物
 
-`web/dist/` 是供 Go 服务 `WEB_STATIC_DIR` 托管的本机试跑构建物。`.gitignore` 的 `/web/dist/` 使其不进版本库；产物来自只读上游 `third_party/BeeCount-Cloud/frontend`，不是上游源码目录。
+`web/dist/` 是供 Go 服务 `WEB_STATIC_DIR` 托管的本机试跑构建物。`.gitignore` 的 `/web/dist/` 使其不进版本库；产物来自只读上游 `third_party/BeeCount-Cloud/frontend`，不是上游源码目录。Docker 镜像不依赖本机 `web/dist`：`Dockerfile` 的 `frontend-builder` 阶段在构建时拉取固定上游 commit、应用补丁、构建并复制到 `/app/static`（含 `UPSTREAM-*` 许可/来源文件）。
 
 ## 上游源码与许可
 
@@ -45,7 +45,7 @@ Go 侧 `internal/routers/spa.go` 使用显式 `staticContentTypes` 表（`.svg �
 
 | 文件 | 改动 |
 |---|---|
-| `apps/web/src/components/AgplSourceLink.tsx`（新增） | 页脚组件：BeeHive 的 AGPL §13 源码入口，链接 `https://github.com/fishdivinity/BeeHive`，可见文字 `BeeHive 源码 / Source Code`，标注 `BeeHive · AGPL-3.0`，根节点带 `data-beehive-agpl-source="true"` |
+| `apps/web/src/components/AgplSourceLink.tsx`（新增） | 页脚组件：同时链接 BeeHive 源码（`https://github.com/fishdivinity/BeeHive`）与上游固定 commit 的 `frontend/` 源码（`TNT-Likely/BeeCount-Cloud` `3576a9f…`），可见文字分别标注 BeeHive 源码与上游 Web 源码，根节点带 `data-beehive-agpl-source="true"` |
 | `apps/web/src/layout/AppLayout.tsx` | 在 `<main>` 后渲染页脚（移动端 `pb-24` 避开底部导航） |
 | `apps/web/src/pages/LoginPage.tsx` | 登录页改为纵向 flex，底部渲染同一页脚 |
 
@@ -53,8 +53,8 @@ Go 侧 `internal/routers/spa.go` 使用显式 `staticContentTypes` 表（`.svg �
 
 ## 已知限制
 
-- 上游界面仍是 BeeCount Cloud 的品牌、文案与功能；补丁只增加 BeeHive 的 AGPL 源码入口页脚，不改变上游许可。
+- 上游界面仍是 BeeCount Cloud 的品牌、文案与功能；补丁只增加 BeeHive 与上游的 AGPL 源码入口页脚，不改变上游许可或商标归属。
 - 未做登录后的浏览器验证：已验证的是无头 Chrome 渲染 `/login`（1360×900 截图页脚可见）与 `/app/overview` 未登录跳转到 `/login`；`AppLayout` 的登录态页脚由源码、构建产物和 CSS 类核对。
 - 大小写敏感文件系统上的预检、Linux 部署与真实浏览器视觉检查（移动端/各页面页脚位置）尚未进行。
-- 页脚链接 `https://github.com/fishdivinity/BeeHive` 目前只保证写入产物；不声明该 GitHub 仓库当前已公开或链接可达，发布前需公开并匿名复测 200。
-- 当前产物仍使用上游界面与品牌文案；上游许可与来源独立记录在 `UPSTREAM-*` 文件中，不能视为自有前端。
+- 页脚链接 `https://github.com/fishdivinity/BeeHive` 与上游固定 commit 链接目前只保证写入产物；不声明目标当前已公开或匿名可达，发布前需复测 200。
+- 当前产物仍使用上游界面与品牌文案；上游许可、第三方声明、修订与构建补丁独立记录在 `UPSTREAM-*` / `UPSTREAM-BUILD-PATCH.diff` 文件中，不能视为自有前端。AGPL 源码义务的最终合规性（尤其修改后前端的对应源码提供方式）需在发布前确认。

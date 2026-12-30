@@ -37,10 +37,10 @@ type GCCollector struct {
 func newGCCollector(storageRoot ...string) *GCCollector {
 	root := ""
 	if len(storageRoot) > 0 {
-		// Passing a root slot (even an empty configured value) opts into
-		// containment checks. Empty resolves to the same default root used by
-		// attachment storage, while omitting the slot keeps the legacy unrooted
-		// behavior used only by low-level unit tests.
+		// 传入根参数（即使配置值为空）即启用包含性检查。
+		// 空值会解析为附件存储使用的同一默认根；
+		// 不传该参数则保留旧的无根行为，
+		// 仅供低层单元测试使用。
 		candidate := ""
 		for _, value := range storageRoot {
 			if strings.TrimSpace(value) != "" {
@@ -180,8 +180,8 @@ func (c *GCCollector) unlinkFiles(logger *slog.Logger, paths []string) {
 			}
 			target = resolved
 		} else {
-			// Unrooted mode is a low-level test compatibility path; it still must
-			// not follow a final symlink or remove a non-regular file.
+			// 无根模式是低层测试的兼容路径；它仍然不得
+			// 跟随末级符号链接或删除非普通文件。
 			info, err := os.Lstat(p)
 			if err != nil {
 				if !errors.Is(err, os.ErrNotExist) {
@@ -374,14 +374,6 @@ func isAttachmentEntry(raw any) bool {
 	default:
 		return false
 	}
-}
-
-// nilIfEmptyString 让可选字符串列与 NULL 对齐。
-func nilIfEmptyString(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }
 
 // attachmentLocalNames 返回 cloudFileId → 伴随 fileName 集合（对齐 _attachment_local_names）。
@@ -619,7 +611,7 @@ func CollectCategoryIconFileIDs(ctx context.Context, tx *sql.Tx, userID, syncID 
 		if err != nil {
 			return nil, fmt.Errorf("读子分类图标：%w", err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var icon sql.NullString
 			if err := rows.Scan(&icon); err != nil {
@@ -673,16 +665,16 @@ func ExpirePendingAttachmentGC(ctx context.Context, st *store.Store, now time.Ti
 		for rows.Next() {
 			var r pendingRow
 			if err := rows.Scan(&r.ledgerID, &r.syncID, &r.userID, &r.attachments, &r.pending); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			list = append(list, r)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
-		rows.Close()
+		_ = rows.Close()
 
 		for _, r := range list {
 			held := parsePendingJSON(r.pending.String)
@@ -748,16 +740,16 @@ func ExpirePendingAttachmentGC(ctx context.Context, st *store.Store, now time.Ti
 				for rs.Next() {
 					var id string
 					if err := rs.Scan(&id); err != nil {
-						rs.Close()
+						_ = rs.Close()
 						return err
 					}
 					retained[id] = true
 				}
 				if err := rs.Err(); err != nil {
-					rs.Close()
+					_ = rs.Close()
 					return err
 				}
-				rs.Close()
+				_ = rs.Close()
 			}
 			for fid, names := range held {
 				for _, n := range names {

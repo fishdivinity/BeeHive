@@ -10,15 +10,15 @@
   -ResetData 先清空 -DataDir 下的全部数据（SQLite、附件、备份、RAG 缓存、初始管理员密码等）再启动，不可恢复。
   Web 产物默认取仓库根 web/dist，显式设置 WEB_STATIC_DIR；缺失时只提供 API 并提示。
   数据（SQLite、附件、备份、RAG 缓存）固定在 -DataDir 下，不触碰仓库根默认的 beecount.db。
-  JWT_SECRET 优先取进程环境，其次复用 -EnvFile 中的值，缺失/过短时生成 32 字节随机值写入。
+  JWT 密钥由程序在 -DataDir 的 .jwt_secret 自动生成并复用（0600，勿手改），无需环境变量或手工配置。
   以 APP_ENV=production 启动；注册默认关闭，-OpenRegister 开启普通账号自助注册。
   首个管理员：数据目录尚无 beecount.db 时，默认生成 owner@example.com 与随机强密码，
-  只通过进程环境变量传给服务并在本次终端显示一次（不写 .beehive.env）；也可用
+  只通过进程环境变量传给服务并在本次终端显示一次（不写配置文件）；也可用
   -AdminEmail/-AdminPassword 指定，或事先设置 BOOTSTRAP_ADMIN_EMAIL/BOOTSTRAP_ADMIN_PASSWORD。
   已有数据库时不自动生成；库里已有任意账号时服务忽略引导账号，不会改密码。Ctrl+C 停止。
 
   -Listen 可显式指定 host:port（优先于 -Lan/-Port）；另有 -ResetData、-Interactive、-NoWeb、-OpenRegister、
-  -AdminEmail、-AdminPassword、-DataDir、-WebDir、-EnvFile。
+  -AdminEmail、-AdminPassword、-DataDir、-WebDir。
 
 .EXAMPLE
   pwsh -File scripts/run-local.ps1
@@ -41,8 +41,7 @@ param(
   [string]$AdminEmail = '',
   [string]$AdminPassword = '',
   [string]$DataDir = '',
-  [string]$WebDir = '',
-  [string]$EnvFile = ''
+  [string]$WebDir = ''
 )
 
 Set-StrictMode -Version Latest
@@ -169,9 +168,6 @@ if (-not $DataDir) { $DataDir = Join-Path $RepoRoot 'data' }
 $DataDir = Resolve-UnderRepo $DataDir $RepoRoot
 if (-not $WebDir) { $WebDir = Join-Path $RepoRoot 'web\dist' }
 $WebDir = Resolve-UnderRepo $WebDir $RepoRoot
-if (-not $EnvFile) { $EnvFile = Join-Path $RepoRoot '.beehive.env' }
-$EnvFile = Resolve-UnderRepo $EnvFile $RepoRoot
-
 $removedCount = 0
 if ($ResetData) {
   $removedCount = Clear-LocalDataDir -Dir $DataDir -Repo $RepoRoot
@@ -219,7 +215,7 @@ function Test-AdminEmail([string]$Value) {
   return ($at -ge 0 -and $normalized.Substring($at + 1).Contains('.'))
 }
 
-# 引导管理员只通过本次进程环境传给服务；不写 .beehive.env 或本地文件。
+# 引导管理员只通过本次进程环境传给服务；不写配置文件。
 $adminDisplay = @{ Active = $false; Email = ''; PasswordShown = $false; Source = '' }
 $envAdminEmail = [string]$env:BOOTSTRAP_ADMIN_EMAIL
 $envAdminPassword = [string]$env:BOOTSTRAP_ADMIN_PASSWORD
@@ -253,32 +249,7 @@ if ($AdminEmail -or $AdminPassword) {
   $adminDisplay = @{ Active = $true; Email = $AdminEmail; PasswordShown = $true; Source = '脚本生成'; Password = $AdminPassword }
 }
 
-$secret = $env:JWT_SECRET
-$secretSource = '环境变量 JWT_SECRET'
-if (-not $secret -and (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
-  $match = Select-String -LiteralPath $EnvFile -Pattern '^\s*JWT_SECRET\s*=\s*(.+?)\s*$' -ErrorAction SilentlyContinue | Select-Object -Last 1
-  if ($match) {
-    $secret = $match.Matches[0].Groups[1].Value.Trim().Trim('"').Trim("'")
-    $secretSource = $EnvFile
-  }
-}
-$placeholder = @('change-me', 'change-me-in-production', 'change-me-in-production-at-least-32-bytes')
-if (-not $secret -or $secret.Length -lt 32 -or $secret -in $placeholder) {
-  if ($env:JWT_SECRET) { throw '环境变量 JWT_SECRET 过短（至少 32 字节）或仍是占位值；请换一个强随机值' }
-  $secret = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
-  $secretSource = "新生成并写入 $EnvFile"
-  $envDir = Split-Path -Parent $EnvFile
-  if ($envDir -and -not (Test-Path -LiteralPath $envDir)) { New-Item -ItemType Directory -Force -Path $envDir | Out-Null }
-  $lines = @()
-  if (Test-Path -LiteralPath $EnvFile -PathType Leaf) { $lines = @(Get-Content -LiteralPath $EnvFile) }
-  $found = $false
-  $updated = foreach ($line in $lines) {
-    if ($line -match '^\s*JWT_SECRET\s*=') { $found = $true; "JWT_SECRET=$secret" } else { $line }
-  }
-  if (-not $found) { $updated = @($lines) + "JWT_SECRET=$secret" }
-  Set-Content -LiteralPath $EnvFile -Value $updated -Encoding utf8
-}
-$env:JWT_SECRET = $secret
+$secretSource = "自动管理：$DataDir\.jwt_secret（勿手改，随数据目录备份）"
 
 Write-Host ''
 Write-Host 'BeeHive 本地试跑'
@@ -310,7 +281,7 @@ Write-Host "  注册开关 : $(if ($regOn) { '已开启（普通账号可自助�
 if ($adminDisplay.Active) {
   Write-Host "  首个管理员: $($adminDisplay.Email)（来源：$($adminDisplay.Source)）"
   if ($adminDisplay.PasswordShown) {
-    Write-Host "  首次密码 : $($adminDisplay.Password)  ← 仅在本次显示，请立即保存；不写入 .beehive.env"
+    Write-Host "  首次密码 : $($adminDisplay.Password)  ← 仅在本次显示，请立即保存；不写入配置文件"
   } elseif ($adminDisplay.Source -eq '环境变量') {
     Write-Host '  首次密码 : 由环境变量 BOOTSTRAP_ADMIN_PASSWORD 提供（脚本不回显）'
   } else {

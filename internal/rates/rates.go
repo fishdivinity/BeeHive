@@ -42,6 +42,7 @@ type Provider interface {
 // ProviderFunc 适配函数为 Provider。
 type ProviderFunc func(ctx context.Context, base string) (Rates, error)
 
+// Fetch 调用被适配的汇率获取函数。
 func (f ProviderFunc) Fetch(ctx context.Context, base string) (Rates, error) {
 	return f(ctx, base)
 }
@@ -54,16 +55,20 @@ type Loader struct {
 	now      func() time.Time
 }
 
+// Option 配置汇率加载器 Loader。
 type Option func(*Loader)
 
+// WithProvider 设置 Loader 使用的外部汇率来源。
 func WithProvider(p Provider) Option {
 	return func(l *Loader) { l.provider = p }
 }
 
+// WithTTL 设置 Loader 的缓存有效期。
 func WithTTL(d time.Duration) Option {
 	return func(l *Loader) { l.ttl = d }
 }
 
+// WithClock 注入 Loader 使用的时钟。
 func WithClock(clock func() time.Time) Option {
 	return func(l *Loader) {
 		if clock != nil {
@@ -72,6 +77,7 @@ func WithClock(clock func() time.Time) Option {
 	}
 }
 
+// New 创建汇率加载器并初始化共享缓存核心。
 func New(db DBTX, opts ...Option) *Loader {
 	l := &Loader{ttl: DefaultTTL, now: func() time.Time { return time.Now().UTC() }}
 	for _, opt := range opts {

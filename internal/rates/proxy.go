@@ -37,10 +37,12 @@ type Proxy struct {
 // ProxyOption 是构造 Proxy 的可选依赖；HTTP client/上游地址供测试注入 fake。
 type ProxyOption func(*Proxy)
 
+// WithProxyTTL 设置代理缓存的有效期。
 func WithProxyTTL(d time.Duration) ProxyOption {
 	return func(p *Proxy) { p.ttl = d }
 }
 
+// WithProxyClock 注入代理使用的时钟。
 func WithProxyClock(clock func() time.Time) ProxyOption {
 	return func(p *Proxy) {
 		if clock != nil {
@@ -49,6 +51,7 @@ func WithProxyClock(clock func() time.Time) ProxyOption {
 	}
 }
 
+// WithProxyHTTPClient 注入代理使用的 HTTP 客户端。
 func WithProxyHTTPClient(client *http.Client) ProxyOption {
 	return func(p *Proxy) {
 		if client != nil {
@@ -57,6 +60,7 @@ func WithProxyHTTPClient(client *http.Client) ProxyOption {
 	}
 }
 
+// WithProxyTimeout 设置访问上游的超时时间。
 func WithProxyTimeout(d time.Duration) ProxyOption {
 	return func(p *Proxy) {
 		if d > 0 {
@@ -65,10 +69,12 @@ func WithProxyTimeout(d time.Duration) ProxyOption {
 	}
 }
 
+// WithProxyUpstream 设置上游汇率地址模板。
 func WithProxyUpstream(url string) ProxyOption {
 	return func(p *Proxy) { p.upstream = url }
 }
 
+// WithProxyFawazHosts 设置 fawazahmed0 数据源的主机列表。
 func WithProxyFawazHosts(hosts ...string) ProxyOption {
 	return func(p *Proxy) {
 		if len(hosts) > 0 {
@@ -77,6 +83,7 @@ func WithProxyFawazHosts(hosts ...string) ProxyOption {
 	}
 }
 
+// WithProxyFrankfurterBaseURL 设置 Frankfurter 数据源的基址。
 func WithProxyFrankfurterBaseURL(url string) ProxyOption {
 	return func(p *Proxy) {
 		if strings.TrimSpace(url) != "" {

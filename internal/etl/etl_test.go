@@ -86,11 +86,11 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 	// 上游 updated_by_device_id NULL 保留，updated_by_user_id 保留。
 	var device, actor sql.NullString
 	var scopeKey, createdAt string
-	if err := dst.DB().QueryRow(`SELECT updated_by_device_id, updated_by_user_id, scope_key, created_at
+	if err := dst.DB().QueryRowContext(context.Background(), `SELECT updated_by_device_id, updated_by_user_id, scope_key, created_at
 		FROM change_log WHERE seq=2`).Scan(&device, &actor, &scopeKey, &createdAt); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 	}
 	// 序号空洞保留，seq_counter 抬高。
 	var seq int64
-	_ = dst.DB().QueryRow(`SELECT value FROM seq_counter WHERE name='change_log'`).Scan(&seq)
+	_ = dst.DB().QueryRowContext(context.Background(), `SELECT value FROM seq_counter WHERE name='change_log'`).Scan(&seq)
 	if seq != 15 {
 		t.Fatalf("seq_counter=%d want 15", seq)
 	}
@@ -126,7 +126,7 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 		{`SELECT COUNT(*) FROM annual_reminders`, 2},
 		{`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ws_relay_frames'`, 0},
 	} {
-		if err := dst.DB().QueryRow(q.query).Scan(&n); err != nil || n != q.want {
+		if err := dst.DB().QueryRowContext(context.Background(), q.query).Scan(&n); err != nil || n != q.want {
 			t.Fatalf("%s = %d (err=%v) want %d", q.query, n, err, q.want)
 		}
 	}
@@ -139,18 +139,18 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 		{"u1", "acc-1", 0},
 		{"u2", "acc-2", 1},
 	} {
-		if err := dst.DB().QueryRow(`SELECT exclude_from_total FROM user_account_projection WHERE user_id=? AND sync_id=?`, tc.userID, tc.syncID).Scan(&excluded); err != nil || excluded != tc.want {
+		if err := dst.DB().QueryRowContext(context.Background(), `SELECT exclude_from_total FROM user_account_projection WHERE user_id=? AND sync_id=?`, tc.userID, tc.syncID).Scan(&excluded); err != nil || excluded != tc.want {
 			t.Fatalf("account %s/%s exclude_from_total=%d err=%v want %d", tc.userID, tc.syncID, excluded, err, tc.want)
 		}
 	}
 	var muted, shownYear, shownAt, viewedYear, hiddenYear int64
-	if err := dst.DB().QueryRow(`SELECT muted, shown_year, shown_at, viewed_year, hidden_year FROM annual_reminders WHERE user_id='u1'`).Scan(&muted, &shownYear, &shownAt, &viewedYear, &hiddenYear); err != nil {
+	if err := dst.DB().QueryRowContext(context.Background(), `SELECT muted, shown_year, shown_at, viewed_year, hidden_year FROM annual_reminders WHERE user_id='u1'`).Scan(&muted, &shownYear, &shownAt, &viewedYear, &hiddenYear); err != nil {
 		t.Fatalf("read annual_reminders u1: %v", err)
 	}
 	if muted != 1 || shownYear != 2026 || shownAt != 1767323045 || viewedYear != 2025 || hiddenYear != 2024 {
 		t.Fatalf("annual_reminders u1 = %d,%d,%d,%d,%d", muted, shownYear, shownAt, viewedYear, hiddenYear)
 	}
-	if err := dst.DB().QueryRow(`SELECT muted, shown_year, shown_at, viewed_year, hidden_year FROM annual_reminders WHERE user_id='u2'`).Scan(&muted, &shownYear, &shownAt, &viewedYear, &hiddenYear); err != nil {
+	if err := dst.DB().QueryRowContext(context.Background(), `SELECT muted, shown_year, shown_at, viewed_year, hidden_year FROM annual_reminders WHERE user_id='u2'`).Scan(&muted, &shownYear, &shownAt, &viewedYear, &hiddenYear); err != nil {
 		t.Fatalf("read annual_reminders u2: %v", err)
 	}
 	if muted != 0 || shownYear != 0 || shownAt != 0 || viewedYear != 0 || hiddenYear != 0 {
@@ -158,13 +158,13 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 	}
 	// 唯一空账本 l3 为空快照边界；l1 有投影 tx-1；l2 有 tx-3。
 	var name sql.NullString
-	_ = dst.DB().QueryRow(`SELECT name FROM ledgers WHERE id='l3'`).Scan(&name)
+	_ = dst.DB().QueryRowContext(context.Background(), `SELECT name FROM ledgers WHERE id='l3'`).Scan(&name)
 	if name.Valid {
 		t.Fatalf("ledger l3 name = %q, want NULL", name.String)
 	}
 	// 事务 actor 的回退字段保留在 payload 中。
 	var payload string
-	_ = dst.DB().QueryRow(`SELECT payload FROM change_log WHERE seq=2`).Scan(&payload)
+	_ = dst.DB().QueryRowContext(context.Background(), `SELECT payload FROM change_log WHERE seq=2`).Scan(&payload)
 	if !strings.Contains(payload, "updatedByUserId") {
 		t.Fatalf("payload lost actor: %s", payload)
 	}
@@ -173,20 +173,20 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open source db: %v", err)
 	}
-	defer srcDB.Close()
+	defer func() { _ = srcDB.Close() }()
 	var srcPayload string
-	if err := srcDB.QueryRow(`SELECT payload_json FROM sync_changes WHERE change_id=2`).Scan(&srcPayload); err != nil {
+	if err := srcDB.QueryRowContext(context.Background(), `SELECT payload_json FROM sync_changes WHERE change_id=2`).Scan(&srcPayload); err != nil {
 		t.Fatalf("read source payload: %v", err)
 	}
 	if srcPayload != payload {
 		t.Fatalf("migrated payload bytes changed:\n src %s\n dst %s", srcPayload, payload)
 	}
 	var dstEntityPayload string
-	if err := dst.DB().QueryRow(`SELECT payload FROM entity WHERE entity_type='transaction' AND sync_id='tx-1'`).Scan(&dstEntityPayload); err != nil {
+	if err := dst.DB().QueryRowContext(context.Background(), `SELECT payload FROM entity WHERE entity_type='transaction' AND sync_id='tx-1'`).Scan(&dstEntityPayload); err != nil {
 		t.Fatalf("read destination entity payload: %v", err)
 	}
 	var latestChangePayload string
-	if err := dst.DB().QueryRow(`SELECT payload FROM change_log
+	if err := dst.DB().QueryRowContext(context.Background(), `SELECT payload FROM change_log
 		WHERE entity_type='transaction' AND entity_sync_id='tx-1' ORDER BY seq DESC LIMIT 1`).Scan(&latestChangePayload); err != nil {
 		t.Fatalf("read latest change payload: %v", err)
 	}
@@ -195,7 +195,8 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 	}
 
 	// 已迁移目标：--verify 只读校验模式。
-	verifyOnly, err := Run(ctx, Options{From: srcPath, To: to, Verify: true,
+	verifyOnly, err := Run(ctx, Options{
+		From: srcPath, To: to, Verify: true,
 		AttachmentDir: filepath.Join(testdataDir(t), "assets"),
 		BackupDir:     filepath.Join(testdataDir(t), "backups"),
 	})
@@ -212,7 +213,8 @@ func TestVerifyDetectsTargetTampering(t *testing.T) {
 	ctx := context.Background()
 	srcPath := copyFixture(t)
 	base := filepath.Join(t.TempDir(), "go.db")
-	if res, err := Run(ctx, Options{From: srcPath, To: base, Verify: true,
+	if res, err := Run(ctx, Options{
+		From: srcPath, To: base, Verify: true,
 		AttachmentDir: filepath.Join(testdataDir(t), "assets"),
 		BackupDir:     filepath.Join(testdataDir(t), "backups"),
 	}); err != nil || !res.OK {
@@ -239,11 +241,11 @@ func TestVerifyDetectsTargetTampering(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(tc.exec); err != nil {
-				db.Close()
+			if _, err := db.ExecContext(context.Background(), tc.exec); err != nil {
+				_ = db.Close()
 				t.Fatalf("tamper: %v", err)
 			}
-			db.Close()
+			_ = db.Close()
 			rep, err := Verify(ctx, srcPath, target, VerifyOptions{
 				AttachmentDir: filepath.Join(testdataDir(t), "assets"),
 				BackupDir:     filepath.Join(testdataDir(t), "backups"),
@@ -271,7 +273,8 @@ func TestVerifyAssetFailuresAndOrphans(t *testing.T) {
 	ctx := context.Background()
 	srcPath := copyFixture(t)
 	to := filepath.Join(t.TempDir(), "go.db")
-	if res, err := Run(ctx, Options{From: srcPath, To: to, Verify: true,
+	if res, err := Run(ctx, Options{
+		From: srcPath, To: to, Verify: true,
 		AttachmentDir: filepath.Join(testdataDir(t), "assets"),
 		BackupDir:     filepath.Join(testdataDir(t), "backups"),
 	}); err != nil || !res.OK {
@@ -407,17 +410,18 @@ func TestResumeFromPartialTempAndFingerprintGuard(t *testing.T) {
 	tamperedSrc := filepath.Join(root, "tampered-src.db")
 	copyFile(t, srcPath, tamperedSrc)
 	tdb, _ := sql.Open("sqlite", "file:"+filepath.ToSlash(tamperedSrc))
-	if _, err := tdb.Exec(`INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at,totp_enabled) VALUES ('u9','x@example.com','x',0,1,'2026-01-01 00:00:00.000000',0)`); err != nil {
-		tdb.Close()
+	if _, err := tdb.ExecContext(context.Background(), `INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at,totp_enabled) VALUES ('u9','x@example.com','x',0,1,'2026-01-01 00:00:00.000000',0)`); err != nil {
+		_ = tdb.Close()
 		t.Fatal(err)
 	}
-	tdb.Close()
+	_ = tdb.Close()
 	if _, err := Run(ctx, Options{From: tamperedSrc, To: to, BatchSize: 2, Resume: true, BackupOut: backupOut}); err == nil || !strings.Contains(err.Error(), "指纹") {
 		t.Fatalf("resume with changed source should fail on fingerprint, got %v", err)
 	}
 
 	// 原源库续跑：已经完成的表跳过，最终成功且无重复。
-	res, err := Run(ctx, Options{From: srcPath, To: to, BatchSize: 2, Resume: true, BackupOut: backupOut, Verify: true,
+	res, err := Run(ctx, Options{
+		From: srcPath, To: to, BatchSize: 2, Resume: true, BackupOut: backupOut, Verify: true,
 		AttachmentDir: filepath.Join(testdataDir(t), "assets"),
 		BackupDir:     filepath.Join(testdataDir(t), "backups"),
 	})
@@ -428,12 +432,12 @@ func TestResumeFromPartialTempAndFingerprintGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer final.Close()
+	defer func() { _ = final.Close() }()
 	for q, want := range map[string]int{
 		`SELECT COUNT(*) FROM users`: 3, `SELECT COUNT(*) FROM change_log`: 8, `SELECT COUNT(*) FROM entity`: 8,
 	} {
 		var n int
-		if err := final.DB().QueryRow(q).Scan(&n); err != nil || n != want {
+		if err := final.DB().QueryRowContext(context.Background(), q).Scan(&n); err != nil || n != want {
 			t.Fatalf("%s=%d want %d err=%v", q, n, want, err)
 		}
 	}
@@ -450,10 +454,10 @@ func TestPreflightRejections(t *testing.T) {
 	wrongRev := filepath.Join(root, "wrong.db")
 	copyFile(t, fixturePath(t), wrongRev)
 	db, _ := sql.Open("sqlite", "file:"+filepath.ToSlash(wrongRev))
-	if _, err := db.Exec(`UPDATE alembic_version SET version_num='0026_ws_relay'`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `UPDATE alembic_version SET version_num='0026_ws_relay'`); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	_ = db.Close()
 	if _, err := Run(ctx, Options{From: wrongRev, To: filepath.Join(root, "a.db"), BackupOut: filepath.Join(root, "a.bak")}); err == nil ||
 		!strings.Contains(err.Error(), "alembic") || !strings.Contains(err.Error(), BaselineCloudRelease) ||
 		!strings.Contains(err.Error(), ExpectedAlembicRevision) {
@@ -519,30 +523,30 @@ func TestReverseExportRoundTripAndLossReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pyDB.Close()
+	defer func() { _ = pyDB.Close() }()
 	var rev string
-	if err := pyDB.QueryRow(`SELECT version_num FROM alembic_version`).Scan(&rev); err != nil || rev != ExpectedAlembicRevision {
+	if err := pyDB.QueryRowContext(context.Background(), `SELECT version_num FROM alembic_version`).Scan(&rev); err != nil || rev != ExpectedAlembicRevision {
 		t.Fatalf("reverse alembic_version=%q err=%v", rev, err)
 	}
 	var n int
-	_ = pyDB.QueryRow(`SELECT COUNT(*) FROM sync_changes`).Scan(&n)
+	_ = pyDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM sync_changes`).Scan(&n)
 	if n != 8 {
 		t.Fatalf("reverse sync_changes rows=%d want 8", n)
 	}
 	var device, actor sql.NullString
 	var payload string
-	if err := pyDB.QueryRow(`SELECT updated_by_device_id, updated_by_user_id, payload_json FROM sync_changes WHERE change_id=2`).Scan(&device, &actor, &payload); err != nil {
+	if err := pyDB.QueryRowContext(context.Background(), `SELECT updated_by_device_id, updated_by_user_id, payload_json FROM sync_changes WHERE change_id=2`).Scan(&device, &actor, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if device.Valid || !actor.Valid || actor.String != "u2" || !strings.Contains(payload, "tx-1") {
 		t.Fatalf("reverse change 2 device=%v actor=%v payload=%s", device, actor, payload)
 	}
 	hasGoOnly := 0
-	_ = pyDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('entity','seq_counter','schema_migrations','change_log')`).Scan(&hasGoOnly)
+	_ = pyDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('entity','seq_counter','schema_migrations','change_log')`).Scan(&hasGoOnly)
 	if hasGoOnly != 0 {
 		t.Fatalf("reverse target leaked Go-only tables: %d", hasGoOnly)
 	}
-	_ = pyDB.QueryRow(`SELECT COUNT(*) FROM ws_relay_frames`).Scan(&n)
+	_ = pyDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM ws_relay_frames`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("reverse ws_relay_frames rows=%d want 0", n)
 	}
@@ -564,7 +568,8 @@ func TestSampleVerifyAndManifestDisposition(t *testing.T) {
 	ctx := context.Background()
 	srcPath := copyFixture(t)
 	to := filepath.Join(t.TempDir(), "go.db")
-	if res, err := Run(ctx, Options{From: srcPath, To: to, Verify: true, Sample: 2,
+	if res, err := Run(ctx, Options{
+		From: srcPath, To: to, Verify: true, Sample: 2,
 		AttachmentDir: filepath.Join(testdataDir(t), "assets"),
 		BackupDir:     filepath.Join(testdataDir(t), "backups"),
 	}); err != nil || !res.OK {

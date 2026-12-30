@@ -80,7 +80,7 @@ def aes_extra(ae_version, strength, method):
 
 
 def zip64_extra(values):
-    # values in fixed order: uncompressed, compressed, offset, disk
+    # values 按固定顺序：uncompressed、compressed、offset、disk
     body = b"".join(values)
     return struct.pack("<HH", ZIP64_EXTRA_ID, len(body)) + body
 
@@ -108,7 +108,7 @@ class EntrySpec:
         self.password = password
         self.ae_version = ae_version
         self.strength = strength
-        self.method = method  # 0 store / 8 deflate (actual data method)
+        self.method = method  # 0 为 store / 8 为 deflate（实际数据方法）
         self.force_zip64 = force_zip64
         self.declared_crc = declared_crc
         self.declared_uncompressed = declared_uncompressed
@@ -146,7 +146,7 @@ def build_zip(entries, *, force_eocd_zip64=False):
                 crc = e.declared_crc
             ae = aes_extra(e.ae_version, e.strength, e.method)
         elif e.zipcrypto:
-            # Traditional ZipCrypto flag set on a non-AES entry (payload is opaque bytes).
+            # 在非 AES 条目上设置传统 ZipCrypto 标志（载荷为不透明字节）。
             payload = b"ZIPC" + b"\x00" * 20
             method_field = 8
             crc = stored_crc
@@ -326,7 +326,7 @@ def read_zip(data, password):
             stats["zip64_entries"] += 1
         if check_disk != 0:
             raise ValueError("multi-volume")
-        # local header
+        # 本地文件头
         sig, lneeded, lflags, lmethod, ltime, ldate, lcrc, lcomp, luncomp, lnlen, lelen = struct.unpack_from(
             "<IHHHHHIIIHH", data, off
         )
@@ -443,16 +443,16 @@ def gen_fixtures(outdir):
     )
     add("oracle_plain_zip64.zip", plain64, "", FIXTURE_FILES, note="plain ZIP64")
 
-    # Historical Go archives wrote version needed = 20; reader must tolerate it.
+    # 历史 Go 归档写入的 version needed = 20；读取方必须容忍它。
     v20 = bytearray(aes2)
-    # patch first local header version needed (offset 4) and first central header version needed
+    # 修改第一个本地文件头（偏移 4）与第一个中央目录头的 version needed
     struct.pack_into("<H", v20, 4, 20)
     cd_off = v20.find(struct.pack("<I", CD_SIG))
     if cd_off >= 0:
         struct.pack_into("<H", v20, cd_off + 6, 20)
     add("oracle_aes2_version20.zip", bytes(v20), pw, FIXTURE_FILES, note="historical version needed 20")
 
-    # Negative fixtures.
+    # 负例。
     zipcrypto = build_zip([EntrySpec("secret.txt", b"hidden", aes=False, method=8, zipcrypto=True)])
     add("bad_zipcrypto.zip", zipcrypto, "pw", {}, should_fail=True, note="ZipCrypto flag rejected")
     bad_crc = build_zip(

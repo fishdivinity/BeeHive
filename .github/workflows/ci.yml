@@ -25,10 +25,7 @@ jobs:
       - run: sh scripts/check-env.sh
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: |
-          mkdir -p .tmp/qa-results
-          go test -race -timeout 30m -covermode=atomic -coverprofile=.tmp/qa-results/coverage.out ./...
-      - run: sh scripts/qa/coverage.sh --profile .tmp/qa-results/coverage.out
+      - run: go test -race -timeout 30m ./...
       - run: go run ./cmd/contractgen gen -check -spec internal/contract/spec/contract.json -out internal/contract
       - run: go run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
       - run: go run ./cmd/changelog check

@@ -49,7 +49,8 @@ func TestRunMigrateVerifyAndReport(t *testing.T) {
 		t.Fatalf("report not ok: %+v", res)
 	}
 	// 已有目标 + --verify：只读校验模式。
-	if code := run([]string{"--from", fixture(t), "--to", to, "--verify", "--quiet",
+	if code := run([]string{
+		"--from", fixture(t), "--to", to, "--verify", "--quiet",
 		"--attachment-dir", filepath.Join("..", "..", "internal", "etl", "testdata", "assets"),
 		"--backup-dir", filepath.Join("..", "..", "internal", "etl", "testdata", "backups"),
 	}); code != 0 {
@@ -73,7 +74,8 @@ func TestRunReverseExportCLI(t *testing.T) {
 	}
 	pyDB := filepath.Join(dir, "reverse.db")
 	report := filepath.Join(dir, "reverse-report.json")
-	if code := run([]string{"--reverse-export", "--from", goDB, "--to", pyDB, "--verify", "--quiet", "--report", report,
+	if code := run([]string{
+		"--reverse-export", "--from", goDB, "--to", pyDB, "--verify", "--quiet", "--report", report,
 		"--attachment-dir", filepath.Join("..", "..", "internal", "etl", "testdata", "assets"),
 		"--backup-dir", filepath.Join("..", "..", "internal", "etl", "testdata", "backups"),
 	}); code != 0 {
@@ -97,9 +99,11 @@ func TestCLIVerifyUncheckedFailClosedAndOptIn(t *testing.T) {
 	to := filepath.Join(dir, "go.db")
 	assets := filepath.Join("..", "..", "internal", "etl", "testdata", "assets")
 	backups := filepath.Join("..", "..", "internal", "etl", "testdata", "backups")
-	if code := run([]string{"--from", fixture(t), "--to", to, "--verify", "--quiet",
+	if code := run([]string{
+		"--from", fixture(t), "--to", to, "--verify", "--quiet",
 		"--backup-out", filepath.Join(dir, "bak.db"),
-		"--attachment-dir", assets, "--backup-dir", backups}); code != 0 {
+		"--attachment-dir", assets, "--backup-dir", backups,
+	}); code != 0 {
 		t.Fatalf("migrate exit code = %d", code)
 	}
 	// 已有目标 verify 不传资产目录：默认 fail-closed。
@@ -108,8 +112,10 @@ func TestCLIVerifyUncheckedFailClosedAndOptIn(t *testing.T) {
 	}
 	// 显式 opt-in 允许 unchecked：成功且报告 notes 记录风险。
 	report := filepath.Join(dir, "verify.json")
-	if code := run([]string{"--from", fixture(t), "--to", to, "--verify", "--quiet",
-		"--allow-unchecked-assets", "--report", report}); code != 0 {
+	if code := run([]string{
+		"--from", fixture(t), "--to", to, "--verify", "--quiet",
+		"--allow-unchecked-assets", "--report", report,
+	}); code != 0 {
 		t.Fatalf("verify --allow-unchecked-assets exit code = %d", code)
 	}
 	raw, err := os.ReadFile(report)

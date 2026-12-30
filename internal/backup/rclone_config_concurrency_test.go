@@ -28,7 +28,7 @@ func TestRewriteFromDBDoesNotBlockDBWhileRcloneRuns(t *testing.T) {
 	now := "2026-03-04 05:06:07.000000"
 	obscuredS3 := obscuredByFakeHelper("real-secret")
 	obscuredPass := obscuredByFakeHelper("webpass")
-	if _, err := env.st.DB().Exec(`INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at) VALUES
+	if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at) VALUES
 		('u1','s3r','s3',0,?,?,?),
 		('u1','wd','webdav',0,?,?,?)`,
 		`{"provider":"Cloudflare","bucket":"bkt","access_key_id":"AK","endpoint":"https://s3.example.com","region":"auto","secret_access_key":"******","_secrets":{"secret_access_key":"`+obscuredS3+`"}}`, now, now,
@@ -43,7 +43,7 @@ func TestRewriteFromDBDoesNotBlockDBWhileRcloneRuns(t *testing.T) {
 	qStart := time.Now()
 	for range 5 {
 		var count int
-		if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM backup_remotes`).Scan(&count); err != nil {
+		if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM backup_remotes`).Scan(&count); err != nil {
 			t.Fatalf("DB query during rewrite: %v", err)
 		}
 	}
@@ -84,10 +84,10 @@ func TestRewriteFromDBDoesNotBlockDBWhileRcloneRuns(t *testing.T) {
 		t.Fatalf("conf unexpected:\n%s", text)
 	}
 	var s3Summary, wdSummary string
-	if err := env.st.DB().QueryRow(`SELECT config_summary FROM backup_remotes WHERE name='s3r'`).Scan(&s3Summary); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT config_summary FROM backup_remotes WHERE name='s3r'`).Scan(&s3Summary); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.st.DB().QueryRow(`SELECT config_summary FROM backup_remotes WHERE name='wd'`).Scan(&wdSummary); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT config_summary FROM backup_remotes WHERE name='wd'`).Scan(&wdSummary); err != nil {
 		t.Fatal(err)
 	}
 	var s3Parsed, wdParsed map[string]any
@@ -113,7 +113,7 @@ func TestRewriteFromDBRcloneFailureKeepsSecretsAndWritesCompleteConf(t *testing.
 	now := "2026-03-04 05:06:07.000000"
 	obscuredS3 := obscuredByFakeHelper("keep-me")
 	original := `{"provider":"Cloudflare","bucket":"bkt","secret_access_key":"******","_secrets":{"secret_access_key":"` + obscuredS3 + `"}}`
-	if _, err := env.st.DB().Exec(`INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at)
+	if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at)
 		VALUES ('u1','s3r','s3',0,?,?,?)`, original, now, now); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestRewriteFromDBRcloneFailureKeepsSecretsAndWritesCompleteConf(t *testing.
 		t.Fatalf("conf not complete on rclone failure:\n%s", text)
 	}
 	var stored string
-	if err := env.st.DB().QueryRow(`SELECT config_summary FROM backup_remotes WHERE name='s3r'`).Scan(&stored); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT config_summary FROM backup_remotes WHERE name='s3r'`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	if stored != original {
@@ -288,7 +288,7 @@ func TestRcloneConfigKeepsOtherUsersAndNamespacesSections(t *testing.T) {
 	env.seedUser("u1", "u1@example.com")
 	env.seedUser("u2", "u2@example.com")
 	now := "2026-03-04 05:06:07.000000"
-	if _, err := env.st.DB().Exec(`INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at) VALUES
+	if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO backup_remotes(user_id,name,backend_type,encrypted,config_summary,created_at,updated_at) VALUES
 		('u1','same','s3',0,?,?,?),
 		('u2','same','s3',0,?,?,?)`,
 		`{"provider":"Cloudflare","bucket":"one","_secrets":{"secret_access_key":"secret-one"}}`, now, now,
@@ -311,10 +311,10 @@ func TestRcloneConfigKeepsOtherUsersAndNamespacesSections(t *testing.T) {
 		}
 	}
 	var id1, id2 int64
-	if err := env.st.DB().QueryRow(`SELECT id FROM backup_remotes WHERE user_id='u1'`).Scan(&id1); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT id FROM backup_remotes WHERE user_id='u1'`).Scan(&id1); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.st.DB().QueryRow(`SELECT id FROM backup_remotes WHERE user_id='u2'`).Scan(&id2); err != nil {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT id FROM backup_remotes WHERE user_id='u2'`).Scan(&id2); err != nil {
 		t.Fatal(err)
 	}
 	if got := RemoteRoot(&Remote{ID: id1, Name: "same", ConfigSummary: `{"bucket":"one"}`}); got != fmt.Sprintf("bh_r%d:one/", id1) {

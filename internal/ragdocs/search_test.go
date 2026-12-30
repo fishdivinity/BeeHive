@@ -14,16 +14,13 @@ import (
 )
 
 type searchChunk struct {
-	id       int
-	content  string
-	path     string
-	title    string
-	section  string
-	url      string
-	vector   []float32
-	withFTS  bool
-	ftsCols  int
-	ftsMatch bool
+	id      int
+	content string
+	path    string
+	title   string
+	section string
+	url     string
+	vector  []float32
 }
 
 func writeSearchIndex(t *testing.T, path string, chunks []searchChunk, ftsCols int) {
@@ -36,8 +33,8 @@ func writeSearchIndex(t *testing.T, path string, chunks []searchChunk, ftsCols i
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE chunks (
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(context.Background(), `CREATE TABLE chunks (
 		id INTEGER PRIMARY KEY, content TEXT NOT NULL, doc_path TEXT NOT NULL,
 		doc_title TEXT, section TEXT, url TEXT, vector BLOB NOT NULL);
 		CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);`); err != nil {
@@ -48,7 +45,7 @@ func writeSearchIndex(t *testing.T, path string, chunks []searchChunk, ftsCols i
 		if ftsCols == 1 {
 			cols = "content"
 		}
-		if _, err := db.Exec(`CREATE VIRTUAL TABLE chunks_fts USING fts5(` + cols + `, tokenize='trigram')`); err != nil {
+		if _, err := db.ExecContext(context.Background(), `CREATE VIRTUAL TABLE chunks_fts USING fts5(`+cols+`, tokenize='trigram')`); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,17 +54,18 @@ func writeSearchIndex(t *testing.T, path string, chunks []searchChunk, ftsCols i
 		for i, f := range c.vector {
 			binary.LittleEndian.PutUint32(vec[i*4:], math.Float32bits(f))
 		}
-		if _, err := db.Exec(`INSERT INTO chunks (id, content, doc_path, doc_title, section, url, vector) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks (id, content, doc_path, doc_title, section, url, vector) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			c.id, c.content, c.path, c.title, c.section, c.url, vec); err != nil {
 			t.Fatal(err)
 		}
-		if ftsCols == 3 {
-			if _, err := db.Exec(`INSERT INTO chunks_fts(rowid, content, doc_title, section) VALUES (?, ?, ?, ?)`,
+		switch ftsCols {
+		case 3:
+			if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks_fts(rowid, content, doc_title, section) VALUES (?, ?, ?, ?)`,
 				c.id, c.content, c.title, c.section); err != nil {
 				t.Fatal(err)
 			}
-		} else if ftsCols == 1 {
-			if _, err := db.Exec(`INSERT INTO chunks_fts(rowid, content) VALUES (?, ?)`, c.id, c.content); err != nil {
+		case 1:
+			if _, err := db.ExecContext(context.Background(), `INSERT INTO chunks_fts(rowid, content) VALUES (?, ?)`, c.id, c.content); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -76,7 +74,7 @@ func writeSearchIndex(t *testing.T, path string, chunks []searchChunk, ftsCols i
 	if len(chunks) > 0 {
 		dim = len(chunks[0].vector)
 	}
-	if _, err := db.Exec(`INSERT INTO meta VALUES ('dim', ?), ('embedding_model', 'test-model'), ('build_time', '2026-01-01T00:00:00Z')`, dim); err != nil {
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO meta VALUES ('dim', ?), ('embedding_model', 'test-model'), ('build_time', '2026-01-01T00:00:00Z')`, dim); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -229,8 +227,10 @@ func TestServiceIndexAndRefreshInvalidateCache(t *testing.T) {
 	ff.set("docs-index.en.sqlite", enBytes)
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	cache := filepath.Join(root, "cache")
-	svc, err := New(Options{CacheDir: cache, BundledDir: bundled, EmbeddingModel: "test-model",
-		Fetch: ff.fetch, Now: func() time.Time { return now }})
+	svc, err := New(Options{
+		CacheDir: cache, BundledDir: bundled, EmbeddingModel: "test-model",
+		Fetch: ff.fetch, Now: func() time.Time { return now },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

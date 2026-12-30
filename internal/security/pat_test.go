@@ -50,7 +50,7 @@ func TestGeneratePATShapeAndVerification(t *testing.T) {
 }
 
 func TestPATHashAndPrefixVectors(t *testing.T) {
-	// Python: "bcmcp_" + urlsafe_b64encode(bytes(range(32))).rstrip("=").
+	// Python 中对应："bcmcp_" + urlsafe_b64encode(bytes(range(32))).rstrip("=")。
 	token := "bcmcp_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 	const wantHash = "6dc70fca2842a9317fb81f2eb24912bcedd6e7b8aacfecf99f6f357594b7e11e"
 	if got := HashToken(token); got != wantHash {

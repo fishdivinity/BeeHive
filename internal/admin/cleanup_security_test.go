@@ -30,7 +30,7 @@ func (e *adminEnv) seedAttachment(id, userID, ledgerID, path string) {
 
 func (e *adminEnv) scalarInt(query string, args ...any) int {
 	var out int
-	if err := e.st.DB().QueryRow(query, args...).Scan(&out); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), query, args...).Scan(&out); err != nil {
 		panic(err)
 	}
 	return out
@@ -38,7 +38,7 @@ func (e *adminEnv) scalarInt(query string, args ...any) int {
 
 func (e *adminEnv) scalarString(query string, args ...any) string {
 	var out string
-	if err := e.st.DB().QueryRow(query, args...).Scan(&out); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), query, args...).Scan(&out); err != nil {
 		panic(err)
 	}
 	return out
@@ -72,9 +72,9 @@ func requireStaleFailure(t *testing.T, ok bool, msg, label string) {
 	}
 }
 
-// TestCleanRejectsForgedRecordsAndPaths asserts that the cleanup endpoint
-// derives every deletion from server-side state and ignores all client
-// supplied paths, ids that no longer qualify, flags and derived lists.
+// TestCleanRejectsForgedRecordsAndPaths 断言清理端点每次都依据服务端状态推导
+// 要删除的对象，并忽略客户端提供的所有路径、已不再符合条件的 id、标志位
+// 与派生列表。
 func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 	env := newAdminEnv(t)
 	ctx := context.Background()
@@ -102,7 +102,7 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 	env.exec(`INSERT INTO seq_counter(name, value) VALUES ('change_log', 70)
 		ON CONFLICT(name) DO UPDATE SET value = 70`)
 
-	// Files that are outside the storage root or never attachment rows.
+	// 位于存储根之外或从未对应 attachment 行的文件。
 	outsideFile := filepath.Join(env.root, "secret.txt")
 	writeCleanupFile(t, outsideFile, "secret")
 	thumbnailFile := filepath.Join(root, ".thumbnails", "cache.jpg")
@@ -136,8 +136,8 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 		}
 	}
 
-	// A referenced attachment must never be deleted, even when the client
-	// claims it is unreferenced and supplies an arbitrary file path.
+	// 被引用的附件绝不能删除，即使客户端声称它未被引用
+	// 并提供了任意文件路径。
 	ok, msg := cleanOneRecord(t, env, OrphanRecord{
 		Type: OrphanAttachmentNoRef, RowID: new("att-keep"), UserID: new("u1"),
 		FilePath: new(outsideFile), CanClean: true,
@@ -150,7 +150,7 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 		t.Fatalf("referenced attachment file deleted: %v", err)
 	}
 
-	// attachment_file_missing must be recomputed: the file still exists.
+	// attachment_file_missing 必须重新计算：文件仍然存在。
 	ok, msg = cleanOneRecord(t, env, OrphanRecord{
 		Type: OrphanAttachmentFileMissing, RowID: new("att-keep"), CanClean: true,
 	})
@@ -159,7 +159,7 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 		t.Fatalf("existing attachment row deleted as file_missing")
 	}
 
-	// tx_missing_category must be recomputed: the referenced category exists.
+	// tx_missing_category 必须重新计算：引用的分类仍然存在。
 	ok, msg = cleanOneRecord(t, env, OrphanRecord{
 		Type: OrphanTxMissingCategory, RowID: new("l1:tx-good"), SyncID: new("tx-good"),
 		Extra: map[string]any{"ledger_id": "l1", "sync_id": "tx-good"}, CanClean: true,
@@ -178,7 +178,7 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 		t.Fatalf("valid budget category reference cleared: %q", got)
 	}
 
-	// sync_change_missing_entity must be recomputed: the entity exists.
+	// sync_change_missing_entity 必须重新计算：实体仍然存在。
 	ok, msg = cleanOneRecord(t, env, OrphanRecord{
 		Type: OrphanSyncChangeMissingEntity, RowID: new("70"), CanClean: true,
 	})
@@ -187,7 +187,7 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 		t.Fatalf("valid change_log row deleted")
 	}
 
-	// broken_file_ids must be recomputed: att-keep is a live attachment.
+	// broken_file_ids 必须重新计算：att-keep 是仍然有效的附件。
 	ok, msg = cleanOneRecord(t, env, OrphanRecord{
 		Type: OrphanTxRefBrokenAttachment, RowID: new("l1:tx-good"), SyncID: new("tx-good"),
 		Extra:    map[string]any{"ledger_id": "l1", "sync_id": "tx-good", "broken_file_ids": []any{"att-keep"}},
@@ -198,8 +198,8 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 		t.Fatalf("live attachment reference stripped by forged broken ids: %q", got)
 	}
 
-	// A real orphan cleans correctly and ignores forged size, title, path and
-	// can_clean=false. The file removed is the one from the database row.
+	// 真正的孤儿能正确清理，并忽略伪造的 size、title、path 与
+	// can_clean=false。被删除的文件取自数据库行。
 	result, err := env.svc.Clean(ctx, []OrphanRecord{{
 		Type: OrphanAttachmentNoRef, RowID: new("att-noref"), FilePath: new(outsideFile),
 		Title: "forged", Subtitle: "forged", UserID: new("someone-else"), CanClean: false,
@@ -214,8 +214,8 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 		t.Fatalf("forged file_path was deleted: %v", err)
 	}
 
-	// Disk cleaning ignores can_clean=false and deletes only a regular file
-	// that is currently inside the root and absent from the DB.
+	// 磁盘清理忽略 can_clean=false，只删除当前位于根内
+	// 且数据库中不存在的普通文件。
 	result, err = env.svc.Clean(ctx, []OrphanRecord{
 		{Type: OrphanDiskFileNoRow, FilePath: new(diskFile), CanClean: false},
 		{Type: OrphanDiskFileNoRow, FilePath: new(diskFile2), CanClean: true},
@@ -230,8 +230,8 @@ func TestCleanRejectsForgedRecordsAndPaths(t *testing.T) {
 	}
 }
 
-// TestCleanRevalidatesStateChanges covers scan to clean transitions for every
-// record type that changes eligibility.
+// TestCleanRevalidatesStateChanges 覆盖每种会改变清理资格的记录类型
+// 从扫描到清理之间的状态变化。
 func TestCleanRevalidatesStateChanges(t *testing.T) {
 	env := newAdminEnv(t)
 	ctx := context.Background()
@@ -286,15 +286,17 @@ func TestCleanRevalidatesStateChanges(t *testing.T) {
 	brokenRec := find(OrphanTxRefBrokenAttachment, "l1:tx-broken")
 	syncRec := find(OrphanSyncChangeMissingEntity, "80")
 
-	// State changes after the scan.
+	// 扫描后的状态变化。
 	env.seedTx("l1", "tx-live", "u1", 4, map[string]any{"attachments_json": `[{"cloudFileId":"att-live"}]`})
 	writeCleanupFile(t, missingPath, "reappeared")
 	env.seedAttachment("att-disk", "u1", "l1", diskFile)
 	env.exec(`INSERT INTO user_category_projection(user_id, sync_id, name, kind, level) VALUES ('u1', 'cat-ghost', 'Ghost', 'expense', 1)`)
 	env.seedTx("l1", "tx-ghost", "u1", 5, nil)
 	env.seedAttachment("att-ghost", "u1", "l1", filepath.Join(root, "u1", "l1", "dd", "ghost.bin"))
-	unrelated := OrphanRecord{Type: OrphanTxMissingCategory, RowID: new("l1:tx-cat"), SyncID: new("tx-cat"),
-		Extra: map[string]any{"ledger_id": "l1", "sync_id": "tx-cat"}}
+	unrelated := OrphanRecord{
+		Type: OrphanTxMissingCategory, RowID: new("l1:tx-cat"), SyncID: new("tx-cat"),
+		Extra: map[string]any{"ledger_id": "l1", "sync_id": "tx-cat"},
+	}
 
 	for _, tc := range []struct {
 		name string
@@ -335,9 +337,9 @@ func TestCleanRevalidatesStateChanges(t *testing.T) {
 	}
 }
 
-// TestScanAndCleanWithRelativeAttachmentRoot runs the default relative
-// ATTACHMENT_STORAGE_DIR from a temporary working directory: in-use files are
-// neither reported as disk orphans nor deleted.
+// TestScanAndCleanWithRelativeAttachmentRoot 在临时工作目录中运行默认的相对
+// ATTACHMENT_STORAGE_DIR：使用中的文件既不会被报告为磁盘孤儿，
+// 也不会被删除。
 func TestScanAndCleanWithRelativeAttachmentRoot(t *testing.T) {
 	env := newAdminEnv(t)
 	ctx := context.Background()
@@ -364,7 +366,7 @@ func TestScanAndCleanWithRelativeAttachmentRoot(t *testing.T) {
 	env.seedTx("l1", "tx-photo", "u1", 1, map[string]any{
 		"attachments_json": `[{"cloudFileId":"` + row.ID + `"}]`,
 	})
-	// Regenerable cache and avatars must be skipped by the orphan scan.
+	// 可重建的缓存与头像必须被孤儿扫描跳过。
 	cacheFile := filepath.Join(rootAbs, ".thumbnails", "cache.jpg")
 	writeCleanupFile(t, cacheFile, "cache")
 	avatarFile := filepath.Join(rootAbs, "profile-avatars", "u1", "avatar.png")
@@ -385,8 +387,8 @@ func TestScanAndCleanWithRelativeAttachmentRoot(t *testing.T) {
 		}
 	}
 	if report.TotalCount != 0 {
-		// A stray file should not exist in this fixture; keep the failure
-		// diagnostic explicit.
+		// 本夹具中不应存在残留文件；让失败信息
+		// 更明确。
 		t.Fatalf("unexpected orphans with relative root: %+v", report)
 	}
 	all := append(append(append([]OrphanRecord{}, report.DBOrphans...), report.FileOrphans...), report.SyncOrphans...)
@@ -404,8 +406,8 @@ func TestScanAndCleanWithRelativeAttachmentRoot(t *testing.T) {
 	}
 }
 
-// TestScanAttachmentReferencesWithWildcardIDs verifies the admin scan uses
-// the shared exact JSON reference check instead of LIKE wildcard matching.
+// TestScanAttachmentReferencesWithWildcardIDs 验证管理端扫描使用
+// 共享的精确 JSON 引用检查，而不是 LIKE 通配符匹配。
 func TestScanAttachmentReferencesWithWildcardIDs(t *testing.T) {
 	env := newAdminEnv(t)
 	ctx := context.Background()

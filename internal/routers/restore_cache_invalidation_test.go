@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -27,7 +28,7 @@ func TestAdminRestoreNullDeviceAndFullCacheInvalidation(t *testing.T) {
 	}
 	adminToken := loginBody["access_token"].(string)
 	var adminID string
-	if err := env.store.DB().QueryRow(`SELECT id FROM users WHERE email=?`, "restore-admin@example.com").Scan(&adminID); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM users WHERE email=?`, "restore-admin@example.com").Scan(&adminID); err != nil {
 		t.Fatal(err)
 	}
 	bearer := func(tok string) map[string]string { return map[string]string{"Authorization": "Bearer " + tok} }
@@ -101,7 +102,7 @@ func TestAdminRestoreNullDeviceAndFullCacheInvalidation(t *testing.T) {
 	restoreSeq := int64(restored["change_id"].(float64))
 	var d sql.NullString
 	var a sql.NullString
-	if err := env.store.DB().QueryRow(`SELECT updated_by_device_id, updated_by_user_id FROM change_log WHERE seq=?`, restoreSeq).Scan(&d, &a); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT updated_by_device_id, updated_by_user_id FROM change_log WHERE seq=?`, restoreSeq).Scan(&d, &a); err != nil {
 		t.Fatal(err)
 	}
 	if d.Valid {
@@ -139,7 +140,7 @@ func TestAdminRestoreNullDeviceAndFullCacheInvalidation(t *testing.T) {
 	}
 	// 引擎的 entity 表不因 restore 产生 NULL 设备问题；restore 不写 entity。
 	var entities int
-	_ = env.store.DB().QueryRow(`SELECT COUNT(*) FROM entity WHERE entity_sync_id='ledger_snapshot_restore'`).Scan(&entities)
+	_ = env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM entity WHERE entity_sync_id='ledger_snapshot_restore'`).Scan(&entities)
 	if entities != 0 {
 		t.Fatalf("restore unexpectedly wrote entity rows: %d", entities)
 	}

@@ -110,7 +110,7 @@ func (s *Service) ListMCPCalls(ctx context.Context, userID string, f MCPCallFilt
 		if err != nil {
 			return fmt.Errorf("查 MCP 调用历史：%w", err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var (
 				item                           MCPCallItem

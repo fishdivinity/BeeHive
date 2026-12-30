@@ -161,14 +161,14 @@ func (sp *ToolSpec) validateArguments(raw json.RawMessage) (map[string]any, erro
 	args := map[string]any{}
 	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		if err := pyjson.DecodeUseNumber(trimmed, &args); err != nil {
-			return nil, fmt.Errorf("invalid arguments: %v", err)
+			return nil, fmt.Errorf("invalid arguments: %w", err)
 		}
 		if args == nil {
 			args = map[string]any{}
 		}
 	}
 	if err := sp.resolved.Validate(args); err != nil {
-		return nil, fmt.Errorf("invalid arguments: %v", err)
+		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
 	applySchemaDefaults(sp.schemaNode, sp.schemaNode, args)
 	coerceSchemaNumbers(sp.schemaNode, sp.schemaNode, args)

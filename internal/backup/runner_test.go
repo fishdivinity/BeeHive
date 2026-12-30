@@ -109,7 +109,7 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 	newCron := "15 5 * * *"
 	sch, _ = env.svc.UpdateSchedule(ctx, "u1", sch.ID, ScheduleUpdateInput{CronExpr: &newCron})
 	var cronEff sql.NullString
-	if err := env.st.DB().QueryRow(`SELECT cron_effective_at FROM backup_schedules WHERE id=?`, sch.ID).Scan(&cronEff); err != nil || !cronEff.Valid || cronEff.String != "2026-03-04 05:07:07.000000" {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT cron_effective_at FROM backup_schedules WHERE id=?`, sch.ID).Scan(&cronEff); err != nil || !cronEff.Valid || cronEff.String != "2026-03-04 05:07:07.000000" {
 		t.Fatalf("cron_effective_at = %+v err=%v", cronEff, err)
 	}
 	env.now = env.now.Add(time.Minute)
@@ -123,7 +123,7 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.st.DB().QueryRow(`SELECT cron_effective_at FROM backup_schedules WHERE id=?`, sch.ID).Scan(&cronEff); err != nil || cronEff.String != "2026-03-04 05:09:07.000000" {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT cron_effective_at FROM backup_schedules WHERE id=?`, sch.ID).Scan(&cronEff); err != nil || cronEff.String != "2026-03-04 05:09:07.000000" {
 		t.Fatalf("cron_effective_at after enable = %+v err=%v", cronEff, err)
 	}
 	// 恢复 cron 为便于预测的每日 04:00；顺序 [enc, plain]。
@@ -226,26 +226,26 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open snapshot db: %v", err)
 	}
-	defer snapDB.Close()
+	defer func() { _ = snapDB.Close() }()
 	var auditCount, userCount, remoteCount int
-	if err := snapDB.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&auditCount); err != nil || auditCount != 0 {
+	if err := snapDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM audit_logs`).Scan(&auditCount); err != nil || auditCount != 0 {
 		t.Fatalf("snapshot audit_logs count=%d err=%v", auditCount, err)
 	}
-	if err := snapDB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil || userCount != 2 {
+	if err := snapDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil || userCount != 2 {
 		t.Fatalf("snapshot users count=%d err=%v", userCount, err)
 	}
-	if err := snapDB.QueryRow(`SELECT COUNT(*) FROM backup_remotes`).Scan(&remoteCount); err != nil || remoteCount != 3 {
+	if err := snapDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM backup_remotes`).Scan(&remoteCount); err != nil || remoteCount != 3 {
 		t.Fatalf("snapshot backup_remotes count=%d err=%v", remoteCount, err)
 	}
 	var runsCount int
-	if err := snapDB.QueryRow(`SELECT COUNT(*) FROM backup_runs`).Scan(&runsCount); err != nil || runsCount != 0 {
+	if err := snapDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM backup_runs`).Scan(&runsCount); err != nil || runsCount != 0 {
 		t.Fatalf("snapshot backup_runs rows=%d err=%v", runsCount, err)
 	}
 	var name string
-	if err := snapDB.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='audit_logs'`).Scan(&name); err != nil || name != "audit_logs" {
+	if err := snapDB.QueryRowContext(context.Background(), `SELECT name FROM sqlite_master WHERE type='table' AND name='audit_logs'`).Scan(&name); err != nil || name != "audit_logs" {
 		t.Fatalf("snapshot audit_logs schema missing: name=%q err=%v", name, err)
 	}
-	if _, err := snapDB.Exec(`INSERT INTO audit_logs(user_id, action, metadata_json, created_at) VALUES ('u1','x','{}','t')`); err != nil {
+	if _, err := snapDB.ExecContext(context.Background(), `INSERT INTO audit_logs(user_id, action, metadata_json, created_at) VALUES ('u1','x','{}','t')`); err != nil {
 		t.Fatalf("snapshot audit_logs schema unusable: %v", err)
 	}
 
@@ -334,7 +334,7 @@ func TestServiceSchedulesRunsArchiveAndRetention(t *testing.T) {
 		t.Fatalf("delete schedule: %v", err)
 	}
 	var m2m int
-	if err := env.st.DB().QueryRow(`SELECT COUNT(*) FROM backup_schedule_remotes WHERE schedule_id=?`, sch.ID).Scan(&m2m); err != nil || m2m != 0 {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM backup_schedule_remotes WHERE schedule_id=?`, sch.ID).Scan(&m2m); err != nil || m2m != 0 {
 		t.Fatalf("m2m rows after delete = %d err=%v", m2m, err)
 	}
 	// 跑过 run 的 remote 在解除 schedule 引用后仍可删除（v8 去掉 backup_run_targets.remote_id 外键）；
@@ -424,7 +424,7 @@ func TestServicePartialAndFailedRuns(t *testing.T) {
 	}
 	// 状态不写入 schedule.last_run_status? 上游 run 成功后 partial 亦写 partial。
 	var lastStatus sql.NullString
-	if err := env.st.DB().QueryRow(`SELECT last_run_status FROM backup_schedules WHERE id=?`, sch.ID).Scan(&lastStatus); err != nil || lastStatus.String != "partial" {
+	if err := env.st.DB().QueryRowContext(context.Background(), `SELECT last_run_status FROM backup_schedules WHERE id=?`, sch.ID).Scan(&lastStatus); err != nil || lastStatus.String != "partial" {
 		t.Fatalf("schedule last_run_status = %+v err=%v", lastStatus, err)
 	}
 

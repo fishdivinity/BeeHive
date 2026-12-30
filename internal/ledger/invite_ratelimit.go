@@ -72,8 +72,8 @@ func (c InviteRateLimitConfig) Normalized() InviteRateLimitConfig {
 // InviteRateLimitDecision 是一次请求准入检查的结果，字段与上游 dataclass 对齐。
 type InviteRateLimitDecision struct {
 	Allowed           bool
-	Reason            string // rate_limit | lockout
-	Scope             string // user | ip
+	Reason            string // 取值：rate_limit | lockout
+	Scope             string // 取值：user | ip
 	RetryAfterSeconds int
 }
 

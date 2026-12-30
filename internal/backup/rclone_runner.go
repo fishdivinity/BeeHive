@@ -92,7 +92,7 @@ func floatField(v any) float64 {
 	return 0
 }
 
-// ProgressPercent 返回进度百分比（0..100）。
+// Percent 返回进度百分比（0..100）。
 func (p Progress) Percent() float64 {
 	if p.BytesTotal <= 0 {
 		return 0
@@ -226,9 +226,7 @@ func (r *RcloneRunner) CopyTo(ctx context.Context, localPath, remotePath string,
 
 // LsJSON 执行 `rclone lsjson <remote> --max-depth N` 并解析 JSON 数组。
 func (r *RcloneRunner) LsJSON(ctx context.Context, remote string, maxDepth int) ([]map[string]any, error) {
-	runCtx := ctx
-	var cancel context.CancelFunc
-	runCtx, cancel = context.WithTimeout(ctx, 60*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, r.Binary, "--config", r.ConfigPath, "lsjson", remote, "--max-depth", strconv.Itoa(maxDepth))
 	var stdout, stderr bytes.Buffer

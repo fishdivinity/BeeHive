@@ -116,7 +116,7 @@ func appRequest(t *testing.T, app *fiber.App, method, path, token string, body [
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
@@ -130,7 +130,7 @@ func appRequest(t *testing.T, app *fiber.App, method, path, token string, body [
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
@@ -352,7 +352,7 @@ func TestImportUploadPreviewExecuteLifecycle(t *testing.T) {
 	if len(frames) < 7 {
 		t.Fatalf("execute frames = %v raw=%s", events, exec.body)
 	}
-	// stages: accounts(1/1), categories(1/2,2/2), tags(1/2,2/2), transactions(4/4), complete。
+	// 阶段：accounts(1/1), categories(1/2,2/2), tags(1/2,2/2), transactions(4/4), complete。
 	type stageKey struct {
 		stage   string
 		done    int
@@ -363,7 +363,8 @@ func TestImportUploadPreviewExecuteLifecycle(t *testing.T) {
 	var stages []stageKey
 	var complete map[string]any
 	for _, f := range frames {
-		if f.Event == "stage" {
+		switch f.Event {
+		case "stage":
 			stage, _ := f.Data["stage"].(string)
 			sk := stageKey{stage: stage, done: int(f.Data["done"].(float64)), total: int(f.Data["total"].(float64))}
 			if v, ok := f.Data["skipped"]; ok {
@@ -371,7 +372,7 @@ func TestImportUploadPreviewExecuteLifecycle(t *testing.T) {
 				sk.hasSkip = true
 			}
 			stages = append(stages, sk)
-		} else if f.Event == "complete" {
+		case "complete":
 			complete = f.Data
 		}
 	}
@@ -433,17 +434,17 @@ func TestImportUploadPreviewExecuteLifecycle(t *testing.T) {
 
 	// 数据库投影与审计。
 	var ledgerInternalID string
-	if err := env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = 'IMP1'`).Scan(&ledgerInternalID); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = 'IMP1'`).Scan(&ledgerInternalID); err != nil {
 		t.Fatalf("ledger id: %v", err)
 	}
 	var txCount int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM read_tx_projection WHERE ledger_id = ?`, ledgerInternalID).Scan(&txCount); err != nil || txCount != 4 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM read_tx_projection WHERE ledger_id = ?`, ledgerInternalID).Scan(&txCount); err != nil || txCount != 4 {
 		t.Fatalf("projection tx count = %d err=%v", txCount, err)
 	}
 	var accountCount, categoryCount, tagCount int
-	_ = env.store.DB().QueryRow(`SELECT COUNT(*) FROM user_account_projection WHERE user_id = ?`, userID).Scan(&accountCount)
-	_ = env.store.DB().QueryRow(`SELECT COUNT(*) FROM user_category_projection WHERE user_id = ?`, userID).Scan(&categoryCount)
-	_ = env.store.DB().QueryRow(`SELECT COUNT(*) FROM user_tag_projection WHERE user_id = ?`, userID).Scan(&tagCount)
+	_ = env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM user_account_projection WHERE user_id = ?`, userID).Scan(&accountCount)
+	_ = env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM user_category_projection WHERE user_id = ?`, userID).Scan(&categoryCount)
+	_ = env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM user_tag_projection WHERE user_id = ?`, userID).Scan(&tagCount)
 	if accountCount != 2 || categoryCount != 3 || tagCount != 2 {
 		t.Fatalf("projections accounts=%d categories=%d tags=%d", accountCount, categoryCount, tagCount)
 	}
@@ -451,7 +452,7 @@ func TestImportUploadPreviewExecuteLifecycle(t *testing.T) {
 		auditUser, auditLedger sql.NullString
 		auditRaw               string
 	)
-	if err := env.store.DB().QueryRow(`SELECT user_id, ledger_id, metadata_json FROM audit_logs WHERE action = 'web_import_csv' ORDER BY id DESC LIMIT 1`).
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT user_id, ledger_id, metadata_json FROM audit_logs WHERE action = 'web_import_csv' ORDER BY id DESC LIMIT 1`).
 		Scan(&auditUser, &auditLedger, &auditRaw); err != nil {
 		t.Fatalf("audit: %v", err)
 	}
@@ -515,13 +516,13 @@ func TestImportUploadPreviewExecuteLifecycle(t *testing.T) {
 		t.Fatalf("reimport complete = %v raw=%s", complete2, exec2.body)
 	}
 	var ledger2ID string
-	_ = env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = 'IMP2'`).Scan(&ledger2ID)
-	rows, err := env.store.DB().Query(`SELECT tx_type, amount, happened_at, note, category_name, category_kind,
+	_ = env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = 'IMP2'`).Scan(&ledger2ID)
+	rows, err := env.store.DB().QueryContext(context.Background(), `SELECT tx_type, amount, happened_at, note, category_name, category_kind,
 		account_name, from_account_name, to_account_name, tags_csv FROM read_tx_projection WHERE ledger_id = ? ORDER BY tx_type, amount`, ledger2ID)
 	if err != nil {
 		t.Fatalf("query IMP2: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type impTx struct {
 		txType, happenedAt                         string
 		amount                                     float64
@@ -843,10 +844,10 @@ func newSharedImportEnv(t *testing.T, role string) *sharedImportEnv {
 	memberToken, memberID := env.register("shared-member@example.com", "web")
 	env.createLedger(ownerToken, "SHAREDIMP", "Shared", "CNY")
 	var ledgerID string
-	if err := env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = 'SHAREDIMP'`).Scan(&ledgerID); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = 'SHAREDIMP'`).Scan(&ledgerID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.DB().Exec(`INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES (?, ?, ?, '2026-01-01 00:00:00.000000')`,
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES (?, ?, ?, '2026-01-01 00:00:00.000000')`,
 		ledgerID, memberID, role); err != nil {
 		t.Fatalf("insert %s member: %v", role, err)
 	}
@@ -858,7 +859,7 @@ func newSharedImportEnv(t *testing.T, role string) *sharedImportEnv {
 
 func seedAccountProjection(t *testing.T, env *importTestEnv, userID, syncID, name string) {
 	t.Helper()
-	if _, err := env.store.DB().Exec(`INSERT INTO user_account_projection (user_id, sync_id, name, currency, initial_balance, hidden)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO user_account_projection (user_id, sync_id, name, currency, initial_balance, hidden)
 		VALUES (?, ?, ?, 'CNY', 0, 0)`, userID, syncID, name); err != nil {
 		t.Fatalf("seed account %q: %v", name, err)
 	}
@@ -866,7 +867,7 @@ func seedAccountProjection(t *testing.T, env *importTestEnv, userID, syncID, nam
 
 func seedCategoryProjection(t *testing.T, env *importTestEnv, userID, syncID, name, kind string, level int, parentName, parentSyncID any) {
 	t.Helper()
-	if _, err := env.store.DB().Exec(`INSERT INTO user_category_projection (user_id, sync_id, name, kind, level, parent_name, parent_sync_id)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO user_category_projection (user_id, sync_id, name, kind, level, parent_name, parent_sync_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, userID, syncID, name, kind, level, parentName, parentSyncID); err != nil {
 		t.Fatalf("seed category %q: %v", name, err)
 	}
@@ -874,7 +875,7 @@ func seedCategoryProjection(t *testing.T, env *importTestEnv, userID, syncID, na
 
 func seedTagProjection(t *testing.T, env *importTestEnv, userID, syncID, name string) {
 	t.Helper()
-	if _, err := env.store.DB().Exec(`INSERT INTO user_tag_projection (user_id, sync_id, name)
+	if _, err := env.store.DB().ExecContext(context.Background(), `INSERT INTO user_tag_projection (user_id, sync_id, name)
 		VALUES (?, ?, ?)`, userID, syncID, name); err != nil {
 		t.Fatalf("seed tag %q: %v", name, err)
 	}
@@ -883,7 +884,7 @@ func seedTagProjection(t *testing.T, env *importTestEnv, userID, syncID, name st
 func dbCount(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+	if err := db.QueryRowContext(context.Background(), query, args...).Scan(&n); err != nil {
 		t.Fatalf("count %q: %v", query, err)
 	}
 	return n
@@ -939,7 +940,7 @@ func snapshotImportSideEffects(t *testing.T, env *importTestEnv, ledgerID string
 	count := func(query string, args ...any) int {
 		t.Helper()
 		var n int
-		if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+		if err := db.QueryRowContext(context.Background(), query, args...).Scan(&n); err != nil {
 			t.Fatalf("side-effect count %q: %v", query, err)
 		}
 		return n
@@ -988,14 +989,14 @@ func assertSharedViewerImportRejected(t *testing.T) {
 		t.Fatalf("viewer upload shared side effects changed: before=%+v after=%+v", before, after)
 	}
 	var viewerAttachments int
-	if err := env.store.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE user_id = ?`, se.memberID).Scan(&viewerAttachments); err != nil || viewerAttachments != 0 {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE user_id = ?`, se.memberID).Scan(&viewerAttachments); err != nil || viewerAttachments != 0 {
 		t.Fatalf("viewer attachment rows = %d err=%v want 0", viewerAttachments, err)
 	}
 
 	// 2) viewer 的个人账本仍是 owner：可正常上传/预览/执行；预览时把目标改到共享账本被拒且 token 不变。
 	env.createLedger(se.memberToken, "VPERS", "Viewer Personal", "CNY")
 	var personalLedgerID string
-	if err := env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = 'VPERS'`).Scan(&personalLedgerID); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = 'VPERS'`).Scan(&personalLedgerID); err != nil {
 		t.Fatalf("query personal ledger: %v", err)
 	}
 	personalBefore := snapshotImportSideEffects(t, env, se.ledgerID)
@@ -1058,7 +1059,7 @@ func assertSharedViewerImportRejected(t *testing.T) {
 		t.Fatalf("editor upload before demotion = %d %s", editorUp.status, editorUp.body)
 	}
 	demotedTok := parseJSONMap(t, editorUp.body)["import_token"].(string)
-	if _, err := env2.store.DB().Exec(`UPDATE ledger_members SET role = 'viewer' WHERE ledger_id = ? AND user_id = ?`, se2.ledgerID, se2.memberID); err != nil {
+	if _, err := env2.store.DB().ExecContext(context.Background(), `UPDATE ledger_members SET role = 'viewer' WHERE ledger_id = ? AND user_id = ?`, se2.ledgerID, se2.memberID); err != nil {
 		t.Fatalf("demote editor to viewer: %v", err)
 	}
 	rejectBefore := snapshotImportSideEffects(t, env2, se2.ledgerID)
@@ -1072,7 +1073,7 @@ func assertSharedViewerImportRejected(t *testing.T) {
 		t.Fatalf("demoted viewer preview/execute side effects changed: before=%+v after=%+v", rejectBefore, rejectAfter)
 	}
 	// token 未被消费：恢复 editor 后仍可 preview（未生成计划且可继续）。
-	if _, err := env2.store.DB().Exec(`UPDATE ledger_members SET role = 'editor' WHERE ledger_id = ? AND user_id = ?`, se2.ledgerID, se2.memberID); err != nil {
+	if _, err := env2.store.DB().ExecContext(context.Background(), `UPDATE ledger_members SET role = 'editor' WHERE ledger_id = ? AND user_id = ?`, se2.ledgerID, se2.memberID); err != nil {
 		t.Fatalf("restore editor: %v", err)
 	}
 	restored := appRequest(t, env2.app, http.MethodPost, "/api/v1/import/"+demotedTok+"/preview", se2.memberToken,
@@ -1128,7 +1129,7 @@ func assertSharedMemberOwnEntitiesImportSucceeds(t *testing.T, role string) {
 	}
 	// 审计按导入者，newAccounts 含现金。
 	var auditUser, auditMeta string
-	if err := se.env.store.DB().QueryRow(`SELECT user_id, metadata_json FROM audit_logs
+	if err := se.env.store.DB().QueryRowContext(context.Background(), `SELECT user_id, metadata_json FROM audit_logs
 		WHERE action = 'web_import_csv' AND ledger_id = ?`, se.ledgerID).Scan(&auditUser, &auditMeta); err != nil {
 		t.Fatalf("audit: %v", err)
 	}
@@ -1427,7 +1428,7 @@ func TestImportSharedLedgerEditorAndRollback(t *testing.T) {
 		}
 		var parentSync, parentName string
 		var level int
-		if err := se.env.store.DB().QueryRow(`SELECT parent_sync_id, parent_name, level FROM user_category_projection
+		if err := se.env.store.DB().QueryRowContext(context.Background(), `SELECT parent_sync_id, parent_name, level FROM user_category_projection
 			WHERE user_id = ? AND name = 'Lunch'`, se.memberID).Scan(&parentSync, &parentName, &level); err != nil {
 			t.Fatalf("child category projection: %v", err)
 		}
@@ -1459,13 +1460,13 @@ func TestImportSharedLedgerEditorAndRollback(t *testing.T) {
 			}
 		}
 		var newParentID string
-		if err := se.env.store.DB().QueryRow(`SELECT sync_id FROM user_category_projection
+		if err := se.env.store.DB().QueryRowContext(context.Background(), `SELECT sync_id FROM user_category_projection
 			WHERE user_id = ? AND name = '自选' AND sync_id <> 'cat_member_self'`, se.memberID).Scan(&newParentID); err != nil {
 			t.Fatalf("new parent category: %v", err)
 		}
 		var childParentID string
 		var childLevel int
-		if err := se.env.store.DB().QueryRow(`SELECT parent_sync_id, level FROM user_category_projection
+		if err := se.env.store.DB().QueryRowContext(context.Background(), `SELECT parent_sync_id, level FROM user_category_projection
 			WHERE user_id = ? AND name = '子类'`, se.memberID).Scan(&childParentID, &childLevel); err != nil {
 			t.Fatalf("child category: %v", err)
 		}
@@ -1500,14 +1501,14 @@ func TestImportConcurrentExecuteSameToken(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/import/"+tok+"/execute", nil)
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/import/"+tok+"/execute", nil)
 			req.Header.Set("Authorization", "Bearer "+token)
 			resp, err := env.app.Test(req, defaultAppTestConfig)
 			if err != nil {
 				results <- result{status: 0, body: []byte(err.Error())}
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			raw, _ := io.ReadAll(resp.Body)
 			results <- result{status: resp.StatusCode, body: raw}
 		})
@@ -1531,9 +1532,9 @@ func TestImportConcurrentExecuteSameToken(t *testing.T) {
 		t.Fatalf("concurrent execute results ok=%d gone=%d", okCount, goneCount)
 	}
 	var ledgerID string
-	_ = env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = 'RACE'`).Scan(&ledgerID)
+	_ = env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = 'RACE'`).Scan(&ledgerID)
 	var count int
-	_ = env.store.DB().QueryRow(`SELECT COUNT(*) FROM read_tx_projection WHERE ledger_id = ?`, ledgerID).Scan(&count)
+	_ = env.store.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM read_tx_projection WHERE ledger_id = ?`, ledgerID).Scan(&count)
 	if count != 1 {
 		t.Fatalf("concurrent execute tx count = %d, want 1", count)
 	}
@@ -1601,10 +1602,10 @@ func TestImportScientificAmountsExecuteAndPersist(t *testing.T) {
 	}
 
 	var ledgerID string
-	if err := env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = 'SCI'`).Scan(&ledgerID); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = 'SCI'`).Scan(&ledgerID); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := env.store.DB().Query(`SELECT amount FROM read_tx_projection WHERE ledger_id = ? ORDER BY amount`, ledgerID)
+	rows, err := env.store.DB().QueryContext(context.Background(), `SELECT amount FROM read_tx_projection WHERE ledger_id = ? ORDER BY amount`, ledgerID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1612,16 +1613,16 @@ func TestImportScientificAmountsExecuteAndPersist(t *testing.T) {
 	for rows.Next() {
 		var amount float64
 		if err := rows.Scan(&amount); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			t.Fatal(err)
 		}
 		amounts = append(amounts, amount)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		t.Fatal(err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if len(amounts) != 2 || amounts[0] != 1200 || amounts[1] != 1500 {
 		t.Fatalf("read_tx_projection amounts = %v want [1200 1500]", amounts)
 	}
@@ -1652,7 +1653,7 @@ func TestImportScientificAmountsExecuteAndPersist(t *testing.T) {
 	}
 
 	var auditMeta string
-	if err := env.store.DB().QueryRow(`SELECT metadata_json FROM audit_logs
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT metadata_json FROM audit_logs
 		WHERE action = 'web_import_csv' AND ledger_id = ?`, ledgerID).Scan(&auditMeta); err != nil {
 		t.Fatalf("audit: %v", err)
 	}

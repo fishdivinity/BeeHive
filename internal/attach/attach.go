@@ -22,7 +22,7 @@ import (
 
 // 附件端点的稳定错误，路由层映射到契约状态码与文案。
 var (
-	ErrLedgerNotFound  = errors.New("Ledger not found")
+	ErrLedgerNotFound  = errors.New("Ledger not found") //nolint:staticcheck // 错误文案与上游/契约保持一致
 	ErrFileEmpty       = errors.New("Attachment file is empty")
 	ErrUploadTooLarge  = errors.New("Attachment upload too large")
 	ErrNotFound        = errors.New("Attachment not found")
@@ -474,7 +474,7 @@ func (s *Service) BatchExists(ctx context.Context, userID, ledgerExternalID stri
 		if err != nil {
 			return fmt.Errorf("查附件存在性：%w", err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		type hit struct {
 			id, sha string
 			size    int64

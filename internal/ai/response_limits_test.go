@@ -56,7 +56,14 @@ func (t *delayedTransport) RoundTrip(*http.Request) (*http.Response, error) {
 func TestStartStreamClosesLateResponseBody(t *testing.T) {
 	body := &notifyingBody{close: make(chan struct{})}
 	client := &http.Client{Transport: &delayedTransport{delay: 40 * time.Millisecond, body: body}}
-	_, _, err := startStream(context.Background(), client, "https://example.test/chat", nil, NewObject(), 5*time.Millisecond)
+	resp, cancel, err := startStream(context.Background(), client, "https://example.test/chat", nil, NewObject(), 5*time.Millisecond)
+	if resp != nil {
+		_ = resp.Body.Close()
+		t.Fatalf("startStream returned late response on timeout: %+v", resp)
+	}
+	if cancel != nil {
+		cancel()
+	}
 	if _, ok := errors.AsType[*transportTimeoutError](err); !ok {
 		t.Fatalf("startStream err = %v (%T), want transportTimeoutError", err, err)
 	}

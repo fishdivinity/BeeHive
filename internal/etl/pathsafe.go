@@ -222,7 +222,7 @@ func ensureCanonicalDir(path string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	prefix := ""
 	for _, comp := range suffix {
 		if prefix == "" {
@@ -318,15 +318,7 @@ func fileSHA256FromRoot(root *os.Root, rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func fileSHA256FromFile(f *os.File) (string, error) {
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err

@@ -68,9 +68,11 @@ func TestReemitPreservesLastEditedAndWireOmitsUpdatedBy(t *testing.T) {
 		t.Fatal(err)
 	}
 	txID := *txCreate.EntityID
-	u2 := Scope{UserID: testUser2, DeviceID: "d-u2", LedgerExternalID: testLedger,
+	u2 := Scope{
+		UserID: testUser2, DeviceID: "d-u2", LedgerExternalID: testLedger,
 		Method: "PATCH", Path: "/api/v1/write/ledgers/L1/transactions/" + txID,
-		RequiredRoles: []string{"owner", "editor"}}
+		RequiredRoles: []string{"owner", "editor"},
+	}
 	if _, err := env.eng.UpdateTransaction(env.ctx, u2, txID, map[string]any{"note": "edited by u2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +414,7 @@ func TestLegacySyncIDFallbackForEntitiesAndBatchDelete(t *testing.T) {
 		return *meta.EntityID
 	}
 	createAcc("A1")
-	a2 := createAcc("A2")
+	createAcc("A2")
 	// 投影查询顺序（无 ORDER BY，实际走 PK 索引按 sync_id 排序）决定 legacy 下标。
 	var ordered []string
 	if err := env.st.WithTx(env.ctx, func(tx *sql.Tx) error {
@@ -430,7 +432,7 @@ func TestLegacySyncIDFallbackForEntitiesAndBatchDelete(t *testing.T) {
 	if len(ordered) != 2 {
 		t.Fatalf("ordered accounts = %v", ordered)
 	}
-	a2 = ordered[1]
+	a2 := ordered[1]
 	// acc_1_legacy 命中第二个账户并就地改写投影 syncId。
 	updSc := env.userScope(testLedger, "/api/v1/write/ledgers/L1/accounts/acc_1_legacy", "PATCH", "")
 	meta, err := env.eng.UpdateAccount(env.ctx, updSc, "acc_1_legacy", map[string]any{"name": "A2x"})
@@ -526,11 +528,14 @@ func TestLegacySyncIDFallbackForEntitiesAndBatchDelete(t *testing.T) {
 
 	// 批量删除 legacy：按 snapshot 顺序（happened_at DESC）定位下标 1。
 	t1, _ := env.eng.CreateTransaction(env.ctx, env.userScope(testLedger, "/api/v1/write/ledgers/L1/transactions", "POST", ""), map[string]any{
-		"tx_type": "expense", "amount": 1.0, "happened_at": "2026-05-01T00:00:00+00:00"})
+		"tx_type": "expense", "amount": 1.0, "happened_at": "2026-05-01T00:00:00+00:00",
+	})
 	t2, _ := env.eng.CreateTransaction(env.ctx, env.userScope(testLedger, "/api/v1/write/ledgers/L1/transactions", "POST", ""), map[string]any{
-		"tx_type": "expense", "amount": 2.0, "happened_at": "2026-05-02T00:00:00+00:00"})
+		"tx_type": "expense", "amount": 2.0, "happened_at": "2026-05-02T00:00:00+00:00",
+	})
 	t3, _ := env.eng.CreateTransaction(env.ctx, env.userScope(testLedger, "/api/v1/write/ledgers/L1/transactions", "POST", ""), map[string]any{
-		"tx_type": "expense", "amount": 3.0, "happened_at": "2026-05-03T00:00:00+00:00"})
+		"tx_type": "expense", "amount": 3.0, "happened_at": "2026-05-03T00:00:00+00:00",
+	})
 	res, err := env.eng.BatchDeleteTransactions(env.ctx, env.userScope(testLedger, "/api/v1/write/ledgers/L1/transactions/batch/delete", "POST", ""),
 		batchDeleteDTO(0, []string{"tx_1_legacy"}))
 	if err != nil {
@@ -568,8 +573,10 @@ func TestUpdateEntityWireExactKeysAndFingerprintVector(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := env.lastChange()
-	wantAcc := map[string]bool{"syncId": true, "name": true, "initialBalance": true, "hidden": true, "excludeFromTotal": true,
-		"createdByUserId": true, "updatedByUserId": true}
+	wantAcc := map[string]bool{
+		"syncId": true, "name": true, "initialBalance": true, "hidden": true, "excludeFromTotal": true,
+		"createdByUserId": true, "updatedByUserId": true,
+	}
 	if len(last.Payload) != len(wantAcc) {
 		t.Fatalf("account update wire keys = %v want %v", last.Payload, wantAcc)
 	}

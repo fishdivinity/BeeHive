@@ -67,8 +67,8 @@ func analysisMeasureTotalAlloc(fn func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// TestAnalyzeTransactionsLargeLedgerStreams verifies aggregate semantics on a large
-// ledger and a bounded allocation budget (no full transaction slice).
+// TestAnalyzeTransactionsLargeLedgerStreams 验证大账本上的聚合语义
+// 与有界的内存分配预算（不会加载完整交易切片）。
 func TestAnalyzeTransactionsLargeLedgerStreams(t *testing.T) {
 	fixedNow := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
 	env := stateRetentionRegisterHandlers(t, newProtocolEnv(t, func(opts *Options) {
@@ -132,8 +132,8 @@ func TestAnalyzeTransactionsLargeLedgerStreams(t *testing.T) {
 	t.Logf("analyze total allocations = %d bytes", allocated)
 }
 
-// TestNetWorthHistoryLargeLedgerStreams verifies month bucketing and currency totals
-// while streaming transactions instead of materializing the ledger.
+// TestNetWorthHistoryLargeLedgerStreams 验证流式处理交易时的按月
+// 分桶与币种合计，而不是把整个账本物化到内存。
 func TestNetWorthHistoryLargeLedgerStreams(t *testing.T) {
 	fixedNow := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
 	env := stateRetentionRegisterHandlers(t, newProtocolEnv(t, func(opts *Options) {

@@ -93,8 +93,10 @@ func newWriteTestEnvAt(t *testing.T, path string, cfg *config.Config) *writeTest
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	return &writeTestEnv{t: t, app: app, auth: authSvc, store: st, write: writeSvc, hub: hub,
-		cfg: cfg, path: path, now: current, logBuf: &logBuf}
+	return &writeTestEnv{
+		t: t, app: app, auth: authSvc, store: st, write: writeSvc, hub: hub,
+		cfg: cfg, path: path, now: current, logBuf: &logBuf,
+	}
 }
 
 func newWriteTestEnv(t *testing.T, mutate func(*config.Config)) *writeTestEnv {
@@ -215,18 +217,18 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		t.Fatalf("ledger default device/payload = %q %s", dev, name)
 	}
 
-	// PATCH /write/ledgers/{id}/meta
+	// PATCH /write/ledgers/{id}/meta 更新账本元数据
 	status, meta, raw := env.send(web, http.MethodPatch, "/api/v1/write/ledgers/L01/meta",
 		map[string]any{"base_change_id": created["new_change_id"], "ledger_name": "Renamed"}, base)
 	requireOK(t, status, meta, raw, "update ledger meta")
 
-	// POST /write/ledgers/{id}/accounts
+	// POST /write/ledgers/{id}/accounts 创建账户
 	status, acc, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/accounts",
 		map[string]any{"base_change_id": 0, "name": "Cash", "account_type": "cash", "hidden": false}, base)
 	requireOK(t, status, acc, raw, "create account")
 	accID := acc["entity_id"].(string)
 
-	// PATCH account
+	// 更新账户（PATCH）
 	status, accUpd, raw := env.send(web, http.MethodPatch, "/api/v1/write/ledgers/L01/accounts/"+accID,
 		map[string]any{"base_change_id": 0, "name": "Wallet"}, base)
 	requireOK(t, status, accUpd, raw, "update account")
@@ -246,7 +248,7 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		_ = k
 	}
 
-	// POST categories / PATCH
+	// 创建/更新分类（POST / PATCH）
 	status, cat, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/categories",
 		map[string]any{"base_change_id": 0, "name": "Food", "kind": "expense", "level": 1}, base)
 	requireOK(t, status, cat, raw, "create category")
@@ -269,7 +271,7 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		}
 	}
 
-	// POST tags / PATCH
+	// 创建/更新标签（POST / PATCH）
 	status, tag, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/tags",
 		map[string]any{"base_change_id": 0, "name": "t1"}, base)
 	requireOK(t, status, tag, raw, "create tag")
@@ -278,11 +280,13 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		map[string]any{"base_change_id": 0, "name": "t1-renamed", "color": nil}, base)
 	requireOK(t, status, tagUpd, raw, "update tag")
 
-	// POST transaction create (with explicit device) / PATCH / DELETE
+	// 创建交易（显式指定设备，POST）/ PATCH / DELETE
 	status, tx, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/transactions",
-		map[string]any{"base_change_id": 0, "tx_type": "expense", "amount": 12.5,
+		map[string]any{
+			"base_change_id": 0, "tx_type": "expense", "amount": 12.5,
 			"happened_at": "2026-05-01T00:00:00Z", "note": "n", "category_id": catID,
-			"account_id": accID, "tags": []string{"t1-renamed"}},
+			"account_id": accID, "tags": []string{"t1-renamed"},
+		},
 		map[string]string{"X-Device-ID": "dev-tx"})
 	requireOK(t, status, tx, raw, "create tx")
 	txID := tx["entity_id"].(string)
@@ -321,7 +325,7 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		t.Fatal("PATCH transaction must update last_edited_by_user_id")
 	}
 
-	// batch create / batch delete
+	// 批量创建 / 批量删除
 	status, batch, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/transactions/batch",
 		map[string]any{
 			"base_change_id": 0,
@@ -356,7 +360,7 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 	}
 	batch1ID := batch1["created_sync_ids"].([]any)[0].(string)
 
-	// batch delete
+	// 批量删除
 	delBody := map[string]any{"base_change_id": 0, "tx_ids": []any{batch1ID, "tx_missing"}}
 	status, batchDel, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/transactions/batch/delete", delBody, base)
 	requireOK(t, status, batchDel, raw, "batch delete")
@@ -365,7 +369,7 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		t.Fatalf("batch delete body = %v", batchDel)
 	}
 
-	// budgets create/update/delete
+	// 预算创建/更新/删除
 	status, bgt, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/budgets",
 		map[string]any{"base_change_id": 0, "type": "total", "amount": 100.0}, base)
 	requireOK(t, status, bgt, raw, "create budget")
@@ -377,7 +381,7 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		map[string]any{"base_change_id": 0}, base)
 	requireOK(t, status, bgtDel, raw, "delete budget")
 
-	// exchange rate override PUT/DELETE
+	// 汇率覆盖 PUT/DELETE
 	status, put, raw := env.send(web, http.MethodPut, "/api/v1/write/exchange-rate-overrides",
 		map[string]any{"base_currency": "USD", "quote_currency": "CNY", "rate": "7.2"}, base)
 	requireOK(t, status, put, raw, "put override")
@@ -391,7 +395,7 @@ func TestWriteHTTPAll22EndpointsResponseShapeAndDefaults(t *testing.T) {
 		t.Fatalf("override delete = %v", delOvr)
 	}
 
-	// DELETE transaction, category, tag, account, ledger (after refs removed).
+	// 删除交易、分类、标签、账户、账本（先移除引用）。
 	status, delTx, raw := env.send(web, http.MethodDelete, "/api/v1/write/ledgers/L01/transactions/"+txID,
 		map[string]any{"base_change_id": 0}, base)
 	requireOK(t, status, delTx, raw, "delete tx")
@@ -486,8 +490,10 @@ func TestWriteHTTPBatchAttachmentValidationAndResolution(t *testing.T) {
 	// 正常解析：字段/顺序/sortOrder。
 	status, resolved, raw := env.send(web, http.MethodPost, "/api/v1/write/ledgers/L01/transactions/batch",
 		map[string]any{"base_change_id": 0, "transactions": []any{
-			map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z",
-				"attachments": []any{map[string]any{"cloudFileId": "f2"}, map[string]any{"cloudFileId": "f1"}}},
+			map[string]any{
+				"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z",
+				"attachments": []any{map[string]any{"cloudFileId": "f2"}, map[string]any{"cloudFileId": "f1"}},
+			},
 		}, "auto_ai_tag": false, "attach_image_id": nil, "locale": "zh"}, nil)
 	requireOK(t, status, resolved, raw, "batch attachments resolved")
 	txID := resolved["created_sync_ids"].([]any)[0].(string)
@@ -514,8 +520,10 @@ func TestWriteHTTPBatchAttachmentValidationAndResolution(t *testing.T) {
 		items []any
 		index int
 	}{
-		{"unknown", []any{map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z"},
-			map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z", "attachments": []any{map[string]any{"cloudFileId": "nope"}}}}, 1},
+		{"unknown", []any{
+			map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z"},
+			map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z", "attachments": []any{map[string]any{"cloudFileId": "nope"}}},
+		}, 1},
 		{"cross-ledger", []any{map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z", "attachments": []any{map[string]any{"cloudFileId": "f3"}}}}, 0},
 		{"category-icon", []any{map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z", "attachments": []any{map[string]any{"cloudFileId": "f4"}}}}, 0},
 		{"duplicate", []any{map[string]any{"amount": 1.0, "happened_at": "2026-05-01T00:00:00Z", "attachments": []any{map[string]any{"cloudFileId": "f1"}, map[string]any{"cloudFileId": "f1"}}}}, 0},
@@ -808,11 +816,11 @@ func TestWriteHTTPIdempotencyReplayReopenStrictBaseAndMetaNormalization(t *testi
 	requireOK(t, status, nil, raw, "batch delete ignores strict base")
 }
 
-// ---- WebSocket helpers ----
+// ---- WebSocket 辅助函数 ----
 
 func startWriteListener(t *testing.T, app *fiber.App) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -829,8 +837,11 @@ func expectNoFrame(t *testing.T, c *wsTestClient, d time.Duration, what string) 
 	t.Helper()
 	if _, _, err := c.readFrame(d); err == nil {
 		t.Fatalf("%s: unexpected frame", what)
-	} else if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
-		t.Fatalf("%s: unexpected close/error: %v", what, err)
+	} else {
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			t.Fatalf("%s: unexpected close/error: %v", what, err)
+		}
 	}
 }
 
@@ -844,12 +855,12 @@ func TestWriteWSBroadcastsSharedResourceAndLedgerDelete(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("owner ws status=%d", status)
 	}
-	defer ownerWS.conn.Close()
+	defer func() { _ = ownerWS.conn.Close() }()
 	editorWS, status := dialWS(t, addr, editor)
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("editor ws status=%d", status)
 	}
-	defer editorWS.conn.Close()
+	defer func() { _ = editorWS.conn.Close() }()
 
 	status, _, raw := env.send(owner, http.MethodPost, "/api/v1/write/ledgers",
 		map[string]any{"ledger_id": "L01", "ledger_name": "Shared"}, nil)

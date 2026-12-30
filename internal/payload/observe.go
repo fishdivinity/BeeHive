@@ -11,10 +11,14 @@ import (
 type Result string
 
 const (
-	ResultOK          Result = "ok"
-	ResultInvalid     Result = "invalid"
+	// ResultOK 表示编解码成功。
+	ResultOK Result = "ok"
+	// ResultInvalid 表示输入无效。
+	ResultInvalid Result = "invalid"
+	// ResultUnsupported 表示不支持的编码模式或信封版本。
 	ResultUnsupported Result = "unsupported"
-	ResultError       Result = "error"
+	// ResultError 表示编解码或边界操作失败。
+	ResultError Result = "error"
 )
 
 // 边界操作名，作为指标标签的有限取值集合。

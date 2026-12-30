@@ -1,6 +1,7 @@
 GO      ?= go
 PYTHON  ?= python
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+EXE     := $(shell $(GO) env GOEXE)
+VERSION ?= $(shell cat internal/buildinfo/VERSION)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 BUILT   ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 SPEC    ?= internal/contract/spec/contract.json
@@ -9,17 +10,17 @@ FUZZTIME ?= 30s
 MEMCHECK_ARGS ?=
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILT)
 
-.PHONY: all build beecount-cloud-migrate run test race fmt fmt-check vet lint lint-all vulncheck cover cover-check fuzz memcheck memcheck-list gen gen-check licenses licenses-check changelog-check changelog-archive verify preflight clean docker bench-selftest bench-probe
+.PHONY: all build beecount-cloud-migrate run test race fmt fmt-check vet lint lint-all vulncheck cover cover-check fuzz release-check memcheck memcheck-list gen gen-check licenses licenses-check changelog-check changelog-archive verify preflight clean docker bench-selftest bench-probe
 
 all: build
 
 build:
 	@mkdir -p bin
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/beehive ./cmd/beehive
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/beehive$(EXE) ./cmd/beehive
 
 beecount-cloud-migrate:
 	@mkdir -p bin
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/beecount-cloud-migrate ./cmd/beecountcloudmigrate
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/beecount-cloud-migrate$(EXE) ./cmd/beecountcloudmigrate
 
 run:
 	$(GO) run ./cmd/beehive
@@ -56,9 +57,16 @@ cover:
 cover-check:
 	sh scripts/qa/coverage.sh --check
 
-# 复用现有 fuzz 种子语料；默认 30 秒，失败样本留在 Go fuzz 缓存中供重放。
+# 复用现有 fuzz 种子语料；默认每个目标 30 秒，失败样本留在 Go fuzz 缓存中供重放。
 fuzz:
 	$(GO) test ./internal/contract -run='^$$' -fuzz=FuzzResolveErrorCodeInputs -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/pyjson -run='^$$' -fuzz=FuzzValidateObjectStringMatchesDecodeOrdered -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/mcp -run='^$$' -fuzz=FuzzValidateStandardBase64 -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/mcp -run='^$$' -fuzz=FuzzRawJSONObjectFields -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/routers -run='^$$' -fuzz=FuzzDecodeBackupSnapshotBodyFieldsMatchesRawMessageMap -fuzztime=$(FUZZTIME)
+
+# 发布前本地检查：覆盖率下限与 fuzz 不进 CI，发布前在本机执行。
+release-check: cover-check fuzz
 
 memcheck:
 	$(PYTHON) scripts/qa/memcheck.py --build $(MEMCHECK_ARGS)
@@ -79,7 +87,7 @@ licenses:
 licenses-check:
 	$(GO) run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
 
-# 中英两份对得上、版本从新到旧、归档链完整；发布说明由 releases/vX.Y.Z.md 提供。
+# 中英两份对得上、版本从新到旧、归档链完整；发布说明由 releases/X.Y.Z.md 提供。
 changelog-check:
 	$(GO) run ./cmd/changelog check
 

@@ -207,7 +207,7 @@ func authRequest(t *testing.T, app *fiber.App, method, path string, body any, he
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -218,7 +218,7 @@ func authRequest(t *testing.T, app *fiber.App, method, path string, body any, he
 	if err != nil {
 		t.Fatalf("%s %s：%v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("读响应体：%v", err)
@@ -240,7 +240,7 @@ func authRequestFromRemote(t *testing.T, app *fiber.App, remoteIP, method, path 
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	req.RemoteAddr = remoteIP + ":1234"
 	req.Header.Set("X-Forwarded-For", remoteIP)
 	if body != nil {
@@ -253,7 +253,7 @@ func authRequestFromRemote(t *testing.T, app *fiber.App, remoteIP, method, path 
 	if err != nil {
 		t.Fatalf("%s %s：%v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("读响应体：%v", err)
@@ -274,7 +274,7 @@ func authRequestNoFatal(app *fiber.App, method, path string, body any, headers m
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -285,7 +285,7 @@ func authRequestNoFatal(app *fiber.App, method, path string, body any, headers m
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return 0, nil, nil, err
@@ -488,7 +488,7 @@ func TestTwoFactorFullLifecycleAndVerifyRateLimit(t *testing.T) {
 		t.Fatalf("verify 限流 = %d %v", status, limited)
 	}
 
-	// regenerate & disable
+	// 重新生成恢复码并禁用 2FA
 	status, regen, raw := authRequest(t, env.app, http.MethodPost, "/api/v1/auth/2fa/recovery-codes/regenerate",
 		map[string]any{"code": code}, bearer(access))
 	if status != http.StatusOK || len(regen["recovery_codes"].([]any)) != 10 {
@@ -644,7 +644,7 @@ func TestPATSafetyExclusivityAndLifecycle(t *testing.T) {
 	}
 	// 上游 pats.py:157,259 用 json.dumps(list(req.scopes)) 默认参数（", " / ": "、ensure_ascii=True）。
 	var scopesStored string
-	if err := env.store.DB().QueryRow(`SELECT scopes_json FROM personal_access_tokens WHERE id=?`, patID).Scan(&scopesStored); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT scopes_json FROM personal_access_tokens WHERE id=?`, patID).Scan(&scopesStored); err != nil {
 		t.Fatal(err)
 	}
 	if scopesStored != `["mcp:read", "mcp:write"]` {
@@ -1044,8 +1044,11 @@ func TestRateLimiterFakeClockCleanupCapReset(t *testing.T) {
 
 	// 基础行为：滑动窗口、拒绝、Reset
 	basic := NewRateLimiter(now)
-	if !basic.Allow("k", 2, time.Minute) || !basic.Allow("k", 2, time.Minute) {
-		t.Fatal("前两次应放行")
+	if !basic.Allow("k", 2, time.Minute) {
+		t.Fatal("第一次应放行")
+	}
+	if !basic.Allow("k", 2, time.Minute) {
+		t.Fatal("第二次应放行")
 	}
 	if basic.Allow("k", 2, time.Minute) {
 		t.Fatal("第三次应拒绝")

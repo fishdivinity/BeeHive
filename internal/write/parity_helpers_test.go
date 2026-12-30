@@ -67,7 +67,9 @@ func TestWriteNumberHelpersPythonSemantics(t *testing.T) {
 		in   any
 		want int64
 	}{
-		{json.Number("5"), 5}, {json.Number("5.9"), 5}, {json.Number("-5.9"), -5},
+		{json.Number("5"), 5},
+		{json.Number("5.9"), 5},
+		{json.Number("-5.9"), -5},
 		{json.Number("9007199254740993"), 9007199254740993},
 	} {
 		if got := looseInt(c.in, 9); got != c.want {

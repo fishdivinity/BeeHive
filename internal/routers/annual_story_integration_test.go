@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -32,7 +33,7 @@ func annualRequest(
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -43,7 +44,7 @@ func annualRequest(
 	if err != nil {
 		t.Fatalf("%s %s：%v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("读响应体：%v", err)
@@ -110,7 +111,7 @@ func TestAnnualStoryScopeBoundsAndPrivacy(t *testing.T) {
 		}
 	}
 
-	status, parsed, raw, headers := annualRequest(t, env.app, http.MethodGet, url, webToken, nil)
+	status, _, raw, headers := annualRequest(t, env.app, http.MethodGet, url, webToken, nil)
 	if status != http.StatusOK || string(bytes.TrimSpace(raw)) != "null" {
 		t.Fatalf("空年度 = %d %s", status, raw)
 	}
@@ -119,19 +120,31 @@ func TestAnnualStoryScopeBoundsAndPrivacy(t *testing.T) {
 	}
 
 	changes := []map[string]any{
-		{"syncId": "PRIVATE_TX_0", "type": "income", "amount": 1.05, "categoryName": "餐饮",
-			"happenedAt": "2023-01-09T16:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT"},
-		{"syncId": "PRIVATE_TX_1", "type": "expense", "amount": 1.05, "categoryName": "餐饮",
-			"happenedAt": "2024-01-09T16:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT"},
-		{"syncId": "PRIVATE_TX_2", "type": "expense", "amount": 1.05, "categoryName": "餐饮",
+		{
+			"syncId": "PRIVATE_TX_0", "type": "income", "amount": 1.05, "categoryName": "餐饮",
+			"happenedAt": "2023-01-09T16:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT",
+		},
+		{
+			"syncId": "PRIVATE_TX_1", "type": "expense", "amount": 1.05, "categoryName": "餐饮",
+			"happenedAt": "2024-01-09T16:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT",
+		},
+		{
+			"syncId": "PRIVATE_TX_2", "type": "expense", "amount": 1.05, "categoryName": "餐饮",
 			"happenedAt": "2024-02-29T08:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT",
-			"excludeFromStats": true},
-		{"syncId": "PRIVATE_TX_3", "type": "transfer", "amount": 1.05, "categoryName": "餐饮",
-			"happenedAt": "2024-06-10T00:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT"},
-		{"syncId": "PRIVATE_TX_4", "type": "income", "amount": 1.05, "categoryName": "餐饮",
-			"happenedAt": "2025-01-09T15:59:59Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT"},
-		{"syncId": "PRIVATE_TX_5", "type": "expense", "amount": 1.05, "categoryName": "餐饮",
-			"happenedAt": "2025-01-09T16:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT"},
+			"excludeFromStats": true,
+		},
+		{
+			"syncId": "PRIVATE_TX_3", "type": "transfer", "amount": 1.05, "categoryName": "餐饮",
+			"happenedAt": "2024-06-10T00:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT",
+		},
+		{
+			"syncId": "PRIVATE_TX_4", "type": "income", "amount": 1.05, "categoryName": "餐饮",
+			"happenedAt": "2025-01-09T15:59:59Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT",
+		},
+		{
+			"syncId": "PRIVATE_TX_5", "type": "expense", "amount": 1.05, "categoryName": "餐饮",
+			"happenedAt": "2025-01-09T16:00:00Z", "note": "PRIVATE_NOTE", "accountName": "PRIVATE_ACCOUNT",
+		},
 	}
 	annualPushTransactions(t, env, appToken, appDevice, "year-test", changes)
 
@@ -194,7 +207,7 @@ func TestAnnualStoryScopeBoundsAndPrivacy(t *testing.T) {
 		len(preview) != 2 || headers.Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("preview = %d %v %s", status, preview, raw)
 	}
-	status, parsed, raw, _ = annualRequest(t, env.app, http.MethodGet,
+	status, _, raw, _ = annualRequest(t, env.app, http.MethodGet,
 		"/api/v1/read/ledgers/year-test/annual-story?year=2026&zone=Asia/Shanghai&preview=true", webToken, nil)
 	if status != http.StatusOK || string(bytes.TrimSpace(raw)) != "null" {
 		t.Fatalf("未到年底 preview = %d %s", status, raw)
@@ -262,9 +275,11 @@ func TestAnnualStoryOwnerCategoryHierarchyOnSharedLedger(t *testing.T) {
 		}),
 	})
 	annualPushTransactions(t, env, ownerToken, ownerDevice, "shared-cat", []map[string]any{
-		{"syncId": "shared-tx", "type": "expense", "amount": 12.34, "categoryName": "午餐",
+		{
+			"syncId": "shared-tx", "type": "expense", "amount": 12.34, "categoryName": "午餐",
 			"categoryId": "owner-lunch", "categoryKind": "expense",
-			"happenedAt": "2024-03-01T00:00:00Z"},
+			"happenedAt": "2024-03-01T00:00:00Z",
+		},
 	})
 	editor := registerUser(t, env.app, "cat-editor@example.org", "app")
 	editorToken, editorDevice := readToken(t, editor)
@@ -302,16 +317,26 @@ func TestAnnualStoryPartialYearAndPreviousClamp(t *testing.T) {
 	token, device := readToken(t, owner)
 	annualSeedLedger(t, env, token, device, "partial-ledger", "CNY", 10)
 	annualPushTransactions(t, env, token, device, "partial-ledger", []map[string]any{
-		{"syncId": "prior-in", "type": "income", "amount": 1.00, "categoryName": "工资",
-			"happenedAt": "2025-01-09T16:00:00Z"},
-		{"syncId": "prior-edge-out", "type": "expense", "amount": 9.99, "categoryName": "边界",
-			"happenedAt": "2025-06-20T12:00:00Z"},
-		{"syncId": "prior-edge-in", "type": "expense", "amount": 2.00, "categoryName": "边界",
-			"happenedAt": "2025-06-20T11:59:59Z"},
-		{"syncId": "current-in", "type": "expense", "amount": 3.00, "categoryName": "本期",
-			"happenedAt": "2026-06-20T11:59:59Z"},
-		{"syncId": "current-out", "type": "expense", "amount": 4.00, "categoryName": "超出",
-			"happenedAt": "2026-06-20T12:00:00Z"},
+		{
+			"syncId": "prior-in", "type": "income", "amount": 1.00, "categoryName": "工资",
+			"happenedAt": "2025-01-09T16:00:00Z",
+		},
+		{
+			"syncId": "prior-edge-out", "type": "expense", "amount": 9.99, "categoryName": "边界",
+			"happenedAt": "2025-06-20T12:00:00Z",
+		},
+		{
+			"syncId": "prior-edge-in", "type": "expense", "amount": 2.00, "categoryName": "边界",
+			"happenedAt": "2025-06-20T11:59:59Z",
+		},
+		{
+			"syncId": "current-in", "type": "expense", "amount": 3.00, "categoryName": "本期",
+			"happenedAt": "2026-06-20T11:59:59Z",
+		},
+		{
+			"syncId": "current-out", "type": "expense", "amount": 4.00, "categoryName": "超出",
+			"happenedAt": "2026-06-20T12:00:00Z",
+		},
 	})
 	status, data, raw, _ := annualRequest(t, env.app, http.MethodGet,
 		"/api/v1/read/ledgers/partial-ledger/annual-story?year=2026&zone=Asia/Shanghai", token, nil)
@@ -345,10 +370,14 @@ func TestAnnualStoryDSTDateAndHourAttribution(t *testing.T) {
 	token, device := readToken(t, owner)
 	annualSeedLedger(t, env, token, device, "dst-ledger", "CNY", 1)
 	annualPushTransactions(t, env, token, device, "dst-ledger", []map[string]any{
-		{"syncId": "dst-1", "type": "expense", "amount": 10.00, "categoryName": "DST",
-			"happenedAt": "2024-03-10T06:30:00Z"},
-		{"syncId": "dst-2", "type": "expense", "amount": 10.00, "categoryName": "DST",
-			"happenedAt": "2024-03-10T07:30:00Z"},
+		{
+			"syncId": "dst-1", "type": "expense", "amount": 10.00, "categoryName": "DST",
+			"happenedAt": "2024-03-10T06:30:00Z",
+		},
+		{
+			"syncId": "dst-2", "type": "expense", "amount": 10.00, "categoryName": "DST",
+			"happenedAt": "2024-03-10T07:30:00Z",
+		},
 	})
 	status, data, raw, _ := annualRequest(t, env.app, http.MethodGet,
 		"/api/v1/read/ledgers/dst-ledger/annual-story?year=2024&zone=America%2FNew_York", token, nil)
@@ -379,7 +408,7 @@ func TestAnnualStoryLargeInputAndMissingCurrency(t *testing.T) {
 	annualSeedLedger(t, env, token, device, "bulk-ledger", "CNY", 1)
 
 	var ledgerID string
-	if err := env.store.DB().QueryRow(`SELECT id FROM ledgers WHERE external_id = ?`, "bulk-ledger").Scan(&ledgerID); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT id FROM ledgers WHERE external_id = ?`, "bulk-ledger").Scan(&ledgerID); err != nil {
 		t.Fatalf("查账本 id：%v", err)
 	}
 	const bulkRows = 10001
@@ -391,7 +420,7 @@ func TestAnnualStoryLargeInputAndMissingCurrency(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer stmt.Close()
+		defer func() { _ = stmt.Close() }()
 		for i := range bulkRows {
 			if _, err := stmt.ExecContext(context.Background(), ledgerID, "bulk-"+strconv.Itoa(i), ownerID); err != nil {
 				return err
@@ -451,10 +480,14 @@ func TestAnnualStoryPreviousOnlyMissingCurrency(t *testing.T) {
 	token, device := readToken(t, owner)
 	annualSeedLedger(t, env, token, device, "prev-missing", "CNY", 1)
 	annualPushTransactions(t, env, token, device, "prev-missing", []map[string]any{
-		{"syncId": "current", "type": "expense", "amount": 5.00, "categoryName": "本期",
-			"happenedAt": "2024-03-01T00:00:00Z"},
-		{"syncId": "prior-foreign", "type": "income", "amount": 5.00, "categoryName": "上期",
-			"happenedAt": "2023-03-01T00:00:00Z", "currencyCode": "USD"},
+		{
+			"syncId": "current", "type": "expense", "amount": 5.00, "categoryName": "本期",
+			"happenedAt": "2024-03-01T00:00:00Z",
+		},
+		{
+			"syncId": "prior-foreign", "type": "income", "amount": 5.00, "categoryName": "上期",
+			"happenedAt": "2023-03-01T00:00:00Z", "currencyCode": "USD",
+		},
 	})
 	status, data, raw, _ := annualRequest(t, env.app, http.MethodGet,
 		"/api/v1/read/ledgers/prev-missing/annual-story?year=2024&zone=UTC", token, nil)
@@ -528,9 +561,16 @@ func TestAnnualMoneyCurrencyDigitsAndBreakdown(t *testing.T) {
 		scale int64
 		want  int64
 	}{
-		{1.05, 100, 105}, {1.005, 100, 101}, {2.675, 100, 268}, {0.03, 100, 3},
-		{7.21, 100, 721}, {1.005, 1000, 1005}, {1.00005, 10000, 10001},
-		{100, 1, 100}, {1e15, 1, 1_000_000_000_000_000}, {0, 100, 0},
+		{1.05, 100, 105},
+		{1.005, 100, 101},
+		{2.675, 100, 268},
+		{0.03, 100, 3},
+		{7.21, 100, 721},
+		{1.005, 1000, 1005},
+		{1.00005, 10000, 10001},
+		{100, 1, 100},
+		{1e15, 1, 1_000_000_000_000_000},
+		{0, 100, 0},
 	} {
 		got, err := annualMoneyMinor(tc.value, tc.scale)
 		if err != nil || got != tc.want {
@@ -569,16 +609,16 @@ func TestAnnualStoryBoundsAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := annualStoryBoundsAt(1900, 1, loc, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)); err != errAnnualProblem {
+	if _, err := annualStoryBoundsAt(1900, 1, loc, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)); !errors.Is(err, errAnnualProblem) {
 		t.Fatalf("年份下界 err = %v", err)
 	}
-	if _, err := annualStoryBoundsAt(2024, 29, loc, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)); err != errAnnualProblem {
+	if _, err := annualStoryBoundsAt(2024, 29, loc, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)); !errors.Is(err, errAnnualProblem) {
 		t.Fatalf("起始日 err = %v", err)
 	}
-	if _, err := annualStoryBoundsAt(2024, 0, loc, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)); err != errAnnualProblem {
+	if _, err := annualStoryBoundsAt(2024, 0, loc, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)); !errors.Is(err, errAnnualProblem) {
 		t.Fatalf("起始日 0 err = %v", err)
 	}
-	if _, err := annualStoryBoundsAt(2025, 10, loc, time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)); err != errAnnualEmptyYear {
+	if _, err := annualStoryBoundsAt(2025, 10, loc, time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)); !errors.Is(err, errAnnualEmptyYear) {
 		t.Fatalf("年度未开始 err = %v", err)
 	}
 	// 2024-02-29 的上一比较期在 2023 年截到 2 月 28 日。

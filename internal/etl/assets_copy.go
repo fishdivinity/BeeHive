@@ -24,7 +24,7 @@ type AssetPathRewrite struct {
 
 // UnmigratedAsset 记录源资产目录中未被 DB 引用、因而未复制的文件。
 type UnmigratedAsset struct {
-	Kind   string `json:"kind"` // attachments | backups
+	Kind   string `json:"kind"` // 取值：attachments | backups
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
 }
@@ -234,14 +234,14 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 		return rep, err
 	}
 	if srcAttachRoot != nil {
-		defer srcAttachRoot.Close()
+		defer func() { _ = srcAttachRoot.Close() }()
 	}
 	srcBackupRoot, err = openSourceRoot(layout.SourceBackupDir, "backups")
 	if err != nil {
 		return rep, err
 	}
 	if srcBackupRoot != nil {
-		defer srcBackupRoot.Close()
+		defer func() { _ = srcBackupRoot.Close() }()
 	}
 
 	if err := ensureCanonicalDir(layout.TargetRoot); err != nil {
@@ -259,7 +259,7 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 	if err != nil {
 		return rep, fmt.Errorf("打开目标资产根 %s：%w", layout.TargetRoot, err)
 	}
-	defer targetRoot.Close()
+	defer func() { _ = targetRoot.Close() }()
 	if err := ensureRootDirNoSymlink(targetRoot, "attachments"); err != nil {
 		return rep, fmt.Errorf("准备目标附件目录：%w", err)
 	}
@@ -299,7 +299,7 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 			}
 			clean, verr := validateAssetRelPath(rel)
 			if verr != nil {
-				return "", false, false, fmt.Errorf("%s 资产相对路径非法（%s）：%q", kind, verr, rawPath)
+				return "", false, false, fmt.Errorf("%s 资产相对路径非法（%w）：%q", kind, verr, rawPath)
 			}
 			rel = clean
 		} else {
@@ -317,9 +317,9 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 			case errors.Is(err, fs.ErrNotExist):
 				return "", false, false, fmt.Errorf("%s 源资产缺失 %s：%w", kind, srcDisplay, err)
 			case errors.Is(err, errAssetSymlink):
-				return "", false, false, fmt.Errorf("%s 源资产路径含 symlink（拒绝跟随复制）：%s（%v）", kind, srcDisplay, err)
+				return "", false, false, fmt.Errorf("%s 源资产路径含 symlink（拒绝跟随复制）：%s（%w）", kind, srcDisplay, err)
 			case errors.Is(err, errAssetBadComponent):
-				return "", false, false, fmt.Errorf("%s 源资产路径中间组件不是目录：%s（%v）", kind, srcDisplay, err)
+				return "", false, false, fmt.Errorf("%s 源资产路径中间组件不是目录：%s（%w）", kind, srcDisplay, err)
 			default:
 				return "", false, false, fmt.Errorf("%s 读取源资产 %s：%w", kind, srcDisplay, err)
 			}
@@ -360,7 +360,7 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 			return dstDisplay, needsRewrite && !alreadyTarget, true, nil
 		} else if !errors.Is(terr, fs.ErrNotExist) {
 			if errors.Is(terr, errAssetSymlink) || errors.Is(terr, errAssetBadComponent) {
-				return "", false, false, fmt.Errorf("%s 目标路径含 symlink/非目录组件（拒绝复用/写入）：%s（%v）", kind, dstDisplay, terr)
+				return "", false, false, fmt.Errorf("%s 目标路径含 symlink/非目录组件（拒绝复用/写入）：%s（%w）", kind, dstDisplay, terr)
 			}
 			return "", false, false, fmt.Errorf("检查目标资产 %s：%w", dstDisplay, terr)
 		}
@@ -369,7 +369,7 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 			dirRel = fullRel[:idx]
 		}
 		if err := ensureRootDirNoSymlink(targetRoot, dirRel); err != nil {
-			return "", false, false, fmt.Errorf("%s 创建目标目录失败（%v）：%s", kind, err, dstDisplay)
+			return "", false, false, fmt.Errorf("%s 创建目标目录失败（%w）：%s", kind, err, dstDisplay)
 		}
 		tmpRel := fullRel + ".etl-copy-tmp"
 		_ = targetRoot.Remove(tmpRel)
@@ -440,24 +440,24 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 		var path, sha sql.NullString
 		var size sql.NullInt64
 		if err := arows.Scan(&id, &path, &sha, &size); err != nil {
-			arows.Close()
+			_ = arows.Close()
 			return rep, err
 		}
 		if !path.Valid || strings.TrimSpace(path.String) == "" {
-			arows.Close()
+			_ = arows.Close()
 			return rep, fmt.Errorf("attachment_files id=%s 的 storage_path 为空", id)
 		}
 		if !size.Valid {
-			arows.Close()
+			_ = arows.Close()
 			return rep, fmt.Errorf("attachment_files id=%s 缺少 size_bytes", id)
 		}
 		atts = append(atts, attRow{id: id, path: path.String, sha: sha.String, size: size.Int64, hasSize: true})
 	}
 	if err := arows.Err(); err != nil {
-		arows.Close()
+		_ = arows.Close()
 		return rep, err
 	}
-	arows.Close()
+	_ = arows.Close()
 	for _, a := range atts {
 		dstPath, rewrite, _, err := copyOne(layout.SourceAttachmentDir, srcAttachRoot, layout.TargetAttachmentDir, "attachments", a.path, "attachments", a.sha, a.size, a.hasSize)
 		if err != nil {
@@ -487,20 +487,20 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 		var path, sha sql.NullString
 		var size sql.NullInt64
 		if err := brows.Scan(&id, &path, &sha, &size); err != nil {
-			brows.Close()
+			_ = brows.Close()
 			return rep, err
 		}
 		if !path.Valid || strings.TrimSpace(path.String) == "" {
-			brows.Close()
+			_ = brows.Close()
 			return rep, fmt.Errorf("backup_artifacts id=%s 的 storage_path 为空", id)
 		}
 		bkps = append(bkps, bkpRow{id: id, path: path.String, sha: sha.String, size: size.Int64, hasSize: size.Valid})
 	}
 	if err := brows.Err(); err != nil {
-		brows.Close()
+		_ = brows.Close()
 		return rep, err
 	}
-	brows.Close()
+	_ = brows.Close()
 	for _, b := range bkps {
 		dstPath, rewrite, _, err := copyOne(layout.SourceBackupDir, srcBackupRoot, layout.TargetBackupDir, "backups", b.path, "backups", b.sha, b.size, b.hasSize)
 		if err != nil {
@@ -525,20 +525,20 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 	for prows.Next() {
 		var userID, avatarID string
 		if err := prows.Scan(&userID, &avatarID); err != nil {
-			prows.Close()
+			_ = prows.Close()
 			return rep, err
 		}
 		if !safePathSegment(userID) || !safePathSegment(avatarID) {
-			prows.Close()
+			_ = prows.Close()
 			return rep, fmt.Errorf("头像路径非法：user_id=%q avatar_file_id=%q", userID, avatarID)
 		}
 		avatars = append(avatars, avatarRow{userID, avatarID})
 	}
 	if err := prows.Err(); err != nil {
-		prows.Close()
+		_ = prows.Close()
 		return rep, err
 	}
-	prows.Close()
+	_ = prows.Close()
 	for _, av := range avatars {
 		rel := filepath.Join("profile-avatars", av.userID, av.avatarID)
 		if _, _, _, err := copyOne(layout.SourceAttachmentDir, srcAttachRoot, layout.TargetAttachmentDir, "attachments", rel, "attachments", "", 0, false); err != nil {
@@ -558,16 +558,16 @@ func copyRunAssets(ctx context.Context, db *sql.DB, opts Options, layout assetCo
 		var userID, syncID string
 		var path sql.NullString
 		if err := crows.Scan(&userID, &syncID, &path); err != nil {
-			crows.Close()
+			_ = crows.Close()
 			return rep, err
 		}
 		icons = append(icons, iconRow{userID, syncID, path.String})
 	}
 	if err := crows.Err(); err != nil {
-		crows.Close()
+		_ = crows.Close()
 		return rep, err
 	}
-	crows.Close()
+	_ = crows.Close()
 	for _, ic := range icons {
 		dstPath, rewrite, _, err := copyOne(layout.SourceAttachmentDir, srcAttachRoot, layout.TargetAttachmentDir, "attachments", ic.path, "attachments", "", 0, false)
 		if err != nil {

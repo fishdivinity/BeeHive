@@ -166,10 +166,10 @@ func formFile(form *multipart.Form, field string) (*multipart.FileHeader, *httpx
 	return files[0], nil
 }
 
-// readUploadFileLimited reads at most limit bytes of a multipart file. A file
-// whose declared size already exceeds the limit is rejected without opening it,
-// and the read itself is bounded to limit+1 bytes so an oversized upload is
-// never buffered in full. A non-positive limit reads without a bound.
+// readUploadFileLimited 最多读取 multipart 文件的 limit 字节。声明大小
+// 已超过上限的文件会在打开前被拒绝，读取本身也被限制为
+// limit+1 字节，因此超大上传不会被完整缓冲。limit 非正数时
+// 不设上限读取。
 func readUploadFileLimited(fh *multipart.FileHeader, limit int64) ([]byte, bool, *httpx.APIError) {
 	if fh == nil {
 		return nil, false, validationError("file", "Input should be a valid file")
@@ -181,7 +181,7 @@ func readUploadFileLimited(fh *multipart.FileHeader, limit int64) ([]byte, bool,
 	if err != nil {
 		return nil, false, validationError("file", "Input should be a valid file")
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var reader io.Reader = f
 	if limit > 0 {
 		reader = io.LimitReader(f, limit+1)

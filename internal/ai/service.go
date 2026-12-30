@@ -161,7 +161,7 @@ func internalAPIError() *httpx.APIError {
 
 func apiErr(status int, message, errorCode string, extra ...any) *httpx.APIError {
 	e := &httpx.APIError{Status: status, Message: message}
-	e.WithExtra("error_code", errorCode)
+	e = e.WithExtra("error_code", errorCode)
 	for i := 0; i+1 < len(extra); i += 2 {
 		if key, ok := extra[i].(string); ok {
 			e = e.WithExtra(key, extra[i+1])
@@ -261,7 +261,6 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 	err := s.store.WithTx(ctx, func(tx *sql.Tx) error {
 		contextUserID := userID
 		contextIsOwner := true
-		ledgerCurrency := "CNY"
 		if ledgerID != nil && *ledgerID != "" {
 			access, err := store.SharedLedgerAccessTx(ctx, tx, userID, *ledgerID)
 			if err != nil {
@@ -276,8 +275,7 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 			if rawCurrency == "" {
 				rawCurrency = "CNY"
 			}
-			ledgerCurrency = strings.ToUpper(strings.TrimSpace(rawCurrency))
-			out.LedgerCurrency = ledgerCurrency
+			out.LedgerCurrency = strings.ToUpper(strings.TrimSpace(rawCurrency))
 		} else {
 			rows, err := tx.QueryContext(ctx, `SELECT id, currency FROM ledgers WHERE user_id = ?`, userID)
 			if err != nil {
@@ -291,16 +289,16 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 			for rows.Next() {
 				var row ledgerRow
 				if err := rows.Scan(&row.id, &row.currency); err != nil {
-					rows.Close()
+					_ = rows.Close()
 					return err
 				}
 				ledgers = append(ledgers, row)
 			}
 			if err := rows.Err(); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
-			rows.Close()
+			_ = rows.Close()
 			if len(ledgers) == 0 {
 				return nil
 			}
@@ -312,8 +310,7 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 				if raw == "" {
 					raw = "CNY"
 				}
-				ledgerCurrency = strings.ToUpper(strings.TrimSpace(raw))
-				out.LedgerCurrency = ledgerCurrency
+				out.LedgerCurrency = strings.ToUpper(strings.TrimSpace(raw))
 			} else {
 				out.LedgerCurrency = "CNY"
 			}
@@ -330,7 +327,7 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 		for catRows.Next() {
 			var name, parent sql.NullString
 			if err := catRows.Scan(&name, &parent); err != nil {
-				catRows.Close()
+				_ = catRows.Close()
 				return err
 			}
 			row := catRow{name: name.String, parent: parent.String}
@@ -340,10 +337,10 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 			}
 		}
 		if err := catRows.Err(); err != nil {
-			catRows.Close()
+			_ = catRows.Close()
 			return err
 		}
-		catRows.Close()
+		_ = catRows.Close()
 		selectable := map[string]struct{}{}
 		for _, row := range cats {
 			if row.name == "" {
@@ -373,7 +370,7 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 			var name, currency sql.NullString
 			var hidden, excludeFromTotal sql.NullInt64
 			if err := acctRows.Scan(&name, &currency, &hidden, &excludeFromTotal); err != nil {
-				acctRows.Close()
+				_ = acctRows.Close()
 				return err
 			}
 			if name.String == "" || (hidden.Valid && hidden.Int64 != 0) {
@@ -386,10 +383,10 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 			accountSet[accountKey{name: name.String, currency: code}] = struct{}{}
 		}
 		if err := acctRows.Err(); err != nil {
-			acctRows.Close()
+			_ = acctRows.Close()
 			return err
 		}
-		acctRows.Close()
+		_ = acctRows.Close()
 		accounts := make([]AccountHint, 0, len(accountSet))
 		for key := range accountSet {
 			accounts = append(accounts, AccountHint{Name: key.name, Currency: key.currency})
@@ -737,7 +734,7 @@ func (s *Service) TestProvider(ctx context.Context, userID string, req *TestProv
 	}
 	if !s.rateLimiter.Allow(userID) {
 		e := &httpx.APIError{Status: http.StatusTooManyRequests}
-		e.WithExtra("error_code", "AI_TEST_RATE_LIMITED")
+		e = e.WithExtra("error_code", "AI_TEST_RATE_LIMITED")
 		return nil, e
 	}
 	p := req.Provider

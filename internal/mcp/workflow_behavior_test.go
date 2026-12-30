@@ -209,7 +209,7 @@ func TestUpdateTransactionPreservesSettlementRatioAndBranches(t *testing.T) {
 	}
 
 	// 仅改 account 不触发币种字段。
-	if _, err := env.st.DB().Exec(`INSERT INTO user_account_projection(user_id, sync_id, name, currency)
+	if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO user_account_projection(user_id, sync_id, name, currency)
 		VALUES ('u1','acc-usd','USD Cash','USD')`); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestPartialOperationRetryRunsOnlyFailedStep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write.New: %v", err)
 	}
-	if _, err := st.DB().Exec(`INSERT INTO ledger_members(ledger_id, user_id, role, joined_at)
+	if _, err := st.DB().ExecContext(context.Background(), `INSERT INTO ledger_members(ledger_id, user_id, role, joined_at)
 		VALUES ('l1', 'u1', 'owner', '2026-12-21 12:00:00.000000')`); err != nil {
 		t.Fatalf("seed ledger member: %v", err)
 	}
@@ -300,14 +300,14 @@ func TestPartialOperationRetryRunsOnlyFailedStep(t *testing.T) {
 	}
 	// 第一块（tag）只写一次：change_log 只有 1 条 tag upsert。
 	var tagChanges int
-	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM change_log WHERE scope = 'user' AND entity_type = 'tag' AND action = 'upsert'`).Scan(&tagChanges); err != nil {
+	if err := st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM change_log WHERE scope = 'user' AND entity_type = 'tag' AND action = 'upsert'`).Scan(&tagChanges); err != nil {
 		t.Fatal(err)
 	}
 	if tagChanges != 1 {
 		t.Fatalf("tag change_log rows = %d want 1 (completed step must not re-run)", tagChanges)
 	}
 	var dupAccounts int
-	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM user_account_projection WHERE user_id = 'u1' AND name = 'DupAcc'`).Scan(&dupAccounts); err != nil {
+	if err := st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM user_account_projection WHERE user_id = 'u1' AND name = 'DupAcc'`).Scan(&dupAccounts); err != nil {
 		t.Fatal(err)
 	}
 	if dupAccounts != 1 {

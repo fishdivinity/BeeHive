@@ -163,7 +163,7 @@ func (e *adminTestEnv) send(token, method, path string, body any) (int, map[stri
 
 func (e *adminTestEnv) exec(query string, args ...any) {
 	e.t.Helper()
-	if _, err := e.store.DB().Exec(query, args...); err != nil {
+	if _, err := e.store.DB().ExecContext(context.Background(), query, args...); err != nil {
 		e.t.Fatalf("exec %q: %v", query, err)
 	}
 }
@@ -171,7 +171,7 @@ func (e *adminTestEnv) exec(query string, args ...any) {
 func (e *adminTestEnv) scalarInt(query string, args ...any) int {
 	e.t.Helper()
 	var n int
-	if err := e.store.DB().QueryRow(query, args...).Scan(&n); err != nil {
+	if err := e.store.DB().QueryRowContext(context.Background(), query, args...).Scan(&n); err != nil {
 		e.t.Fatalf("query %q: %v", query, err)
 	}
 	return n
@@ -180,7 +180,7 @@ func (e *adminTestEnv) scalarInt(query string, args ...any) int {
 func (e *adminTestEnv) scalarString(query string, args ...any) string {
 	e.t.Helper()
 	var v sql.NullString
-	if err := e.store.DB().QueryRow(query, args...).Scan(&v); err != nil {
+	if err := e.store.DB().QueryRowContext(context.Background(), query, args...).Scan(&v); err != nil {
 		e.t.Fatalf("query %q: %v", query, err)
 	}
 	return v.String
@@ -192,7 +192,7 @@ func (e *adminTestEnv) auditMetadata(action string) (map[string]any, string, sql
 		userID, ledgerID sql.NullString
 		raw              string
 	)
-	err := e.store.DB().QueryRow(`SELECT user_id, ledger_id, metadata_json FROM audit_logs
+	err := e.store.DB().QueryRowContext(context.Background(), `SELECT user_id, ledger_id, metadata_json FROM audit_logs
 		WHERE action = ? ORDER BY id DESC LIMIT 1`, action).Scan(&userID, &ledgerID, &raw)
 	if err != nil {
 		e.t.Fatalf("audit %s: %v", action, err)
@@ -287,7 +287,7 @@ func TestAdminScopeMatrix(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("app artifacts = %d %s", status, raw)
 	}
-	status, body, raw = env.send(appTok, http.MethodPost, "/api/v1/admin/backups/upload-db", map[string]any{})
+	status, _, raw = env.send(appTok, http.MethodPost, "/api/v1/admin/backups/upload-db", map[string]any{})
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("app upload-db should pass guard and fail validation: %d %s", status, raw)
 	}
@@ -366,7 +366,7 @@ func TestAdminUsersLifecycle(t *testing.T) {
 		t.Fatalf("create audit meta=%v actor=%s ledger=%v", meta, actor, ledgerID)
 	}
 	var isAdmin, isEnabled int
-	if err := env.store.DB().QueryRow(`SELECT is_admin, is_enabled FROM users WHERE id=?`, createdID).Scan(&isAdmin, &isEnabled); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT is_admin, is_enabled FROM users WHERE id=?`, createdID).Scan(&isAdmin, &isEnabled); err != nil {
 		t.Fatal(err)
 	}
 	if isAdmin != 0 || isEnabled != 1 {
@@ -504,7 +504,7 @@ func TestAdminUsersLifecycle(t *testing.T) {
 	}
 	status, body, raw = login("changed@example.com", "secret1")
 	requireError(t, status, body, raw, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS", "Invalid credentials", "old password login")
-	status, loginBody, raw = login("changed@example.com", "newpass1")
+	status, _, raw = login("changed@example.com", "newpass1")
 	if status != http.StatusOK {
 		t.Fatalf("new password login = %d %s", status, raw)
 	}
@@ -890,11 +890,15 @@ func TestAdminCleanupHTTPAndCompaction(t *testing.T) {
 	// 缺 extra 的单条失败不影响其余（失败项 key 与错误文本）。
 	status, body, raw = env.send(adminTok, http.MethodPost, "/api/v1/admin/data-cleanup/clean", map[string]any{
 		"records": []any{
-			map[string]any{"type": "tx_missing_category", "title": "t", "subtitle": "s",
-				"row_id": "l-cl:tx-cl", "sync_id": "tx-cl", "can_clean": true},
-			map[string]any{"type": "tx_missing_category", "title": "t", "subtitle": "s",
+			map[string]any{
+				"type": "tx_missing_category", "title": "t", "subtitle": "s",
 				"row_id": "l-cl:tx-cl", "sync_id": "tx-cl", "can_clean": true,
-				"extra": map[string]any{"ledger_id": "l-cl", "sync_id": "tx-cl"}},
+			},
+			map[string]any{
+				"type": "tx_missing_category", "title": "t", "subtitle": "s",
+				"row_id": "l-cl:tx-cl", "sync_id": "tx-cl", "can_clean": true,
+				"extra": map[string]any{"ledger_id": "l-cl", "sync_id": "tx-cl"},
+			},
 		},
 	})
 	if status != http.StatusOK || body["success_count"].(float64) != 1 {
@@ -1063,7 +1067,7 @@ func TestAdminBackupsUploadListCreate(t *testing.T) {
 		t.Fatalf("read snapshot artifact: %v", err)
 	}
 	sum = sha256.Sum256(fileBytes)
-	// Python 3.13.17 oracle:
+	// Python 3.13.17 基准结果：
 	// json.dumps(normalized, ensure_ascii=False, sort_keys=True) / sha256 / len。
 	wantUploadSnapshot := `{"content": "{\"items\":[{\"syncId\":\"t1\"}],\"accounts\":[],\"categories\":[],\"tags\":[],\"budgets\":[]}", "extra": "x", "metadata": {"m": "v", "note": "snap note"}}`
 	if string(fileBytes) != wantUploadSnapshot {
@@ -1089,7 +1093,7 @@ func TestAdminBackupsUploadListCreate(t *testing.T) {
 	}
 	var snapNote sql.NullString
 	var snapStored string
-	if err := env.store.DB().QueryRow(`SELECT snapshot_json, note FROM backup_snapshots WHERE id=?`, snapshotID).Scan(&snapStored, &snapNote); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT snapshot_json, note FROM backup_snapshots WHERE id=?`, snapshotID).Scan(&snapStored, &snapNote); err != nil {
 		t.Fatalf("snapshot row: %v", err)
 	}
 	if snapStored != string(fileBytes) || snapNote.String != "snap note" {
@@ -1131,10 +1135,10 @@ func TestAdminBackupsUploadListCreate(t *testing.T) {
 	}
 	// 原始 TEXT 列逐字节核对（snapshot_json / metadata_json），不再 json.Unmarshal 自证。
 	var storedSnap, storedMeta string
-	if err := env.store.DB().QueryRow(`SELECT snapshot_json FROM backup_snapshots WHERE id=?`, body["snapshot_id"].(string)).Scan(&storedSnap); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT snapshot_json FROM backup_snapshots WHERE id=?`, body["snapshot_id"].(string)).Scan(&storedSnap); err != nil {
 		t.Fatalf("read wrapped snapshot_json: %v", err)
 	}
-	if err := env.store.DB().QueryRow(`SELECT metadata_json FROM backup_artifacts WHERE id=?`, body["id"].(string)).Scan(&storedMeta); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT metadata_json FROM backup_artifacts WHERE id=?`, body["id"].(string)).Scan(&storedMeta); err != nil {
 		t.Fatalf("read wrapped metadata_json: %v", err)
 	}
 	if storedSnap != wantWrapped {
@@ -1262,7 +1266,7 @@ func TestAdminBackupsUploadListCreate(t *testing.T) {
 	}
 	var createdSnapJSON, createdNote string
 	var createdUser, createdLedger string
-	if err := env.store.DB().QueryRow(`SELECT snapshot_json, note, user_id, ledger_id FROM backup_snapshots WHERE id=?`, createdSnapID).
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT snapshot_json, note, user_id, ledger_id FROM backup_snapshots WHERE id=?`, createdSnapID).
 		Scan(&createdSnapJSON, &createdNote, &createdUser, &createdLedger); err != nil {
 		t.Fatalf("created snapshot row: %v", err)
 	}
@@ -1281,13 +1285,15 @@ func TestAdminBackupsUploadListCreate(t *testing.T) {
 	requireError(t, status, body, raw, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed", "create missing ledger_id")
 }
 
-// silence unused helpers when build tags vary
-var _ = sql.ErrNoRows
-var _ = net.IPv4len
+// 在不同 build tags 下消除未使用辅助项的告警
+var (
+	_ = sql.ErrNoRows
+	_ = net.IPv4len
+)
 
 func startAdminListener(t *testing.T, app *fiber.App) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -1314,11 +1320,11 @@ func (e *adminTestEnv) waitOnlineUsers(t *testing.T, want int) {
 
 func (e *adminTestEnv) row(query string, args ...any) map[string]any {
 	e.t.Helper()
-	rows, err := e.store.DB().Query(query, args...)
+	rows, err := e.store.DB().QueryContext(context.Background(), query, args...)
 	if err != nil {
 		e.t.Fatalf("query %q: %v", query, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	cols, err := rows.Columns()
 	if err != nil {
 		e.t.Fatalf("columns: %v", err)
@@ -1406,60 +1412,86 @@ func TestAdminRestoreProjectionAndWS(t *testing.T) {
 
 	snapshot := map[string]any{
 		"accounts": []any{
-			map[string]any{"syncId": "a1", "name": "Cash", "type": "cash", "currency": "CNY",
+			map[string]any{
+				"syncId": "a1", "name": "Cash", "type": "cash", "currency": "CNY",
 				"initialBalance": 100, "note": "  n  ", "creditLimit": "50.5", "billingDay": "12",
-				"paymentDueDay": 20, "bankName": "Bank", "cardLastFour": "1234", "hidden": true},
-			map[string]any{"syncId": "a2", "name": "Card", "type": "credit", "currency": "USD",
-				"initialBalance": 0, "hidden": false},
+				"paymentDueDay": 20, "bankName": "Bank", "cardLastFour": "1234", "hidden": true,
+			},
+			map[string]any{
+				"syncId": "a2", "name": "Card", "type": "credit", "currency": "USD",
+				"initialBalance": 0, "hidden": false,
+			},
 			map[string]any{"syncId": "a3", "name": "Dup", "type": "cash", "currency": "CNY"},
 			map[string]any{"syncId": "a4", "name": "Dup", "type": "cash", "currency": "CNY"},
 		},
 		"categories": []any{
-			map[string]any{"syncId": "c-parent", "name": "Food", "kind": "expense", "level": 1,
-				"sortOrder": 1, "icon": "x", "iconType": "emoji"},
-			map[string]any{"syncId": "c-child", "name": "Lunch", "kind": "expense", "level": 2,
-				"parentName": "Food", "sortOrder": 2},
-			map[string]any{"syncId": "c-orph", "name": "Loose", "kind": "expense", "level": 2,
-				"parentSyncId": "missing-parent-keep"},
+			map[string]any{
+				"syncId": "c-parent", "name": "Food", "kind": "expense", "level": 1,
+				"sortOrder": 1, "icon": "x", "iconType": "emoji",
+			},
+			map[string]any{
+				"syncId": "c-child", "name": "Lunch", "kind": "expense", "level": 2,
+				"parentName": "Food", "sortOrder": 2,
+			},
+			map[string]any{
+				"syncId": "c-orph", "name": "Loose", "kind": "expense", "level": 2,
+				"parentSyncId": "missing-parent-keep",
+			},
 		},
 		"tags": []any{
 			map[string]any{"syncId": "tag1", "name": "work", "color": "#ff0000"},
 		},
 		"budgets": []any{
-			map[string]any{"syncId": "b1", "type": "category", "categoryId": "c-child", "amount": "300",
-				"period": "monthly", "startDay": 5, "enabled": false},
+			map[string]any{
+				"syncId": "b1", "type": "category", "categoryId": "c-child", "amount": "300",
+				"period": "monthly", "startDay": 5, "enabled": false,
+			},
 			map[string]any{"syncId": "b2", "type": "total", "amount": 1000, "enabled": true},
 		},
 		"items": []any{
-			map[string]any{"syncId": "t1", "type": "expense", "amount": "12.5",
+			map[string]any{
+				"syncId": "t1", "type": "expense", "amount": "12.5",
 				"happenedAt": "2026-01-02T03:04:05Z", "note": "  lunch  ", "categoryId": "c-child",
 				"categoryName": "Lunch", "categoryKind": "expense", "accountName": "Cash",
 				"tags": []any{"work", " food "}, "tagIds": []any{"tag1"},
 				"attachments": []any{map[string]any{"cloudFileId": "f-new", "fileName": "a.png"}},
 				"txIndex":     3, "createdByUserId": "u-creator", "excludeFromStats": true,
-				"excludeFromBudget": true, "currencyCode": "USD", "nativeAmount": "2.5"},
-			map[string]any{"syncId": "t2", "type": "transfer", "txType": "income", "amount": 20,
+				"excludeFromBudget": true, "currencyCode": "USD", "nativeAmount": "2.5",
+			},
+			map[string]any{
+				"syncId": "t2", "type": "transfer", "txType": "income", "amount": 20,
 				"happenedAt": "2026-01-03 04:05:06", "fromAccountName": "Cash", "toAccountId": "a2",
-				"note": "", "tags": []any{}},
+				"note": "", "tags": []any{},
+			},
 			// t3: 精确 transfer → 清残留 accountId/accountName；保留 from/to 并做名称唯一回退。
-			map[string]any{"syncId": "t3", "txType": "transfer", "amount": 5,
+			map[string]any{
+				"syncId": "t3", "txType": "transfer", "amount": 5,
 				"happenedAt": "2026-01-04T00:00:00Z", "accountId": "a2", "accountName": "Card",
-				"fromAccountName": "Cash", "toAccountId": "a2"},
+				"fromAccountName": "Cash", "toAccountId": "a2",
+			},
 			// t4: txType 优先于 type（income≠transfer）→ 清 from/to；account 按唯一名 Card 回退。
-			map[string]any{"syncId": "t4", "type": "transfer", "txType": "income", "amount": 7,
+			map[string]any{
+				"syncId": "t4", "type": "transfer", "txType": "income", "amount": 7,
 				"happenedAt": "2026-01-05T00:00:00Z", "accountName": "Card",
-				"fromAccountName": "Cash", "toAccountId": "a2"},
+				"fromAccountName": "Cash", "toAccountId": "a2",
+			},
 			// t5: 空 txType 落空 → tx_type=transfer；清 account 残留，保留 from/to id。
-			map[string]any{"syncId": "t5", "txType": "", "tx_type": "transfer", "type": "income", "amount": 8,
+			map[string]any{
+				"syncId": "t5", "txType": "", "tx_type": "transfer", "type": "income", "amount": 8,
 				"happenedAt": "2026-01-06T00:00:00Z", "accountId": "a2", "accountName": "Card",
-				"fromAccountId": "a1", "toAccountId": "a2"},
+				"fromAccountId": "a1", "toAccountId": "a2",
+			},
 			// t6: 非 transfer 清 from/to；重名 Dup 两个账户不唯一 → 不回退补 id。
-			map[string]any{"syncId": "t6", "type": "expense", "amount": 9,
-				"happenedAt": "2026-01-07T00:00:00Z", "accountName": "Dup", "fromAccountName": "Cash"},
+			map[string]any{
+				"syncId": "t6", "type": "expense", "amount": 9,
+				"happenedAt": "2026-01-07T00:00:00Z", "accountName": "Dup", "fromAccountName": "Cash",
+			},
 			// t7: txType=" " 在 raw truthy 下为真（非 transfer）→ 清 from/to；但 _as_str trim 后
 			// tx_type 列回落到 type="transfer"；两者含义不同。
-			map[string]any{"syncId": "t7", "type": "transfer", "txType": " ", "amount": 10,
-				"happenedAt": "2026-01-08T00:00:00Z", "accountId": "a2", "fromAccountId": "a1", "toAccountId": "a2"},
+			map[string]any{
+				"syncId": "t7", "type": "transfer", "txType": " ", "amount": 10,
+				"happenedAt": "2026-01-08T00:00:00Z", "accountId": "a2", "fromAccountId": "a1", "toAccountId": "a2",
+			},
 		},
 	}
 	contentBytes, err := json.Marshal(snapshot)
@@ -1489,7 +1521,7 @@ func TestAdminRestoreProjectionAndWS(t *testing.T) {
 	if wsStatus != http.StatusSwitchingProtocols {
 		t.Fatalf("admin ws handshake = %d", wsStatus)
 	}
-	defer wsConn.conn.Close()
+	defer func() { _ = wsConn.conn.Close() }()
 	env.waitOnlineUsers(t, 1)
 
 	// 执行 restore。
@@ -1691,7 +1723,7 @@ func TestAdminRestoreProjectionAndWS(t *testing.T) {
 	if memberStatus != http.StatusSwitchingProtocols {
 		t.Fatalf("member ws handshake = %d", memberStatus)
 	}
-	defer memberWS.conn.Close()
+	defer func() { _ = memberWS.conn.Close() }()
 	env.waitOnlineUsers(t, 2)
 	status, body, raw = env.send(adminTok, http.MethodPost, "/api/v1/admin/backups/restore", map[string]any{
 		"snapshot_id": otherSnapshotID,

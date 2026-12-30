@@ -48,16 +48,16 @@ func validateSharedLedgerTxReferences(ctx context.Context, tx *sql.Tx, ledger *l
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return &UnexpectedError{Err: err}
 			}
 			owned[id] = true
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return &UnexpectedError{Err: err}
 		}
-		rows.Close()
+		_ = rows.Close()
 		for _, field := range []string{"account_id", "from_account_id", "to_account_id"} {
 			raw, ok := payload[field].(string)
 			if !ok || strings.TrimSpace(raw) == "" {
@@ -84,9 +84,9 @@ func validateSharedLedgerTxReferences(ctx context.Context, tx *sql.Tx, ledger *l
 	return nil
 }
 
-// LedgerMemberUserIDs returns the user ids of all members of the ledger
-// identified by ledgerExternalID and accessible to userID. It is used by the
-// HTTP layer for post-commit WebSocket fan-out.
+// LedgerMemberUserIDs 返回由 ledgerExternalID 标识、且 userID 可访问
+// 的账本的全部成员用户 ID。HTTP 层用它做提交后的
+// WebSocket 扇出。
 func (e *Engine) LedgerMemberUserIDs(ctx context.Context, userID, ledgerExternalID string) ([]string, error) {
 	var out []string
 	err := e.store.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -107,7 +107,7 @@ func (e *Engine) LedgerMemberUserIDs(ctx context.Context, userID, ledgerExternal
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
@@ -132,13 +132,14 @@ func (e *Engine) LedgerMemberUserIDs(ctx context.Context, userID, ledgerExternal
 	return out, nil
 }
 
-// SharedResourceRecipient is one non-owner member of a shared ledger owned by
-// the writer, mirroring sync/push shared_resource_change fan-out.
+// SharedResourceRecipient 是写入者拥有的共享账本中的一个非 owner 成员，
+// 对应 sync/push shared_resource_change 的扇出对象。
 type SharedResourceRecipient struct {
 	LedgerExternalID string
 	UserID           string
 }
 
+// SharedResourceRecipients 返回用户所拥有共享账本的非 owner 成员，供资源变更通知使用。
 func (e *Engine) SharedResourceRecipients(ctx context.Context, ownerUserID string) ([]SharedResourceRecipient, error) {
 	var out []SharedResourceRecipient
 	err := e.store.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -154,7 +155,7 @@ func (e *Engine) SharedResourceRecipients(ctx context.Context, ownerUserID strin
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var ext, uid, role string
 			if err := rows.Scan(&ext, &uid, &role); err != nil {
@@ -173,7 +174,7 @@ func (e *Engine) SharedResourceRecipients(ctx context.Context, ownerUserID strin
 	return out, nil
 }
 
-// UserEntityPayload returns the current projection row for a user-global entity.
+// UserEntityPayload 返回用户全局实体当前的投影行。
 func (e *Engine) UserEntityPayload(ctx context.Context, userID, entity, syncID string) (map[string]any, error) {
 	spec, ok := contract.MergeSpecFor(store.ScopeUser, entity)
 	if !ok {

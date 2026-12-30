@@ -61,13 +61,14 @@ func formatTimePtr(s *string, f func(time.Time) string) *string {
 
 func (s *Service) scheduleRemoteIDs(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, scheduleID int64) ([]int64, error) {
+}, scheduleID int64,
+) ([]int64, error) {
 	rows, err := q.QueryContext(ctx, `SELECT remote_id FROM backup_schedule_remotes
 		WHERE schedule_id = ? ORDER BY sort_order ASC`, scheduleID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]int64, 0)
 	for rows.Next() {
 		var id int64
@@ -82,7 +83,8 @@ func (s *Service) scheduleRemoteIDs(ctx context.Context, q interface {
 func (s *Service) buildScheduleOut(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, rowScheduleID int64, name, cronExpr string, retentionDays int64, includeAttachments, enabled bool,
-	nextRunAt, lastRunAt, lastRunStatus *string, createdAt string) (ScheduleOut, error) {
+	nextRunAt, lastRunAt, lastRunStatus *string, createdAt string,
+) (ScheduleOut, error) {
 	remoteIDs, err := s.scheduleRemoteIDs(ctx, q, rowScheduleID)
 	if err != nil {
 		return ScheduleOut{}, err
@@ -167,16 +169,16 @@ func (s *Service) ListSchedules(ctx context.Context, userID string) ([]ScheduleO
 	for rows.Next() {
 		row, err := scanScheduleRow(rows)
 		if err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, s.internalErr("scan schedule", err)
 		}
 		collected = append(collected, row)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, s.internalErr("list schedules rows", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	out := make([]ScheduleOut, 0, len(collected))
 	for _, row := range collected {
 		sch, err := s.buildScheduleOut(ctx, s.st.DB(), row.id, row.name, row.cronExpr, row.retentionDays,
@@ -213,7 +215,7 @@ func (s *Service) validateOwnerRemotes(ctx context.Context, tx *sql.Tx, userID s
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	found := map[int64]bool{}
 	for rows.Next() {
 		var id int64
@@ -397,7 +399,7 @@ func (s *Service) DeleteSchedule(ctx context.Context, userID string, id int64) e
 	return nil
 }
 
-// RunOut / RunTargetOut 是 BackupRunOut / BackupRunTargetOut。
+// RunTargetOut 是备份运行中单个远端目标的输出。
 type RunTargetOut struct {
 	ID               int64   `json:"id"`
 	RemoteID         int64   `json:"remote_id"`
@@ -409,6 +411,7 @@ type RunTargetOut struct {
 	ErrorMessage     *string `json:"error_message"`
 }
 
+// RunOut 汇总一次备份运行的结果及各远端目标状态。
 type RunOut struct {
 	ID             int64          `json:"id"`
 	ScheduleID     *int64         `json:"schedule_id"`
@@ -425,7 +428,8 @@ type RunOut struct {
 
 func (s *Service) buildRunOut(ctx context.Context, runID int64, scheduleID *int64, startedAt string,
 	finishedAt *string, status string, backupFilename *string, bytesTotal *int64,
-	errorMessage *string, logText *string) (*RunOut, error) {
+	errorMessage *string, logText *string,
+) (*RunOut, error) {
 	targets := make([]RunTargetOut, 0)
 	rows, err := s.st.ReadDB().QueryContext(ctx, `SELECT id, remote_id, status, started_at, finished_at,
 		bytes_transferred, error_message FROM backup_run_targets WHERE run_id = ? ORDER BY id ASC`, runID)
@@ -440,7 +444,7 @@ func (s *Service) buildRunOut(ctx context.Context, runID int64, scheduleID *int6
 			bytes                     sql.NullInt64
 		)
 		if err := rows.Scan(&t.ID, &t.RemoteID, &t.Status, &started, &finished, &bytes, &errMsg); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if started.Valid {
@@ -460,10 +464,10 @@ func (s *Service) buildRunOut(ctx context.Context, runID int64, scheduleID *int6
 		targets = append(targets, t)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for i := range targets {
 		rid := targets[i].RemoteID
 		if name, ok := remoteNames[rid]; ok {
@@ -577,16 +581,16 @@ func (s *Service) ListRuns(ctx context.Context, userID string, scheduleID *int64
 		var r runRow
 		if err := rows.Scan(&r.id, &r.scheduleID, &r.startedAt, &r.finishedAt, &r.status,
 			&r.filename, &r.bytesTotal, &r.errMsg, &r.logText); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, 0, s.internalErr("scan run", err)
 		}
 		list = append(list, r)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, 0, s.internalErr("list runs rows", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if len(list) == 0 {
 		return []RunOut{}, total, nil
 	}
@@ -614,7 +618,7 @@ func (s *Service) ListRuns(ctx context.Context, userID string, scheduleID *int64
 			bytes                     sql.NullInt64
 		)
 		if err := targs.Scan(&runID, &t.ID, &t.RemoteID, &t.Status, &started, &finished, &bytes, &errMsg); err != nil {
-			targs.Close()
+			_ = targs.Close()
 			return nil, 0, s.internalErr("scan run target", err)
 		}
 		if started.Valid {
@@ -635,10 +639,10 @@ func (s *Service) ListRuns(ctx context.Context, userID string, scheduleID *int64
 		remoteIDs[t.RemoteID] = struct{}{}
 	}
 	if err := targs.Err(); err != nil {
-		targs.Close()
+		_ = targs.Close()
 		return nil, 0, s.internalErr("list run targets rows", err)
 	}
-	targs.Close()
+	_ = targs.Close()
 	remoteNames, err := s.remoteNameMap(ctx, remoteIDs)
 	if err != nil {
 		return nil, 0, s.internalErr("list run remote names", err)
@@ -702,7 +706,7 @@ func (s *Service) remoteNameMap(ctx context.Context, ids map[int64]struct{}) (ma
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id int64
 		var name sql.NullString
@@ -730,7 +734,7 @@ func (s *Service) scheduleNameMap(ctx context.Context, ids map[int64]struct{}) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id int64
 		var name sql.NullString

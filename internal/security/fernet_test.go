@@ -25,7 +25,7 @@ func TestDeriveFernetKey(t *testing.T) {
 	if !bytes.Equal(key, sum[:]) {
 		t.Fatalf("DeriveFernetKey = %x, want sha256(JWT_SECRET) = %x", key, sum)
 	}
-	// Python: base64.urlsafe_b64encode(hashlib.sha256(JWT_SECRET).digest()).
+	// Python 中对应：base64.urlsafe_b64encode(hashlib.sha256(JWT_SECRET).digest())。
 	const pythonKey = "c_Hjvgy3kjS64ISqkuOLB6n6pakBfc_CoUeKxqS5dDQ="
 	if got := base64.URLEncoding.EncodeToString(key); got != pythonKey {
 		t.Fatalf("encoded derived key = %q, want %q", got, pythonKey)
@@ -33,7 +33,7 @@ func TestDeriveFernetKey(t *testing.T) {
 }
 
 func TestFernetCrossLanguageVectors(t *testing.T) {
-	// Encrypted by Python 3.13 cryptography 46.0.2 Fernet(derived_key).
+	// 由 Python 3.13、cryptography 46.0.2 的 Fernet(derived_key) 加密。
 	const pythonToken = "gAAAAABrJ0MR9Lp-uMBqxb4aqQrJXPTlXtjqj9MTepQKhldTYpXeC0z2QJRAoE6GexM8Uxc_H-tlbArURjtuugZyQ2UgpBsH7yWMur4mBF5gzI4-trWGZlY="
 	const plaintext = "JBSWY3DPEHPK3PXP"
 
@@ -46,7 +46,7 @@ func TestFernetCrossLanguageVectors(t *testing.T) {
 		t.Fatalf("Decrypt(Python token) = %q, want %q", got, plaintext)
 	}
 
-	// Fixed IV+timestamp vector from cryptography's _encrypt_from_parts.
+	// 来自 cryptography _encrypt_from_parts 的固定 IV+时间戳向量。
 	const fixedPythonToken = "gAAAAABlU_EAAAECAwQFBgcICQoLDA0OD9ZhiSZlMVNGJdt9TNmwB8QtPEaAW1DGmx0NZ973jePAXtWoqMMa8GKOq_sFyNzLeS2vw9cFepJcMhcA9bh98OI="
 	iv := make([]byte, 16)
 	for i := range iv {
@@ -150,7 +150,7 @@ func TestFernetRejectsInvalidPaddingAfterValidMAC(t *testing.T) {
 		t.Fatal(err)
 	}
 	iv := make([]byte, aes.BlockSize)
-	badPadded := make([]byte, aes.BlockSize) // Last byte 0 is invalid PKCS#7 padding.
+	badPadded := make([]byte, aes.BlockSize) // 末字节 0 是无效的 PKCS#7 填充。
 	ciphertext := make([]byte, aes.BlockSize)
 	cipher.NewCBCEncrypter(block, iv).CryptBlocks(ciphertext, badPadded)
 

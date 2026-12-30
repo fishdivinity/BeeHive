@@ -28,7 +28,7 @@ var DefaultExcludedTables = []string{
 }
 
 // VacuumInto 用 `VACUUM INTO` 生成一致性单文件快照，再清空排除表的数据并保留 schema。
-func VacuumInto(ctx context.Context, st *store.Store, targetPath string) error {
+func VacuumInto(ctx context.Context, st *store.Store, targetPath string) (retErr error) {
 	if st == nil {
 		return fmt.Errorf("missing store")
 	}
@@ -45,7 +45,11 @@ func VacuumInto(ctx context.Context, st *store.Store, targetPath string) error {
 	if err != nil {
 		return fmt.Errorf("打开快照连接：%w", err)
 	}
-	defer snapshotDB.Close()
+	defer func() {
+		if err := snapshotDB.Close(); err != nil && retErr == nil {
+			retErr = fmt.Errorf("关闭快照连接：%w", err)
+		}
+	}()
 	if _, err := snapshotDB.ExecContext(ctx, "VACUUM INTO '"+safe+"'"); err != nil {
 		return fmt.Errorf("VACUUM INTO: %w", err)
 	}
@@ -59,7 +63,11 @@ func VacuumInto(ctx context.Context, st *store.Store, targetPath string) error {
 	if err != nil {
 		return err
 	}
-	defer copyDB.Close()
+	defer func() {
+		if err := copyDB.Close(); err != nil && retErr == nil {
+			retErr = fmt.Errorf("关闭快照副本：%w", err)
+		}
+	}()
 	// 找出实际存在的表，避免 DELETE 不存在的表（老库/未迁移表）。
 	rows, err := copyDB.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table'`)
 	if err != nil {
@@ -69,16 +77,16 @@ func VacuumInto(ctx context.Context, st *store.Store, targetPath string) error {
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		existing[name] = true
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, table := range DefaultExcludedTables {
 		if !existing[table] {
 			continue

@@ -124,7 +124,7 @@ func TestSDKClientEndToEnd(t *testing.T) {
 		t.Fatalf("unknown tool = %+v", unknown)
 	}
 
-	// resources。
+	// 资源（resources）。
 	templates, err := session.ListResourceTemplates(ctx, nil)
 	if err != nil {
 		t.Fatalf("ListResourceTemplates: %v", err)
@@ -148,7 +148,7 @@ func TestSDKClientEndToEnd(t *testing.T) {
 		t.Fatalf("export resource = %+v", exp.Contents)
 	}
 
-	// prompts。
+	// 提示词（prompts）。
 	prompts, err := session.ListPrompts(ctx, nil)
 	if err != nil {
 		t.Fatalf("ListPrompts: %v", err)

@@ -24,8 +24,10 @@ var passThroughLedgerEntities = map[string]bool{
 	"ledger_snapshot": true,
 }
 
-type upsertHandler func(ctx context.Context, tx *sql.Tx, e *Engine, ref *ledgerRef, userID string, sourceSeq int64, syncID string, payload map[string]any, now time.Time) error
-type deleteHandler func(ctx context.Context, tx *sql.Tx, e *Engine, ref *ledgerRef, userID, syncID string) error
+type (
+	upsertHandler func(ctx context.Context, tx *sql.Tx, e *Engine, ref *ledgerRef, userID string, sourceSeq int64, syncID string, payload map[string]any, now time.Time) error
+	deleteHandler func(ctx context.Context, tx *sql.Tx, e *Engine, ref *ledgerRef, userID, syncID string) error
+)
 
 var ledgerUpsertDispatch = map[string]upsertHandler{
 	"transaction": upsertLedgerEntity("transaction"),

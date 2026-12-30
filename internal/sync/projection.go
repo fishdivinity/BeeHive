@@ -162,7 +162,7 @@ func findParentCategoryIDs(ctx context.Context, tx *sql.Tx, userID, parentName s
 	if err != nil {
 		return nil, fmt.Errorf("按名查父分类：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var id string
@@ -259,7 +259,7 @@ func renameCascadeTag(ctx context.Context, tx *sql.Tx, userID, tagSyncID, oldNam
 	for rows.Next() {
 		var r txRow
 		if err := rows.Scan(&r.ledgerID, &r.syncID, &r.tagsCSV, &r.tagIDs); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		key := r.ledgerID + "\x00" + r.syncID
@@ -269,10 +269,10 @@ func renameCascadeTag(ctx context.Context, tx *sql.Tx, userID, tagSyncID, oldNam
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	for _, r := range candidates {
 		if !r.tagsCSV.Valid || r.tagsCSV.String == "" {
@@ -399,16 +399,16 @@ func detachTagReferences(ctx context.Context, tx *sql.Tx, userID, syncID string)
 	for rows.Next() {
 		var r row
 		if err := rows.Scan(&r.ledgerID, &r.syncID, &r.tagsCSV, &r.tagIDs); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		candidates = append(candidates, r)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, r := range candidates {
 		changed := false
 		newIDs := r.tagIDs.String

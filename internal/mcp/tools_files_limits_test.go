@@ -62,7 +62,7 @@ func TestExportStoredOutsideDBAndReadable(t *testing.T) {
 	}
 
 	var dataJSON string
-	if err := env.st.ReadDB().QueryRow(`SELECT data_json FROM mcp_state_records WHERE id = ? AND kind = 'export'`, exportID).
+	if err := env.st.ReadDB().QueryRowContext(context.Background(), `SELECT data_json FROM mcp_state_records WHERE id = ? AND kind = 'export'`, exportID).
 		Scan(&dataJSON); err != nil {
 		t.Fatalf("read export record: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestExportQuotaEvictsOldestAndExpiresReads(t *testing.T) {
 		t.Fatalf("export CSV files = %d want %d", csvFiles, policy.MaxRows)
 	}
 
-	// A record whose TTL elapsed is rejected on read even before the scheduler runs.
+	// TTL 已过的记录即使在调度器运行前，读取时也会被拒绝。
 	oldID := "expired-export"
 	stateRetentionInsertRecord(t, env, oldID, "u1", "export", "ready",
 		`{"row_count":1,"dataset_revision":1,"file_bytes":8}`, now.Add(-48*time.Hour))
@@ -175,7 +175,7 @@ func TestExportQuotaEvictsOldestAndExpiresReads(t *testing.T) {
 		t.Fatalf("expired export read error = %v", err)
 	}
 
-	// Legacy records that still carry inline CSV remain readable until pruned.
+	// 仍带内联 CSV 的旧记录在清理前保持可读。
 	legacyID := "legacy-export"
 	stateRetentionInsertRecord(t, env, legacyID, "u1", "export", "ready", `{"csv":"a,b\n1,2\n"}`, now)
 	legacy, err := env.svc.ReadExport(ctx, &AuthContext{UserID: "u1"}, legacyID)
@@ -189,19 +189,19 @@ func TestListAttachmentsSQLPaginationAndMemory(t *testing.T) {
 	stateRetentionSeedMembership(t, env)
 	ctx := context.Background()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	// Distinct attachments spanning several pages.
+	// 跨多页分布的不同附件。
 	for i := range 120 {
 		happened := base.Add(time.Duration(i) * time.Minute).Format("2006-01-02 15:04:05.000000")
 		att := fmt.Sprintf(`[{"cloudFileId":"file-%03d","fileName":"f-%03d.txt","originalName":"orig-%03d.txt"}]`, i, i, i)
 		filesTestInsertTx(t, env, fmt.Sprintf("tx-%03d", i), happened, fmt.Sprintf("note %d", i), att, float64(i+1))
 	}
-	// One cloud attachment linked to three transactions: one group, three transactions.
+	// 一个云端附件关联三条交易：一个分组、三条交易。
 	for _, offset := range []int{1, 3, 2} {
 		happened := base.Add(time.Duration(offset) * time.Hour).Format("2006-01-02 15:04:05.000000")
 		filesTestInsertTx(t, env, fmt.Sprintf("tx-shared-%d", offset), happened, "shared note",
 			`[{"cloudFileId":"shared-file","fileName":"shared.txt","originalName":"shared-orig.txt"}]`, 5)
 	}
-	// Filler transactions without attachments make full-table loading obvious.
+	// 不带附件的填充交易，让全表加载的问题显而易见。
 	for i := range 1500 {
 		happened := base.Add(-time.Duration(i+1) * time.Second).Format("2006-01-02 15:04:05.000000")
 		filesTestInsertTx(t, env, fmt.Sprintf("tx-filler-%04d", i), happened, "filler", "", 1)
@@ -287,8 +287,8 @@ func TestListAttachmentsSQLPaginationAndMemory(t *testing.T) {
 		t.Fatalf("q=amount result = %v", byAmount["items"])
 	}
 
-	// Allocation regression: the response page is bounded, so per-call allocations
-	// must stay independent of the ~1500 attachment-less transactions.
+	// 分配回归：响应页是有界的，因此每次调用的分配量
+	// 必须与约 1500 条无附件交易无关。
 	const maxAllocs = 20000
 	var callErr error
 	allocs := testing.AllocsPerRun(1, func() {

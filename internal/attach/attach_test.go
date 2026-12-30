@@ -24,7 +24,7 @@ type testEnv struct {
 	root  string
 	now   time.Time
 	svc   *Service
-	users map[string]string // name -> user id
+	users map[string]string // name 映射到 user id
 }
 
 func newTestEnv(t *testing.T, maxBytes int64) *testEnv {
@@ -49,17 +49,17 @@ func newTestEnv(t *testing.T, maxBytes int64) *testEnv {
 	for _, name := range []string{"owner", "editor", "viewer", "other", "admin"} {
 		id := "u-" + name
 		e.users[name] = id
-		if _, err := st.DB().Exec(`INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at)
+		if _, err := st.DB().ExecContext(context.Background(), `INSERT INTO users(id,email,password_hash,is_admin,is_enabled,created_at)
 			VALUES (?, ?, 'x', ?, 1, ?)`, id, name+"@example.com", boolInt(name == "admin"), store.FormatTime(e.now)); err != nil {
 			t.Fatalf("insert user: %v", err)
 		}
 	}
-	if _, err := st.DB().Exec(`INSERT INTO ledgers(id,user_id,external_id,name,currency,month_start_day,created_at)
+	if _, err := st.DB().ExecContext(context.Background(), `INSERT INTO ledgers(id,user_id,external_id,name,currency,month_start_day,created_at)
 		VALUES ('l-1', ?, 'L1', 'Ledger 1', 'CNY', 1, ?)`, e.users["owner"], store.FormatTime(e.now)); err != nil {
 		t.Fatalf("insert ledger: %v", err)
 	}
 	for _, m := range []struct{ user, role string }{{"owner", "owner"}, {"editor", "editor"}, {"viewer", "viewer"}} {
-		if _, err := st.DB().Exec(`INSERT INTO ledger_members(ledger_id,user_id,role,joined_at)
+		if _, err := st.DB().ExecContext(context.Background(), `INSERT INTO ledger_members(ledger_id,user_id,role,joined_at)
 			VALUES ('l-1', ?, ?, ?)`, e.users[m.user], m.role, store.FormatTime(e.now)); err != nil {
 			t.Fatalf("insert member: %v", err)
 		}
@@ -104,7 +104,7 @@ func countRegularFiles(t *testing.T, root string) int {
 func countRows(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+	if err := db.QueryRowContext(context.Background(), query, args...).Scan(&n); err != nil {
 		t.Fatalf("count %q: %v", query, err)
 	}
 	return n
@@ -119,7 +119,7 @@ func TestResolveLedgerTxPrecedenceAndOwnerFallback(t *testing.T) {
 	db := e.st.DB()
 	mustExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := db.Exec(query, args...); err != nil {
+		if _, err := db.ExecContext(context.Background(), query, args...); err != nil {
 			t.Fatalf("exec %q: %v", query, err)
 		}
 	}
@@ -280,7 +280,7 @@ func TestUploadDedupStorageAndErrors(t *testing.T) {
 		t.Fatalf("viewer upload err = %v, want ErrLedgerNotFound", err)
 	}
 	var viewerRows, viewerFiles int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files`).Scan(&viewerRows); err != nil || viewerRows != 0 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files`).Scan(&viewerRows); err != nil || viewerRows != 0 {
 		t.Fatalf("attachment rows after viewer upload = %d err=%v want 0", viewerRows, err)
 	}
 	if err := filepath.WalkDir(e.root, func(_ string, d os.DirEntry, err error) error {
@@ -331,7 +331,7 @@ func TestUploadDedupStorageAndErrors(t *testing.T) {
 		t.Fatalf("dedup row = %+v want %+v", dup, row)
 	}
 	var count int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files`).Scan(&count); err != nil || count != 1 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("attachment rows = %d err=%v", count, err)
 	}
 
@@ -501,7 +501,7 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 		map[string]any{"fileName": "draft.png"},
 	}
 	encodedExisting, _ := json.Marshal(existingAtts)
-	if _, err := e.st.DB().Exec(`INSERT INTO read_tx_projection
+	if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection
 		(ledger_id,sync_id,user_id,tx_type,amount,happened_at,attachments_json,source_change_id)
 		VALUES ('l-1','tx-1',?, 'expense', 1, ?, ?, 1)`, owner, store.FormatTime(e.now), string(encodedExisting)); err != nil {
 		t.Fatalf("insert projection: %v", err)
@@ -530,7 +530,7 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 		t.Fatalf("gcAfter = %v want %s", gotAfter, wantDeadline)
 	}
 	err = e.st.WithTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE read_tx_projection SET attachments_json=?, pending_attachment_gc_json=?, attachment_gc_after=?
+		if _, err := tx.ExecContext(context.Background(), `UPDATE read_tx_projection SET attachments_json=?, pending_attachment_gc_json=?, attachment_gc_after=?
 			WHERE ledger_id='l-1' AND sync_id='tx-1'`, string(mustJSON(newAtts)), gotPending, gotAfter); err != nil {
 			return err
 		}
@@ -545,7 +545,7 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 		t.Fatalf("expire before deadline = %d err=%v", n, err)
 	}
 	var pending string
-	if err := e.st.DB().QueryRow(`SELECT pending_attachment_gc_json FROM read_tx_projection WHERE sync_id='tx-1'`).Scan(&pending); err != nil || pending == "" {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT pending_attachment_gc_json FROM read_tx_projection WHERE sync_id='tx-1'`).Scan(&pending); err != nil || pending == "" {
 		t.Fatalf("pending before deadline = %q err=%v", pending, err)
 	}
 
@@ -554,14 +554,14 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 		t.Fatalf("expire at deadline = %d err=%v", n, err)
 	}
 	var cnt int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, file1.ID).Scan(&cnt); err != nil || cnt != 0 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, file1.ID).Scan(&cnt); err != nil || cnt != 0 {
 		t.Fatalf("attachment row after expire = %d err=%v", cnt, err)
 	}
 	if _, err := os.Stat(file1.StoragePath); !os.IsNotExist(err) {
 		t.Fatalf("file still exists after expire: %v", err)
 	}
 	var pendingAfter, gcAfterAfter sql.NullString
-	if err := e.st.DB().QueryRow(`SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE sync_id='tx-1'`).Scan(&pendingAfter, &gcAfterAfter); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE sync_id='tx-1'`).Scan(&pendingAfter, &gcAfterAfter); err != nil {
 		t.Fatalf("read projection: %v", err)
 	}
 	if pendingAfter.Valid || gcAfterAfter.Valid {
@@ -574,7 +574,7 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 		t.Fatalf("upload f2: %v", err)
 	}
 	atts2 := []any{map[string]any{"cloudFileId": file2.ID, "fileName": "keep.png"}}
-	if _, err := e.st.DB().Exec(`INSERT INTO read_tx_projection
+	if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection
 		(ledger_id,sync_id,user_id,tx_type,amount,happened_at,attachments_json,source_change_id)
 		VALUES ('l-1','tx-2',?, 'expense', 1, ?, ?, 1)`, owner, store.FormatTime(e.now), string(mustJSON(atts2))); err != nil {
 		t.Fatalf("insert tx-2: %v", err)
@@ -583,7 +583,7 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 	pendingJSON, _ := json.Marshal(pendingMap)
 	// 新值缺 cloudFileId 但 fileName 为 sha_<sha>.*，按上游规则与新值条目补齐。
 	newAtts2 := []any{map[string]any{"fileName": "sha_" + file2.SHA256 + ".png"}}
-	if _, err := e.st.DB().Exec(`UPDATE read_tx_projection SET attachments_json=?, pending_attachment_gc_json=?, attachment_gc_after=?
+	if _, err := e.st.DB().ExecContext(context.Background(), `UPDATE read_tx_projection SET attachments_json=?, pending_attachment_gc_json=?, attachment_gc_after=?
 		WHERE sync_id='tx-2'`, string(mustJSON(newAtts2)), string(pendingJSON), store.FormatTime(e.now)); err != nil {
 		t.Fatalf("prepare retain row: %v", err)
 	}
@@ -592,13 +592,13 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload f3: %v", err)
 	}
-	if _, err := e.st.DB().Exec(`INSERT INTO read_tx_projection
+	if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection
 		(ledger_id,sync_id,user_id,tx_type,amount,happened_at,attachments_json,source_change_id)
 		VALUES ('l-1','tx-3',?, 'expense', 1, ?, ?, 1)`, owner, store.FormatTime(e.now), string(mustJSON([]any{map[string]any{"cloudFileId": file3.ID, "fileName": "legacy.png"}}))); err != nil {
 		t.Fatalf("insert tx-3: %v", err)
 	}
 	p3, _ := json.Marshal(map[string][]string{file3.ID: {"legacy.png"}})
-	if _, err := e.st.DB().Exec(`UPDATE read_tx_projection SET attachments_json=?, pending_attachment_gc_json=?, attachment_gc_after=?
+	if _, err := e.st.DB().ExecContext(context.Background(), `UPDATE read_tx_projection SET attachments_json=?, pending_attachment_gc_json=?, attachment_gc_after=?
 		WHERE sync_id='tx-3'`, string(mustJSON([]any{map[string]any{"fileName": "legacy.png"}})), string(p3), store.FormatTime(e.now)); err != nil {
 		t.Fatalf("prepare legacy retain row: %v", err)
 	}
@@ -613,13 +613,13 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 		t.Fatalf("second expire = %d err=%v", n, err)
 	}
 	for _, fid := range []string{file2.ID, file3.ID} {
-		if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, fid).Scan(&cnt); err != nil || cnt != 1 {
+		if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, fid).Scan(&cnt); err != nil || cnt != 1 {
 			t.Fatalf("retained row %s count=%d err=%v", fid, cnt, err)
 		}
 	}
 	for _, syncID := range []string{"tx-2", "tx-3"} {
 		var p, g sql.NullString
-		if err := e.st.DB().QueryRow(`SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE sync_id=?`, syncID).Scan(&p, &g); err != nil {
+		if err := e.st.DB().QueryRowContext(context.Background(), `SELECT pending_attachment_gc_json, attachment_gc_after FROM read_tx_projection WHERE sync_id=?`, syncID).Scan(&p, &g); err != nil {
 			t.Fatalf("read %s: %v", syncID, err)
 		}
 		if g.Valid {
@@ -657,7 +657,7 @@ func TestExpirePendingGCReleasesMultipleRowsForSameUser(t *testing.T) {
 			after = store.FormatTime(e.now)
 			pending = pendingJSON
 		}
-		if _, err := e.st.DB().Exec(`INSERT INTO read_tx_projection
+		if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection
 			(ledger_id,sync_id,user_id,tx_type,amount,happened_at,attachments_json,pending_attachment_gc_json,attachment_gc_after,source_change_id)
 			VALUES ('l-1',?,?, 'expense', 1, ?, ?, ?, ?, 1)`,
 			syncID, owner, store.FormatTime(e.now), attachmentsJSON, pending, after); err != nil {
@@ -683,7 +683,7 @@ func TestExpirePendingGCReleasesMultipleRowsForSameUser(t *testing.T) {
 	}
 	for _, row := range []*Attachment{f1, f2} {
 		var cnt int
-		if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, row.ID).Scan(&cnt); err != nil || cnt != 0 {
+		if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, row.ID).Scan(&cnt); err != nil || cnt != 0 {
 			t.Fatalf("released attachment row %s count=%d err=%v", row.ID, cnt, err)
 		}
 		if _, err := os.Stat(row.StoragePath); !os.IsNotExist(err) {
@@ -691,7 +691,7 @@ func TestExpirePendingGCReleasesMultipleRowsForSameUser(t *testing.T) {
 		}
 	}
 	var cnt int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, keep.ID).Scan(&cnt); err != nil || cnt != 1 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, keep.ID).Scan(&cnt); err != nil || cnt != 1 {
 		t.Fatalf("referenced keep attachment count=%d err=%v", cnt, err)
 	}
 	if _, err := os.Stat(keep.StoragePath); err != nil {
@@ -699,7 +699,7 @@ func TestExpirePendingGCReleasesMultipleRowsForSameUser(t *testing.T) {
 	}
 	for _, syncID := range []string{"tx-a", "tx-b", "tx-c"} {
 		var pending, after sql.NullString
-		if err := e.st.DB().QueryRow(`SELECT pending_attachment_gc_json, attachment_gc_after
+		if err := e.st.DB().QueryRowContext(context.Background(), `SELECT pending_attachment_gc_json, attachment_gc_after
 			FROM read_tx_projection WHERE ledger_id='l-1' AND sync_id=?`, syncID).Scan(&pending, &after); err != nil {
 			t.Fatalf("read %s: %v", syncID, err)
 		}
@@ -733,7 +733,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 	}
 	insertTx := func(ledger, syncID, userID, fid string) {
 		atts, _ := json.Marshal([]any{map[string]any{"cloudFileId": fid, "fileName": "x.png"}})
-		if _, err := e.st.DB().Exec(`INSERT INTO read_tx_projection
+		if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO read_tx_projection
 			(ledger_id,sync_id,user_id,tx_type,amount,happened_at,attachments_json,source_change_id)
 			VALUES (?,?,?, 'expense', 1, ?, ?, 1)`, ledger, syncID, userID, store.FormatTime(e.now), string(atts)); err != nil {
 			t.Fatalf("insert tx %s: %v", syncID, err)
@@ -753,7 +753,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 		if len(ids) != 1 || ids[0] != f1.ID {
 			t.Fatalf("collected ids = %v", ids)
 		}
-		if _, err := tx.Exec(`DELETE FROM read_tx_projection WHERE ledger_id='l-1' AND sync_id='tx-a'`); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `DELETE FROM read_tx_projection WHERE ledger_id='l-1' AND sync_id='tx-a'`); err != nil {
 			return err
 		}
 		ScheduleLedgerGC(gcCtx, "l-1", ids)
@@ -763,7 +763,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 		t.Fatalf("delete tx-a: %v", err)
 	}
 	var cnt int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, f1.ID).Scan(&cnt); err != nil || cnt != 1 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, f1.ID).Scan(&cnt); err != nil || cnt != 1 {
 		t.Fatalf("shared ref file1 must remain count=%d err=%v", cnt, err)
 	}
 
@@ -776,7 +776,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`DELETE FROM read_tx_projection WHERE ledger_id='l-1' AND sync_id=?`, id); err != nil {
+			if _, err := tx.ExecContext(context.Background(), `DELETE FROM read_tx_projection WHERE ledger_id='l-1' AND sync_id=?`, id); err != nil {
 				return err
 			}
 			ScheduleLedgerGC(gcCtx, "l-1", ids)
@@ -791,7 +791,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 		t.Fatalf("delete tx-b/c: %v", err)
 	}
 	for _, fid := range []string{f1.ID, f2.ID} {
-		if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, fid).Scan(&cnt); err != nil || cnt != 0 {
+		if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, fid).Scan(&cnt); err != nil || cnt != 0 {
 			t.Fatalf("orphan %s count=%d err=%v", fid, cnt, err)
 		}
 	}
@@ -816,11 +816,11 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.DB().Exec(`INSERT INTO user_category_projection(user_id,sync_id,name,kind,icon_cloud_file_id,source_change_id)
+	if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO user_category_projection(user_id,sync_id,name,kind,icon_cloud_file_id,source_change_id)
 		VALUES (?, 'cat-1', 'Food', 'expense', ?, 1)`, owner, icon.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.DB().Exec(`INSERT INTO user_category_projection(user_id,sync_id,name,kind,parent_name,icon_cloud_file_id,source_change_id)
+	if _, err := e.st.DB().ExecContext(context.Background(), `INSERT INTO user_category_projection(user_id,sync_id,name,kind,parent_name,icon_cloud_file_id,source_change_id)
 		VALUES (?, 'cat-2', 'Coffee', 'expense', 'Food', ?, 1)`, owner, icon.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -834,7 +834,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 		if len(ids) != 1 || ids[0] != icon.ID {
 			t.Fatalf("category icon ids = %v", ids)
 		}
-		if _, err := tx.Exec(`DELETE FROM user_category_projection WHERE user_id=? AND sync_id='cat-1'`, owner); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `DELETE FROM user_category_projection WHERE user_id=? AND sync_id='cat-1'`, owner); err != nil {
 			return err
 		}
 		ScheduleUserGC(gcCtx, owner, ids)
@@ -843,7 +843,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, icon.ID).Scan(&cnt); err != nil || cnt != 1 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, icon.ID).Scan(&cnt); err != nil || cnt != 1 {
 		t.Fatalf("icon still referenced by child must remain count=%d err=%v", cnt, err)
 	}
 	// 删除子分类后 flush → 图标行删除、物理文件 unlink。
@@ -854,7 +854,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM user_category_projection WHERE user_id=? AND sync_id='cat-2'`, owner); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `DELETE FROM user_category_projection WHERE user_id=? AND sync_id='cat-2'`, owner); err != nil {
 			return err
 		}
 		ScheduleUserGC(gcCtx, owner, ids)
@@ -867,7 +867,7 @@ func TestGCCollectorLedgerSharedRefsAndCategory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE id=?`, icon.ID).Scan(&cnt); err != nil || cnt != 0 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE id=?`, icon.ID).Scan(&cnt); err != nil || cnt != 0 {
 		t.Fatalf("icon row count=%d err=%v", cnt, err)
 	}
 	UnlinkFiles(nil, iconPaths)
@@ -963,7 +963,7 @@ func TestImageCacheConsumeTTLUserAndResolve(t *testing.T) {
 		t.Fatalf("resolve: %v", err)
 	}
 	var storagePath, fileName, sha string
-	if err := e.st.DB().QueryRow(`SELECT storage_path, file_name, sha256 FROM attachment_files WHERE id=?`, firstID).Scan(&storagePath, &fileName, &sha); err != nil {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT storage_path, file_name, sha256 FROM attachment_files WHERE id=?`, firstID).Scan(&storagePath, &fileName, &sha); err != nil {
 		t.Fatalf("read attachment: %v", err)
 	}
 	if fileName != "screenshot.webp" || sha != shaOf(data) || !strings.Contains(storagePath, string(filepath.Separator)+filepath.Join(e.users["owner"], "L1", shaOf(data)[:2])+string(filepath.Separator)) {
@@ -987,7 +987,7 @@ func TestImageCacheConsumeTTLUserAndResolve(t *testing.T) {
 		t.Fatalf("dedup resolve id=%s want %s err=%v", secondID, firstID, err)
 	}
 	var cnt int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM attachment_files WHERE ledger_id='l-1'`).Scan(&cnt); err != nil || cnt != 1 {
+	if err := e.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM attachment_files WHERE ledger_id='l-1'`).Scan(&cnt); err != nil || cnt != 1 {
 		t.Fatalf("attachment count = %d err=%v", cnt, err)
 	}
 	for mime, want := range map[string]string{

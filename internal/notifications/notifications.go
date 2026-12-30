@@ -244,21 +244,21 @@ func (s *Service) backupNotices(ctx context.Context, userID string, isAdmin bool
 			effective string
 		)
 		if err := rows.Scan(&row.ID, &row.Name, &row.CronExpr, &effective); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, fmt.Errorf("扫描备份计划：%w", err)
 		}
 		row.Effective, err = store.ParseTime(effective)
 		if err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, fmt.Errorf("解析备份计划生效时间：%w", err)
 		}
 		schedules = append(schedules, row)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, fmt.Errorf("遍历备份计划：%w", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	out := make([]noticeEntry, 0)
 	for _, row := range schedules {
@@ -470,16 +470,16 @@ func (s *Service) categoryNotices(ctx context.Context, userID string) ([]noticeE
 	for rows.Next() {
 		var issue categoryIssue
 		if err := rows.Scan(&issue.SyncID, &issue.Name, &issue.ParentID, &issue.ParentName, &issue.ParentEventID); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, fmt.Errorf("扫描分类父级异常：%w", err)
 		}
 		issues = append(issues, issue)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, fmt.Errorf("遍历分类父级异常：%w", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if len(issues) == 0 {
 		return nil, nil
 	}

@@ -230,6 +230,7 @@ type RcloneConfigManager struct {
 	Binary   string
 }
 
+// NewRcloneConfigManager 构造 rclone 配置管理器；binary 为空时使用 rclone。
 func NewRcloneConfigManager(confPath, binary string) *RcloneConfigManager {
 	if strings.TrimSpace(binary) == "" {
 		binary = "rclone"
@@ -315,8 +316,10 @@ func (m *RcloneConfigManager) RewriteFromDB(ctx context.Context, st *store.Store
 }
 
 // rclonePathLocks 按规范化 ConfPath 串行化重写；多个 Manager 指向同一文件也共享同一把锁。
-var rclonePathLocks sync.Map // map[string]*sync.Mutex
-var rcloneFileLocks sync.Map // map[string]*sync.RWMutex
+var (
+	rclonePathLocks sync.Map // 键为规范化路径，值为写互斥锁。
+	rcloneFileLocks sync.Map // 键为规范化路径，值为读写锁。
+)
 
 func rcloneLockFor(confPath string) *sync.Mutex {
 	key := filepath.Clean(confPath)
@@ -362,7 +365,7 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 		)
 		if err := rows.Scan(&r.ID, &r.UserID, &r.Name, &r.BackendType, &encrypted,
 			&summary, &lastTestAt, &lastTestOK, &lastTestErr, &r.CreatedAt, &r.UpdatedAt); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		r.Encrypted = encrypted != 0
@@ -382,7 +385,7 @@ func (m *RcloneConfigManager) rewriteFromDB(ctx context.Context, st *store.Store
 		remotes = append(remotes, r)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
 	if err := rows.Close(); err != nil {

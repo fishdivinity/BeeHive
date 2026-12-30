@@ -355,13 +355,13 @@ func TestReadHTTPAllRoutesAuthAndScope(t *testing.T) {
 	}
 
 	// CSV：真实流式输出与表头。
-	req, _ := http.NewRequest(http.MethodGet, "/api/v1/read/workspace/transactions.csv?lang=zh-CN&tz_offset_minutes=480", nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/read/workspace/transactions.csv?lang=zh-CN&tz_offset_minutes=480", nil)
 	req.Header.Set("Authorization", "Bearer "+ownerToken)
 	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("CSV 请求：%v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("CSV 状态 = %d", resp.StatusCode)
 	}
@@ -482,7 +482,7 @@ func TestReadHTTPValidationSentinelMapping(t *testing.T) {
 		if q != "" {
 			path += "?" + q
 		}
-		req, err := http.NewRequest(http.MethodGet, path, nil)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -612,19 +612,19 @@ func TestReadHTTPCSVAndVisibilitySharing(t *testing.T) {
 
 	// CSV：ledger_id 限定 + tx_ids 覆盖过滤，流式输出。
 	csvURL := "/api/v1/read/workspace/transactions.csv?ledger_id=lg1&lang=zh-CN&tz_offset_minutes=480&q=nonexistent&tx_ids=tx1&tx_ids=tx2"
-	req, _ := http.NewRequest(http.MethodGet, csvURL, nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, csvURL, nil)
 	req.Header.Set("Authorization", "Bearer "+ownerToken)
 	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("CSV tx_ids 请求：%v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("CSV tx_ids 状态 = %d", resp.StatusCode)
 	}
 	body := readAll(t, resp.Body)
 	lines := strings.Split(strings.TrimPrefix(body, "\ufeff"), "\n")
-	if len(lines) != 4 { // header + 2 selected rows + trailing empty
+	if len(lines) != 4 { // 表头 + 2 个选中行 + 末尾空行
 		t.Fatalf("CSV tx_ids 行数 = %d body=%q", len(lines), body)
 	}
 	if !strings.Contains(body, "午餐") || !strings.Contains(body, "coffee") {
@@ -659,13 +659,13 @@ func TestReadHTTPAppVersionGate(t *testing.T) {
 
 func readCSVRequest(t *testing.T, env *readTestEnv, path, token string) (int, http.Header, string) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodGet, path, nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := env.app.Test(req, defaultAppTestConfig)
 	if err != nil {
 		t.Fatalf("CSV 请求 %s：%v", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body := readAll(t, resp.Body)
 	return resp.StatusCode, resp.Header, body
 }
@@ -794,7 +794,7 @@ func TestReadHTTPPayloadValues(t *testing.T) {
 		t.Fatalf("stats 值 = %v", stats)
 	}
 
-	// analytics: month / year / all / natural_month / tz。
+	// 分析接口：month / year / all / natural_month / tz。
 	cases := []struct {
 		query     string
 		period    any

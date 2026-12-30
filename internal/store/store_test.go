@@ -169,16 +169,20 @@ func TestExplicitSeqRaisesCounter(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
 
-	replayed := Change{Seq: 100, Scope: ScopeLedger, ScopeKey: "ledger-A", UserID: "u",
+	replayed := Change{
+		Seq: 100, Scope: ScopeLedger, ScopeKey: "ledger-A", UserID: "u",
 		EntityType: "transaction", EntitySyncID: "tx", Action: ActionUpsert,
-		Payload: []byte(`{}`), UpdatedAt: time.Now(), UpdatedByDeviceID: new("d")}
+		Payload: []byte(`{}`), UpdatedAt: time.Now(), UpdatedByDeviceID: new("d"),
+	}
 	if err := s.WithTx(ctx, func(tx *sql.Tx) error { return Append(ctx, tx, &replayed) }); err != nil {
 		t.Fatalf("重放失败：%v", err)
 	}
 
-	next := Change{Scope: ScopeLedger, ScopeKey: "ledger-A", UserID: "u",
+	next := Change{
+		Scope: ScopeLedger, ScopeKey: "ledger-A", UserID: "u",
 		EntityType: "transaction", EntitySyncID: "tx2", Action: ActionUpsert,
-		Payload: []byte(`{}`), UpdatedAt: time.Now(), UpdatedByDeviceID: new("d")}
+		Payload: []byte(`{}`), UpdatedAt: time.Now(), UpdatedByDeviceID: new("d"),
+	}
 	if err := s.WithTx(ctx, func(tx *sql.Tx) error { return Append(ctx, tx, &next) }); err != nil {
 		t.Fatalf("追加失败：%v", err)
 	}
@@ -280,9 +284,11 @@ func TestWithTxRollsBack(t *testing.T) {
 
 	boom := errors.New("boom")
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		change := Change{Scope: ScopeLedger, ScopeKey: "ledger-A", UserID: "u",
+		change := Change{
+			Scope: ScopeLedger, ScopeKey: "ledger-A", UserID: "u",
 			EntityType: "transaction", EntitySyncID: "tx", Action: ActionUpsert,
-			Payload: []byte(`{}`), UpdatedAt: time.Now(), UpdatedByDeviceID: new("d")}
+			Payload: []byte(`{}`), UpdatedAt: time.Now(), UpdatedByDeviceID: new("d"),
+		}
 		if err := Append(ctx, tx, &change); err != nil {
 			return err
 		}

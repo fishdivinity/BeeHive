@@ -288,9 +288,11 @@ func UpsertDeviceTx(ctx context.Context, tx *sql.Tx, userID string, in UpsertDev
 		if in.Platform != nil && *in.Platform != "" {
 			platform = *in.Platform
 		}
-		d := &Device{ID: id, UserID: userID, Name: name, Platform: platform,
+		d := &Device{
+			ID: id, UserID: userID, Name: name, Platform: platform,
 			AppVersion: in.AppVersion, OSVersion: in.OSVersion, DeviceModel: in.DeviceModel,
-			LastIP: in.LastIP, LastSeenAt: now, CreatedAt: now}
+			LastIP: in.LastIP, LastSeenAt: now, CreatedAt: now,
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO devices(id, user_id, name, platform,
 			app_version, os_version, device_model, last_ip, last_seen_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -344,7 +346,7 @@ func (s *Store) ListDevices(ctx context.Context, userID string, activeWithinDays
 	if err != nil {
 		return nil, fmt.Errorf("列设备：%w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Device
 	for rows.Next() {
 		d, err := scanDevice(rows)

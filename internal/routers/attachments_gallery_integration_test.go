@@ -2,6 +2,7 @@ package routers
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -38,7 +39,7 @@ func insertGalleryTx(
 	if attachmentsJSON != "" {
 		attachmentsArg = attachmentsJSON
 	}
-	_, err := env.store.DB().Exec(`
+	_, err := env.store.DB().ExecContext(context.Background(), `
 		INSERT INTO read_tx_projection
 			(ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
 			 category_sync_id, category_name, account_name, currency_code, native_amount,
@@ -65,7 +66,7 @@ func insertGalleryCategory(
 	if parentName != "" {
 		parentNameArg = parentName
 	}
-	if _, err := env.store.DB().Exec(`
+	if _, err := env.store.DB().ExecContext(context.Background(), `
 		INSERT INTO user_category_projection
 			(user_id, sync_id, name, kind, level, parent_sync_id, parent_name, source_change_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
@@ -299,7 +300,7 @@ func TestAttachmentsGalleryHTTPPendingMissingCorruptAndLiteralPercent(t *testing
 		t.Fatalf("literal q key = %v", got)
 	}
 	// 损坏 JSON 不影响其它交易，也不会进入总交易数。
-	if _, err := env.store.DB().Exec(`UPDATE read_tx_projection SET attachments_json = NULL WHERE ledger_id = 'lg-gallery-pending' AND sync_id = 'tx-broken'`); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE read_tx_projection SET attachments_json = NULL WHERE ledger_id = 'lg-gallery-pending' AND sync_id = 'tx-broken'`); err != nil {
 		t.Fatal(err)
 	}
 	status, body, raw = galleryGet(t, env, ownerTok, "ledger_id=GAL3")
@@ -385,14 +386,14 @@ func TestAttachmentsGalleryHTTPCategoryHierarchyScopeAndValidation(t *testing.T)
 		body["error"].(map[string]any)["code"] != "LEDGER_NOT_FOUND" {
 		t.Fatalf("other gallery = %d %s", status, raw)
 	}
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, otherID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_admin = 1 WHERE id = ?`, otherID); err != nil {
 		t.Fatal(err)
 	}
 	status, _, raw = galleryGet(t, env, otherTok, "ledger_id=GAL4")
 	if status != http.StatusNotFound {
 		t.Fatalf("admin other gallery = %d %s", status, raw)
 	}
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_admin = 0 WHERE id = ?`, otherID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_admin = 0 WHERE id = ?`, otherID); err != nil {
 		t.Fatal(err)
 	}
 	status, _, raw = galleryGet(t, env, viewerTok, "ledger_id=GAL4")
@@ -528,7 +529,7 @@ func TestAttachmentsThumbnailHTTPAndCache(t *testing.T) {
 	}
 	// 即使缓存已生成，原件缺失时仍返回 404，不允许用缓存伪装原件可用。
 	var storagePath string
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id = ?`, fileID).Scan(&storagePath); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id = ?`, fileID).Scan(&storagePath); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(storagePath); err != nil {
@@ -557,7 +558,7 @@ func TestAttachmentsThumbnailHTTPAndCache(t *testing.T) {
 		t.Fatalf("rotated thumbnail config = %dx%d err=%v", rotatedCfg.Width, rotatedCfg.Height, err)
 	}
 	// 原件删除后缩略图端点也返回 404（rotated 已生成缓存）。
-	if err := env.store.DB().QueryRow(`SELECT storage_path FROM attachment_files WHERE id = ?`, rotatedID).Scan(&storagePath); err != nil {
+	if err := env.store.DB().QueryRowContext(context.Background(), `SELECT storage_path FROM attachment_files WHERE id = ?`, rotatedID).Scan(&storagePath); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(storagePath); err != nil {
@@ -568,7 +569,7 @@ func TestAttachmentsThumbnailHTTPAndCache(t *testing.T) {
 		t.Fatalf("rotated missing original = %d %s", status, raw)
 	}
 	// 缩略图缓存不应被管理端孤儿文件扫描误报为磁盘孤儿。
-	if _, err := env.store.DB().Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, ownerID); err != nil {
+	if _, err := env.store.DB().ExecContext(context.Background(), `UPDATE users SET is_admin = 1 WHERE id = ?`, ownerID); err != nil {
 		t.Fatal(err)
 	}
 	status, scan, raw := env.send(ownerTok, http.MethodGet, "/api/v1/admin/data-cleanup/scan", nil, nil)

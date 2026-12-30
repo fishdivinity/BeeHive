@@ -15,52 +15,54 @@ import (
 )
 
 const (
-	// DefaultPBKDF2Rounds matches passlib's pbkdf2_sha256 default (29000),
-	// not the larger defaults used by newer password schemes.
-	DefaultPBKDF2Rounds       = 29000
-	DefaultPBKDF2SaltSize     = 16
+	// DefaultPBKDF2Rounds 匹配 passlib 的 pbkdf2_sha256 默认值（29000），
+	// 而不是较新密码方案使用的更大默认值。
+	DefaultPBKDF2Rounds = 29000
+	// DefaultPBKDF2SaltSize 是 passlib pbkdf2_sha256 的默认盐长度（字节）。
+	DefaultPBKDF2SaltSize = 16
+	// DefaultPBKDF2ChecksumSize 是 SHA-256 输出长度（字节）。
 	DefaultPBKDF2ChecksumSize = 32
 
-	// These bounds keep a malformed database value from turning login into an
-	// unbounded CPU/memory allocation; they are far above passlib's defaults.
+	// 这些上限防止异常的数据库值把登录变成无界的 CPU/内存分配；
+	// 它们远高于 passlib 的默认值。
 	maxPBKDF2Rounds       = 10_000_000
 	maxPBKDF2SaltSize     = 1024
 	maxPBKDF2ChecksumSize = 128
 )
 
-// passlib's "ab64" variant is standard base64 without padding and with '+'
-// replaced by '.', not the crypt-style "./0-9A-Za-z" alphabet.
+// passlib 的 "ab64" 变体是去掉填充、
+// 并把 '+' 替换为 '.' 的标准 base64，而非 crypt 风格的 "./0-9A-Za-z" 字母表。
 const passlibAB64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789./"
 
 var passlibAB64 = base64.NewEncoding(passlibAB64Alphabet).WithPadding(base64.NoPadding).Strict()
 
-// ErrInvalidPasswordHash reports a password hash that is not valid
-// passlib pbkdf2_sha256 syntax.
+// ErrInvalidPasswordHash 表示密码哈希不是合法的
+// passlib pbkdf2_sha256 语法。
 var ErrInvalidPasswordHash = errors.New("security: invalid pbkdf2_sha256 hash")
 
-// EncodePasslibBase64 encodes data in passlib's ab64 form.
+// EncodePasslibBase64 以 passlib 的 ab64 形式编码数据。
 func EncodePasslibBase64(data []byte) string {
 	return passlibAB64.EncodeToString(data)
 }
 
-// DecodePasslibBase64 decodes passlib's ab64 form. passlib's decoder also
-// accepts the standard '+' character, so verification can read exported
-// hashes that still use it.
+// DecodePasslibBase64 解码 passlib 的 ab64 形式。
+// passlib 的解码器也接受标准 '+' 字符，因此验证流程可以
+// 读取仍使用该字符的导出哈希。
 func DecodePasslibBase64(s string) ([]byte, error) {
 	if strings.ContainsAny(s, "=\r\n") {
 		return nil, ErrInvalidPasswordHash
 	}
-	// "AB64" uses '.' where standard base64 uses '+'. Mapping both spellings
-	// to '.' preserves compatibility with passlib's ab64_decode.
+	// "AB64" 在标准 base64 使用 '+' 的位置使用 '.'。同时接受两种拼写
+	// 以保持与 passlib 的 ab64_decode 兼容。
 	s = strings.ReplaceAll(s, "+", ".")
 	data, err := passlibAB64.DecodeString(s)
 	if err != nil {
-		return nil, fmt.Errorf("%w: base64: %v", ErrInvalidPasswordHash, err)
+		return nil, fmt.Errorf("%w: base64: %w", ErrInvalidPasswordHash, err)
 	}
 	return data, nil
 }
 
-// PBKDF2SHA256 computes RFC 8018 PBKDF2-HMAC-SHA256.
+// PBKDF2SHA256 计算 RFC 8018 PBKDF2-HMAC-SHA256。
 func PBKDF2SHA256(password string, salt []byte, rounds, keyLen int) ([]byte, error) {
 	if rounds <= 0 {
 		return nil, errors.New("security: pbkdf2 rounds must be positive")
@@ -78,7 +80,7 @@ type parsedPasswordHash struct {
 }
 
 func parsePasswordHash(passwordHash string) (parsedPasswordHash, error) {
-	// empty || "$pbkdf2-sha256" || rounds || salt || checksum
+	// 空串 || "$pbkdf2-sha256" || rounds || salt || checksum
 	parts := strings.Split(passwordHash, "$")
 	if len(parts) != 5 || parts[0] != "" || parts[1] != "pbkdf2-sha256" {
 		return parsedPasswordHash{}, ErrInvalidPasswordHash
@@ -106,9 +108,9 @@ func parsePasswordHash(passwordHash string) (parsedPasswordHash, error) {
 	return parsedPasswordHash{rounds: rounds, salt: salt, checksum: checksum}, nil
 }
 
-// VerifyPassword checks a password against a passlib pbkdf2_sha256 hash. A
-// valid hash with a wrong password returns (false, nil); only malformed hash
-// syntax returns an error.
+// VerifyPassword 用 passlib pbkdf2_sha256 哈希校验密码。
+// 合法哈希配错误密码返回 (false, nil)；只有哈希语法错误
+// 才返回 error。
 func VerifyPassword(password, passwordHash string) (bool, error) {
 	parsed, err := parsePasswordHash(passwordHash)
 	if err != nil {
@@ -136,7 +138,7 @@ func hashPasswordWithSalt(password string, salt []byte, rounds int) (string, err
 		rounds, EncodePasslibBase64(salt), EncodePasslibBase64(derived)), nil
 }
 
-// HashPassword hashes password in passlib's default pbkdf2_sha256 format.
+// HashPassword 以 passlib 默认的 pbkdf2_sha256 格式计算密码哈希。
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, DefaultPBKDF2SaltSize)
 	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
@@ -145,8 +147,8 @@ func HashPassword(password string) (string, error) {
 	return hashPasswordWithSalt(password, salt, DefaultPBKDF2Rounds)
 }
 
-// HashToken returns the lowercase SHA-256 hex digest used for PAT and invite
-// lookup keys.
+// HashToken 返回 PAT 与邀请码查找键使用的
+// 小写 SHA-256 十六进制摘要。
 func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])

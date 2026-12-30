@@ -41,7 +41,7 @@ func newAccountPolicyEnv(t *testing.T) *accountPolicyEnv {
 			VALUES ('u2', 'CNY', '2026-12-21 12:00:00.000000')`,
 	}
 	for _, stmt := range seed {
-		if _, err := st.DB().Exec(stmt); err != nil {
+		if _, err := st.DB().ExecContext(context.Background(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
@@ -175,7 +175,7 @@ func TestAccountExcludeFlagAndSharedLedgerReadPolicies(t *testing.T) {
 		`INSERT INTO user_exchange_rate_projection(user_id, sync_id, base_currency, quote_currency, rate, updated_at)
 			VALUES ('u1', 'rate-usd', 'CNY', 'USD', '8.0', '2026-12-21 12:00:00.000000')`,
 	} {
-		if _, err := env.st.DB().Exec(stmt); err != nil {
+		if _, err := env.st.DB().ExecContext(context.Background(), stmt); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}
@@ -389,7 +389,7 @@ func TestAccountExcludeFlagAndSharedLedgerReadPolicies(t *testing.T) {
 func accountProjectionExcludeFlag(t *testing.T, st *store.Store, userID, syncID string) int {
 	t.Helper()
 	var flag int
-	if err := st.DB().QueryRow(`SELECT exclude_from_total FROM user_account_projection
+	if err := st.DB().QueryRowContext(context.Background(), `SELECT exclude_from_total FROM user_account_projection
 		WHERE user_id = ? AND sync_id = ?`, userID, syncID).Scan(&flag); err != nil {
 		t.Fatalf("read exclude_from_total %s/%s: %v", userID, syncID, err)
 	}
@@ -406,7 +406,7 @@ func TestListChangesMasksSharedAccountInitialBalance(t *testing.T) {
 	now := "2026-12-21 12:00:00.000000"
 	insertChange := func(entityType, syncID, action, payload string) {
 		t.Helper()
-		if _, err := env.st.DB().Exec(`INSERT INTO change_log(scope, scope_key, ledger_id, user_id,
+		if _, err := env.st.DB().ExecContext(context.Background(), `INSERT INTO change_log(scope, scope_key, ledger_id, user_id,
 			entity_type, entity_sync_id, action, payload, updated_at, updated_by_device_id, updated_by_user_id, created_at)
 			VALUES ('user', 'u1', NULL, 'u1', ?, ?, ?, ?, ?, 'test-device', 'u1', ?)`,
 			entityType, syncID, action, payload, now, now); err != nil {
@@ -419,7 +419,7 @@ func TestListChangesMasksSharedAccountInitialBalance(t *testing.T) {
 		`{"syncId":"acc-legacy-delete","initialBalance":123.0,"initial_balance":456.0}`)
 	insertChange("transaction", "tx-manual", "upsert",
 		`{"syncId":"tx-manual","initialBalance":777.0}`)
-	if _, err := env.st.DB().Exec(`UPDATE seq_counter SET value = (SELECT COALESCE(MAX(seq), 0) FROM change_log)
+	if _, err := env.st.DB().ExecContext(context.Background(), `UPDATE seq_counter SET value = (SELECT COALESCE(MAX(seq), 0) FROM change_log)
 		WHERE name = 'change_log'`); err != nil {
 		t.Fatalf("sync seq_counter after manual changes: %v", err)
 	}
