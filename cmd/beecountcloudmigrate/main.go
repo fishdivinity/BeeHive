@@ -1,5 +1,5 @@
 // Command beecount-cloud-migrate 把 BeeCount Cloud 服务（alembic head
-// 0030_annual_reminders）的 SQLite 库迁到 Go 的 schema，支持 --verify 独立校验、
+// 0031_github_community）的 SQLite 库迁到 Go 的 schema，支持 --verify 独立校验、
 // --resume 断点续跑与 --reverse-export 回滚导出。纯 Go 读取 SQLite 文件，不依赖
 // Python 运行时，也不修改/移动源库与源附件目录。
 package main
@@ -19,6 +19,11 @@ func main() {
 
 func run(args []string) int {
 	fs := flag.NewFlagSet("beecount-cloud-migrate", flag.ContinueOnError)
+	fs.Usage = func() {
+		_, _ = fmt.Fprintf(fs.Output(), "正向迁移只接受 BeeCount Cloud %s（Alembic %s）的 SQLite 源库；其他版本直接拒绝，不提供向下兼容或自动升级。\n",
+			etl.BaselineCloudRelease, etl.ExpectedAlembicRevision)
+		fs.PrintDefaults()
+	}
 	from := fs.String("from", "", "源库路径（迁移时为 BeeCount Cloud SQLite；--reverse-export 时为 Go SQLite）")
 	to := fs.String("to", "", "目标库路径（迁移时为 Go 新库；--reverse-export 时为 BeeCount Cloud schema 新库）")
 	verify := fs.Bool("verify", false, "迁移后在临时库上校验；目标已存在时只做只读校验（默认拒绝：需提供 --attachment-dir 与 --backup-dir，或用 --allow-unchecked-assets 放行）")

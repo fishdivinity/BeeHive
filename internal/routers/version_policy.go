@@ -13,9 +13,9 @@ import (
 // HeaderAppVersion 是客户端在每个已鉴权请求里携带的 App 版本头（上限 64 字符）。
 const HeaderAppVersion = "X-BeeCount-App-Version"
 
-// Cloud 兼容版本号独立于镜像 tag；三个取值与上游 1.13.0 的 /version 声明一致。
+// Cloud 兼容版本号独立于镜像 tag；三个取值与上游 1.13.1 的 /version 声明一致。
 const (
-	DefaultCloudCompatVersion     = "1.13.0"
+	DefaultCloudCompatVersion     = "1.13.1"
 	DefaultMinAppVersion          = "4.0.0"
 	DefaultRecommendedAppVersion  = "4.3.0"
 	clientAppVersionHeaderMaxLen  = 64
@@ -29,7 +29,7 @@ type VersionPolicy struct {
 	RecommendedAppVersion string
 }
 
-// LoadVersionPolicy 返回与上游 1.13.0 一致的产品兼容常量。三个版本号都参与
+// LoadVersionPolicy 返回与上游 1.13.1 一致的产品兼容常量。三个版本号都参与
 // 客户端升级判断，不能由部署环境或构建版本改写。
 func LoadVersionPolicy() VersionPolicy {
 	return VersionPolicy{

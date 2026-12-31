@@ -17,6 +17,9 @@ import (
 const (
 	// DefaultBodyLimit 是未单独配置路由的请求体上限。
 	DefaultBodyLimit = 1 << 20
+	// ProfileBodyLimit 是个人资料 PATCH 的请求体上限：单字段 JSON 上限为 1 MiB，
+	// 外加整包字段与 JSON 编码余量，仍由进程级大请求准入预算兜底。
+	ProfileBodyLimit = 2 << 20
 	// DefaultAuthBodyLimit 是公开认证 JSON 端点在解析前的请求体上限。
 	DefaultAuthBodyLimit = 64 << 10
 	// DefaultMaxHeaderBytes 是单个请求头（含请求行）的总字节上限。
@@ -395,6 +398,10 @@ func BuildRouteLimitPolicy(prefix string, transport TransportConfig, uploads Upl
 
 	// 公开认证 JSON 路由在解析前只接受小体积。
 	policy.Add(LimitRule{Method: http.MethodPost, Prefix: prefix + "/auth/", BodyBytes: transport.AuthBodyLimit})
+	// 个人资料整包（ai_config/github_community 等）允许到 2 MiB；单字段仍受 profile 层 1 MiB 限制。
+	for _, method := range []string{http.MethodPatch, http.MethodPost} {
+		policy.Add(LimitRule{Method: method, Path: prefix + "/profile/me", BodyBytes: ProfileBodyLimit})
+	}
 	return policy
 }
 

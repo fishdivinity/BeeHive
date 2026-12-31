@@ -31,7 +31,7 @@
       "path": "/api/v1/version",
       "scope": "public",
       "level": "FROZEN",
-      "summary": "返回 name、version、min_app_version、recommended_app_version、commit、build_time、capabilities；version 是 Cloud 兼容号，默认值分别为 1.13.0 / 4.0.0 / 4.3.0，capabilities 当前为 []；免认证"
+      "summary": "返回 name、version、min_app_version、recommended_app_version、commit、build_time、capabilities；version 是 Cloud 兼容号，默认值分别为 1.13.1 / 4.0.0 / 4.3.0，capabilities 当前为 []；免认证"
     },
     {
       "id": "GET /api/v1/web-config",
@@ -39,7 +39,7 @@
       "path": "/api/v1/web-config",
       "scope": "public",
       "level": "FROZEN",
-      "summary": "{\"project_partnerships_enabled\": bool}，免认证（上游 07c4093 新增）"
+      "summary": "{\"project_partnerships_enabled\": bool, \"ai_domestic_only\": bool}，免认证"
     },
     {
       "id": "GET /.well-known/oauth-protected-resource",
@@ -747,6 +747,13 @@
       "path": "/api/v1/ai/test-provider",
       "scope": "authenticated",
       "summary": "测试用户配置的 LLM provider 连通性"
+    },
+    {
+      "id": "POST /api/v1/ai/discover-models",
+      "method": "POST",
+      "path": "/api/v1/ai/discover-models",
+      "scope": "any(app_write,web_read,web_write)",
+      "summary": "代理拉取 provider 模型目录并标准化（失败一般为 200 + success=false）；每用户 30 次/60 秒"
     },
     {
       "id": "POST /api/v1/import/upload",
@@ -1527,6 +1534,13 @@
       "gotype": "bool"
     },
     {
+      "field": "ai_domestic_only",
+      "env": "AI_DOMESTIC_ONLY",
+      "default": "false",
+      "note": "（仅 true 时启用国内合规拦截与目录过滤）",
+      "gotype": "bool"
+    },
+    {
       "field": "ai_private_network_allowlist",
       "env": "AI_PRIVATE_NETWORK_ALLOWLIST",
       "default": "",
@@ -1739,6 +1753,16 @@
       "n": 16,
       "behavior": "服务端接受非法分类 upsert（空名、非法 kind/level/parent）并回 2xx",
       "consequence": "客户端不解析 push 响应而标记已推送；脏分类留在云端，Web 分类页按 kind 分组抛 TypeError 整页白屏（上游 #126）"
+    },
+    {
+      "n": 17,
+      "behavior": "/profile/me 不返回 github_community 键，或 PATCH 时忽略该字段",
+      "consequence": "App 4.3.2 以“响应是否包含该键”判定支持：缺键时不清空本机，也不会在对账时补推；本地变更 PATCH 可能收到 200 但云端未保存，跨端 GitHub 荣誉与只读 Token 不同步"
+    },
+    {
+      "n": 18,
+      "behavior": "/profile/me 的 ai_config 大于服务端自定义上限并返回 422",
+      "consequence": "App 4.3.2 保持 dirty 并重试，AI 服务商/模型/思考配置无法跨端同步；Go 侧已把单字段上限放到 1 MiB，PATCH body 上限仍为 2 MiB"
     }
   ],
   "merge_specs": [

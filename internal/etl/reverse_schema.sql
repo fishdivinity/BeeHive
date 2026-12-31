@@ -1,5 +1,5 @@
--- 上游 SQLite schema（由 third_party/BeeCount-Cloud/src/models.py @ 3576a9f（1.13.0）的 SQLAlchemy metadata 生成）。
--- 反向导出用：alembic_version=0030_annual_reminders 时上游 `alembic upgrade head` 不再执行迁移。
+-- 上游 SQLite schema（由 third_party/BeeCount-Cloud/src/models.py @ 390e2b91（1.13.1）的 SQLAlchemy metadata 生成）。
+-- 反向导出用：alembic_version=0031_github_community 时上游 `alembic upgrade head` 不再执行迁移。
 -- 本文件由 scripts/qa/gen_etl_fixture.py 从 fixture 的 sqlite_master 导出，勿手改。
 CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL, CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num));
 CREATE TABLE annual_reminders (
@@ -486,6 +486,7 @@ CREATE TABLE user_profiles (
 	appearance_json TEXT, 
 	ai_config_json TEXT, 
 	primary_currency VARCHAR(16), 
+	github_community_json TEXT, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE

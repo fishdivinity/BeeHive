@@ -68,6 +68,27 @@ func TestVersionPayloadFallsBackToConfigName(t *testing.T) {
 	}
 }
 
+func TestWebConfigExposesDomesticOnly(t *testing.T) {
+	probes := Probes{Config: &config.Config{
+		ProjectPartnershipsEnabled: true,
+		AIDomesticOnly:             true,
+	}}
+	app := fiber.New()
+	app.Get("/web-config", probes.WebConfig)
+	resp, err := app.Test(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/web-config", nil))
+	if err != nil {
+		t.Fatalf("请求 web-config：%v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("解码 web-config：%v", err)
+	}
+	if body["project_partnerships_enabled"] != true || body["ai_domestic_only"] != true {
+		t.Fatalf("web-config = %#v，期望两个开关都为 true", body)
+	}
+}
+
 // TestReadyReflectsDatabase 锁住就绪探针与数据库的真实关系。
 //
 // 探针固定返回 200 是最容易犯的错：编排会立刻把流量放进来，而数据库可能还没打开。

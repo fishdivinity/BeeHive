@@ -103,8 +103,8 @@ func TestBackupRunTargetsRemoteFKMigrationPreservesRunTargets(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 8 || SchemaVersion() != 13 {
-		t.Fatalf("version=%d SchemaVersion=%d want 8/13", version, SchemaVersion())
+	if version != 8 || SchemaVersion() != 14 {
+		t.Fatalf("version=%d SchemaVersion=%d want 8/14", version, SchemaVersion())
 	}
 	var (
 		id, runID, remoteID   int64
@@ -185,7 +185,7 @@ func TestBackupRunTargetsRemoteFKMigrationPreservesRunTargets(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != SchemaVersion() || SchemaVersion() != 13 {
-		t.Fatalf("version=%d SchemaVersion=%d want 13", version, SchemaVersion())
+	if version != SchemaVersion() || SchemaVersion() != 14 {
+		t.Fatalf("version=%d SchemaVersion=%d want 14", version, SchemaVersion())
 	}
 }

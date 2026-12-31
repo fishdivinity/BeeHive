@@ -96,8 +96,8 @@ func TestDefaultRouteLimitPolicy(t *testing.T) {
 		{"POST", "/api/v1/admin/backups/upload-db", 0, 64 << 20},
 		{"POST", "/api/v1/import/upload", 0, 10 << 20},
 		{"POST", "/api/v1/mcp", 0, 90 << 20},
-		{"POST", "/api/v1/profile/me", DefaultBodyLimit, 0},
-		{"PATCH", "/api/v1/profile/me", DefaultBodyLimit, 0},
+		{"POST", "/api/v1/profile/me", ProfileBodyLimit, 0},
+		{"PATCH", "/api/v1/profile/me", ProfileBodyLimit, 0},
 	}
 	for _, tc := range cases {
 		got := policy.Resolve(tc.method, tc.path)

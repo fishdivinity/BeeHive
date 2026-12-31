@@ -26,14 +26,14 @@ func TestAccountExcludeFromTotalUpgrade(t *testing.T) {
 	}
 
 	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("migrate v11 -> v13: %v", err)
+		t.Fatalf("migrate v11 -> v14: %v", err)
 	}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 13 || SchemaVersion() != 13 {
-		t.Fatalf("schema version = %d (want 13), SchemaVersion = %d", version, SchemaVersion())
+	if version != 14 || SchemaVersion() != 14 {
+		t.Fatalf("schema version = %d (want 14), SchemaVersion = %d", version, SchemaVersion())
 	}
 
 	var excluded int

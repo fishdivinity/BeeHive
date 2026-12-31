@@ -50,7 +50,7 @@ RUN apk add --no-cache git ca-certificates \
 # 放进仓库。UPSTREAM-* 许可/来源文件随产物进入镜像，供源码义务与审计核对。
 FROM --platform=$BUILDPLATFORM node:24.14.1-alpine3.23 AS frontend-builder
 ARG WEB_REPO=https://github.com/TNT-Likely/BeeCount-Cloud.git
-ARG WEB_COMMIT=3576a9f6654ffe6a98dac506831948c80cf655de
+ARG WEB_COMMIT=390e2b91786e14d6624f938cce2bb98b41bbcab7
 RUN apk add --no-cache git ca-certificates \
  && git init -q /upstream \
  && git -C /upstream remote add origin "${WEB_REPO}" \

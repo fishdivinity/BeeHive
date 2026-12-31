@@ -825,8 +825,8 @@ func TestVersionEndpointReportsCompatPolicy(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode /version: %v", err)
 	}
-	if body["version"] != "1.13.0" || body["min_app_version"] != "4.0.0" || body["recommended_app_version"] != "4.3.0" {
-		t.Fatalf("version policy payload = %v, want 1.13.0 / 4.0.0 / 4.3.0", body)
+	if body["version"] != "1.13.1" || body["min_app_version"] != "4.0.0" || body["recommended_app_version"] != "4.3.0" {
+		t.Fatalf("version policy payload = %v, want 1.13.1 / 4.0.0 / 4.3.0", body)
 	}
 	capabilities, ok := body["capabilities"].([]any)
 	if !ok || len(capabilities) != 0 {

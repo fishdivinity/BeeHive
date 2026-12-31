@@ -49,24 +49,45 @@ func (e *InternalError) Error() string { return e.Message }
 
 // ChatProviderConfig 对齐上游 ChatProviderConfig。
 type ChatProviderConfig struct {
-	ProviderID string
-	BaseURL    string
-	APIKey     string
-	Model      string
-	Name       *string
+	ProviderID                    string
+	BaseURL                       string
+	APIKey                        string
+	Model                         string
+	Name                          *string
+	TemplateID                    *string
+	Protocol                      string
+	ThinkingWireStyle             string
+	ThinkingControl               string
+	SupportedEfforts              []string
+	ThinkingMode                  string
+	ThinkingEffort                string
+	IsKnownPreset                 bool
+	ExplicitlyUnsupportedThinking bool
+	DomesticOnly                  bool
 }
 
-// ResolveChatProvider 对齐 resolve_chat_provider（kind=text）。
-func ResolveChatProvider(aiConfigJSON *string) (*ChatProviderConfig, error) {
-	return resolveProviderByKind(aiConfigJSON, "text")
+// ResolveChatProvider 对齐 resolve_chat_provider：chat 场景优先 chatProviderId，回退 textProviderId。
+func ResolveChatProvider(aiConfigJSON *string, domesticOnly ...bool) (*ChatProviderConfig, error) {
+	return resolveProviderByKind(aiConfigJSON, "chat", domesticOnly...)
+}
+
+// ResolveTextProvider 对齐 resolve_text_provider：文本记账独立使用 text 场景。
+func ResolveTextProvider(aiConfigJSON *string, domesticOnly ...bool) (*ChatProviderConfig, error) {
+	return resolveProviderByKind(aiConfigJSON, "text", domesticOnly...)
 }
 
 // ResolveVisionProvider 对齐 resolve_vision_provider（kind=vision）。
-func ResolveVisionProvider(aiConfigJSON *string) (*ChatProviderConfig, error) {
-	return resolveProviderByKind(aiConfigJSON, "vision")
+func ResolveVisionProvider(aiConfigJSON *string, domesticOnly ...bool) (*ChatProviderConfig, error) {
+	return resolveProviderByKind(aiConfigJSON, "vision", domesticOnly...)
 }
 
-func resolveProviderByKind(aiConfigJSON *string, kind string) (*ChatProviderConfig, error) {
+// ResolveSpeechProvider 对齐 _resolve_provider_by_kind(kind="speech")。
+func ResolveSpeechProvider(aiConfigJSON *string, domesticOnly ...bool) (*ChatProviderConfig, error) {
+	return resolveProviderByKind(aiConfigJSON, "speech", domesticOnly...)
+}
+
+func resolveProviderByKind(aiConfigJSON *string, kind string, domesticOnly ...bool) (*ChatProviderConfig, error) {
+	domestic := len(domesticOnly) > 0 && domesticOnly[0]
 	notFound := func(msg string) error {
 		if kind == "vision" {
 			return &NoVisionProviderError{Message: msg}
@@ -86,33 +107,53 @@ func resolveProviderByKind(aiConfigJSON *string, kind string) (*ChatProviderConf
 		return nil, notFound("ai_config not a dict")
 	}
 
-	bindingKey := "textProviderId"
-	modelKey := "textModel"
-	if kind == "vision" {
-		bindingKey = "visionProviderId"
-		modelKey = "visionModel"
-	}
-
-	var binding *Object
-	if rawBinding, ok := cfg.Get("binding"); ok {
-		if b, ok := rawBinding.(*Object); ok {
-			binding = b
-		}
-	}
+	binding := asObjectField(cfg, "binding")
 	if binding == nil {
 		binding = NewObject()
 	}
-	providerIDRaw, _ := binding.Get(bindingKey)
-	if !truthy(providerIDRaw) {
-		return nil, notFound(fmt.Sprintf("%s not bound", bindingKey))
+	thinking := asObjectField(cfg, "thinking")
+	if thinking == nil {
+		thinking = NewObject()
 	}
 
-	var providers []any
-	if rawProviders, ok := cfg.Get("providers"); ok {
-		if list, ok := rawProviders.([]any); ok {
-			providers = list
+	var providerID, boundModelID, legacyModelKey, bindingDesc string
+	switch kind {
+	case "chat":
+		providerID = cleanStrField(binding, "chatProviderId")
+		if providerID != "" {
+			boundModelID = cleanStrField(binding, "chatModelId")
+		} else {
+			providerID = cleanStrField(binding, "textProviderId")
+			boundModelID = cleanStrField(binding, "textModelId")
 		}
+		legacyModelKey = "textModel"
+		bindingDesc = "chatProviderId/textProviderId"
+	case "text":
+		providerID = cleanStrField(binding, "textProviderId")
+		boundModelID = cleanStrField(binding, "textModelId")
+		legacyModelKey = "textModel"
+		bindingDesc = "textProviderId"
+	case "vision":
+		providerID = cleanStrField(binding, "visionProviderId")
+		boundModelID = cleanStrField(binding, "visionModelId")
+		legacyModelKey = "visionModel"
+		bindingDesc = "visionProviderId"
+	case "speech":
+		providerID = cleanStrField(binding, "speechProviderId")
+		boundModelID = cleanStrField(binding, "speechModelId")
+		legacyModelKey = "audioModel"
+		bindingDesc = "speechProviderId"
+	default:
+		return nil, notFound(fmt.Sprintf("unsupported provider kind: %q", kind))
 	}
+	if providerID == "" {
+		return nil, notFound(fmt.Sprintf("%s not bound", bindingDesc))
+	}
+	if providerID == OnDeviceProviderID {
+		return nil, notFound("on-device provider is unavailable on cloud")
+	}
+
+	providers := asListField(cfg, "providers")
 	var matched *Object
 	for _, item := range providers {
 		p, ok := item.(*Object)
@@ -120,19 +161,26 @@ func resolveProviderByKind(aiConfigJSON *string, kind string) (*ChatProviderConf
 			continue
 		}
 		idRaw, _ := p.Get("id")
-		if pythonEquals(idRaw, providerIDRaw) {
+		if pythonEquals(idRaw, providerID) {
 			matched = p
 			break
 		}
 	}
 	if matched == nil {
-		return nil, notFound(fmt.Sprintf("provider %s not found", pythonRepr(providerIDRaw)))
+		return nil, notFound(fmt.Sprintf("provider %s not found", pythonRepr(sanitizeErrorMessage(providerID, domestic))))
+	}
+	protocol := resolveProtocol(matched)
+	if protocol == protocolOnDevice {
+		return nil, notFound("on-device provider is unavailable on cloud")
+	}
+	if isProviderUnavailable(matched, domestic) {
+		return nil, notFound(UnavailableProviderMessage)
 	}
 
-	apiKey := configString(matched, "apiKey")
-	baseURL := configString(matched, "baseUrl")
-	model := configString(matched, modelKey)
-	providerRepr := pythonRepr(providerIDRaw)
+	apiKey := cleanStrField(matched, "apiKey")
+	baseURL := cleanStrField(matched, "baseUrl")
+	model := resolveModelForKind(matched, kind, boundModelID, domestic)
+	providerRepr := pythonRepr(providerID)
 	if apiKey == "" {
 		return nil, notFound(fmt.Sprintf("provider %s apiKey empty", providerRepr))
 	}
@@ -140,20 +188,76 @@ func resolveProviderByKind(aiConfigJSON *string, kind string) (*ChatProviderConf
 		return nil, notFound(fmt.Sprintf("provider %s baseUrl empty", providerRepr))
 	}
 	if model == "" {
-		return nil, notFound(fmt.Sprintf("provider %s %s empty", providerRepr, modelKey))
+		return nil, notFound(fmt.Sprintf("provider %s %s empty", providerRepr, legacyModelKey))
+	}
+	if !isModelAllowed(model, "", domestic) {
+		return nil, notFound(UnavailableProviderMessage)
 	}
 
+	template := resolveTemplate(cleanStrField(matched, "templateId"), providerID, baseURL)
+	isKnownPreset := template != nil && !template.IsCustom
+	wireStyle := thinkingWireStyleFor(matched)
+	thinkingControl, supportedEfforts := InferThinkingControl(matched, model)
+	explicitlyUnsupported := false
+	if saved := findSavedModel(matched, model); saved != nil {
+		explicitlyUnsupported = cleanStrField(saved, "thinkingControl") == thinkingControlUnsupported
+	}
+	thinkingMode := thinkingDefaultModeFollow
+	thinkingEffort := thinkingDefaultEffort
+	switch kind {
+	case "chat":
+		if raw := cleanStrField(thinking, "thinkingMode"); validThinkingMode(raw) {
+			thinkingMode = raw
+		}
+		if raw := cleanStrField(thinking, "thinkingEffort"); validThinkingEffort(raw) {
+			thinkingEffort = raw
+		}
+	case "text", "vision":
+		thinkingMode = "off"
+		if raw := cleanStrField(thinking, "bookkeepingThinkingMode"); validThinkingMode(raw) {
+			thinkingMode = raw
+		}
+		thinkingEffort = thinkingDefaultEffort
+	default:
+		thinkingMode = thinkingDefaultModeFollow
+		thinkingEffort = thinkingDefaultEffort
+	}
 	out := &ChatProviderConfig{
-		ProviderID: pythonStr(providerIDRaw),
-		BaseURL:    strings.TrimRight(baseURL, "/"),
-		APIKey:     apiKey,
-		Model:      model,
+		ProviderID:                    providerID,
+		BaseURL:                       strings.TrimRight(baseURL, "/"),
+		APIKey:                        apiKey,
+		Model:                         model,
+		Protocol:                      protocol,
+		ThinkingWireStyle:             wireStyle,
+		ThinkingControl:               thinkingControl,
+		SupportedEfforts:              supportedEfforts,
+		ThinkingMode:                  thinkingMode,
+		ThinkingEffort:                thinkingEffort,
+		IsKnownPreset:                 isKnownPreset,
+		ExplicitlyUnsupportedThinking: explicitlyUnsupported,
+		DomesticOnly:                  domestic,
+	}
+	if templateID := cleanStrField(matched, "templateId"); templateID != "" {
+		out.TemplateID = &templateID
+	} else if template != nil {
+		id := template.ID
+		out.TemplateID = &id
 	}
 	if nameRaw, ok := matched.Get("name"); ok && nameRaw != nil {
 		name := pythonStr(nameRaw)
 		out.Name = &name
 	}
 	return out, nil
+}
+
+func validThinkingMode(value string) bool {
+	_, ok := validThinkingModes[value]
+	return ok
+}
+
+func validThinkingEffort(value string) bool {
+	_, ok := validThinkingEfforts[value]
+	return ok
 }
 
 // configString 对齐 `matched.get(key) or ""`：falsy → ""，truthy 非字符串按 Python str 化。

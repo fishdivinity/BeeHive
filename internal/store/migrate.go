@@ -85,6 +85,7 @@ var migrations = []migration{
 	accountBillingDayRuleMigration,
 	accountExcludeFromTotalMigration,
 	annualRemindersMigration,
+	githubCommunityMigration,
 }
 
 // Migrate 幂等地应用未执行过的迁移。

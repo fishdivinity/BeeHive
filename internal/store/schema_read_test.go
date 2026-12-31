@@ -32,7 +32,7 @@ func TestReadSupportMigrationSchema(t *testing.T) {
 	if len(attachmentPK) != 1 || attachmentPK[0] != "id" {
 		t.Fatalf("attachment_files 主键 = %v", attachmentPK)
 	}
-	if SchemaVersion() != 13 {
-		t.Fatalf("SchemaVersion = %d，期望 13", SchemaVersion())
+	if SchemaVersion() != 14 {
+		t.Fatalf("SchemaVersion = %d，期望 14", SchemaVersion())
 	}
 }

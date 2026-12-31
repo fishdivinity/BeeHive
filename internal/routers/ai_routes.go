@@ -89,6 +89,7 @@ func NewAIService(a *Auth, cfg *config.Config, rag *ragdocs.Service, cache *atta
 		EmbeddingModel:            model,
 		EmbeddingTimeout:          embedTimeout,
 		HTTPVerifySSL:             &verify,
+		AIDomesticOnly:            cfg.AIDomesticOnly,
 		AIPrivateNetworkAllowlist: allowlist,
 		Clock:                     a.now,
 		Logger:                    logger,
@@ -128,7 +129,7 @@ func NewAI(a *Auth, hub *WSHub, svc *ai.Service, opts ...AIOption) (*AI, error) 
 	return out, nil
 }
 
-// Register 注册 AI 域的 5 条契约端点。
+// Register 注册 AI 域契约端点。
 func (a *AI) Register(r *Registrar) error {
 	if a.svc == nil {
 		return errors.New("AI 路由缺少 AI 服务")
@@ -139,6 +140,7 @@ func (a *AI) Register(r *Registrar) error {
 		expr    contract.ScopeExpr
 	}{
 		{"GET /api/v1/ai/docs-index/status", a.docsIndexStatus, a.statusScope},
+		{"POST /api/v1/ai/discover-models", a.discoverModels, a.statusScope},
 		{"POST /api/v1/ai/ask", a.ask, a.askScope},
 		{"POST /api/v1/ai/parse-tx-image", a.parseTxImage, a.parseScope},
 		{"POST /api/v1/ai/parse-tx-text", a.parseTxText, a.parseScope},

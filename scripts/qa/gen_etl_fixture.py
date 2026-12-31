@@ -1,4 +1,4 @@
-"""生成 internal/etl/testdata/python_head.db（上游 1.13.0 / alembic 0030_annual_reminders）。
+"""生成 internal/etl/testdata/python_head.db（上游 1.13.1 / alembic 0031_github_community）。
 
 开发期可选生成器：Go 测试与迁移工具不依赖 Python 运行时或本脚本。
 运行（仓库根目录）：python scripts/qa/gen_etl_fixture.py
@@ -9,6 +9,9 @@
 import base64, os, sys, sqlite3, hashlib, shutil
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 upstream_dir = os.path.abspath(os.environ.get("UPSTREAM_DIR") or os.path.join(root, "third_party", "BeeCount-Cloud"))
+BASELINE_RELEASE = "1.13.1"
+BASELINE_COMMIT = "390e2b91"
+BASELINE_ALEMBIC = "0031_github_community"
 if not os.path.isfile(os.path.join(upstream_dir, "src", "models.py")):
     raise SystemExit(
         "ERROR: 未找到上游源码 src/models.py：%s（默认读取仓库内 third_party/BeeCount-Cloud，"
@@ -27,7 +30,7 @@ m.Base.metadata.create_all(eng)
 con = sqlite3.connect(p)
 con.execute("PRAGMA foreign_keys=ON")
 con.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL, CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))")
-con.execute("INSERT INTO alembic_version(version_num) VALUES ('0030_annual_reminders')")
+con.execute("INSERT INTO alembic_version(version_num) VALUES (?)", (BASELINE_ALEMBIC,))
 T = "2026-01-02 03:04:05.123456"
 T0 = "2026-01-03 04:05:06.000000"
 PH = "$pbkdf2-sha256$29000$AAECAwQFBgcICQoLDA0ODw$uQpmFal2EbroKwz7RA3p0cnJY188Al5dZiWM/Ng8VfU"
@@ -41,8 +44,9 @@ ins("users", id="u1", email="alice@example.com", password_hash=PH, is_admin=1, i
 ins("users", id="u2", email="bob@example.com", password_hash=PH, is_admin=0, is_enabled=1, created_at=T0, totp_secret_encrypted="enc-secret", totp_enabled=0, totp_enabled_at=None)
 ins("users", id="u3", email="carol@example.com", password_hash=PH, is_admin=0, is_enabled=0, created_at=T0, totp_secret_encrypted=None, totp_enabled=1, totp_enabled_at=T)
 
-ins("user_profiles", id=1, user_id="u1", display_name="爱丽丝", avatar_file_id="avatar-u1.png", avatar_version=2, income_is_red=1, theme_primary_color="#112233", appearance_json='{"theme":"dark","lang":"zh"}', ai_config_json='{"enabled":false}', primary_currency="CNY", updated_at=T)
-ins("user_profiles", id=2, user_id="u2", display_name=None, avatar_file_id=None, avatar_version=0, income_is_red=None, theme_primary_color=None, appearance_json=None, ai_config_json=None, primary_currency=None, updated_at=T0)
+github_community = '{"version":1,"token":"github_pat_fixture_token_12345","tokenInvalid":false,"updatedAt":1767323045000,"profile":{"login":"alice","name":"爱丽丝"},"prefs":{"showHaloAndBadge":true}}'
+ins("user_profiles", id=1, user_id="u1", display_name="爱丽丝", avatar_file_id="avatar-u1.png", avatar_version=2, income_is_red=1, theme_primary_color="#112233", appearance_json='{"theme":"dark","lang":"zh"}', ai_config_json='{"enabled":false}', primary_currency="CNY", github_community_json=github_community, updated_at=T)
+ins("user_profiles", id=2, user_id="u2", display_name=None, avatar_file_id=None, avatar_version=0, income_is_red=None, theme_primary_color=None, appearance_json=None, ai_config_json=None, primary_currency=None, github_community_json=None, updated_at=T0)
 
 ins("refresh_tokens", id="rt1", user_id="u1", device_id="d1", token_hash=H64, expires_at="2026-12-31 00:00:00.000000", revoked_at=None, created_at=T)
 ins("refresh_tokens", id="rt2", user_id="u2", device_id=None, token_hash="a"*64, expires_at="2026-12-31 00:00:00.000000", revoked_at=T0, created_at=T)
@@ -153,8 +157,8 @@ open(os.path.join(backups, "backup-assets", "b.zip"), "wb").write(b"zipdata")
 # reverse_schema.sql 与夹具同源同序：全部表 DDL + 全部显式索引（逐条按 sqlite_master 原样输出）。
 con = sqlite3.connect(p)
 lines = [
-    "-- 上游 SQLite schema（由 third_party/BeeCount-Cloud/src/models.py @ 3576a9f（1.13.0）的 SQLAlchemy metadata 生成）。",
-    "-- 反向导出用：alembic_version=0030_annual_reminders 时上游 `alembic upgrade head` 不再执行迁移。",
+    "-- 上游 SQLite schema（由 third_party/BeeCount-Cloud/src/models.py @ %s（%s）的 SQLAlchemy metadata 生成）。" % (BASELINE_COMMIT, BASELINE_RELEASE),
+    "-- 反向导出用：alembic_version=%s 时上游 `alembic upgrade head` 不再执行迁移。" % BASELINE_ALEMBIC,
     "-- 本文件由 scripts/qa/gen_etl_fixture.py 从 fixture 的 sqlite_master 导出，勿手改。",
 ]
 for name, sql in con.execute(

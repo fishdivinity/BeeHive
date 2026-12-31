@@ -174,7 +174,7 @@ func (s *Service) UploadAvatar(ctx context.Context, userID, fileName, contentTyp
 		if saved != nil && saved.avatarVersion.Valid {
 			version = saved.avatarVersion.Int64
 		}
-		updated = profileFromRow(userID, "", saved, s.avatarURL(userID, version))
+		updated = profileFromRow(userID, "", saved, s.avatarURL(userID, version), s.logger)
 		out = &AvatarUploadOut{
 			AvatarURL:     s.avatarURL(userID, version),
 			AvatarVersion: version,

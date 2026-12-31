@@ -76,6 +76,7 @@ type Config struct {
 	RAGIndexRefreshIntervalSec   int64    `env:"RAG_INDEX_REFRESH_INTERVAL_SECONDS"`
 	RAGIndexRefreshTimeout       float64  `env:"RAG_INDEX_REFRESH_TIMEOUT"`
 	AIHTTPVerifySSL              bool     `env:"AI_HTTP_VERIFY_SSL"`
+	AIDomesticOnly               bool     `env:"AI_DOMESTIC_ONLY"`
 	AIPrivateNetworkAllowlist    string   `env:"AI_PRIVATE_NETWORK_ALLOWLIST"`
 	ExchangeRateProxyEnabled     bool     `env:"EXCHANGE_RATE_PROXY_ENABLED"`
 	ExchangeRateCacheTTLHours    int64    `env:"EXCHANGE_RATE_CACHE_TTL_HOURS"`

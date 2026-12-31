@@ -231,11 +231,11 @@ func TestResolveProviders(t *testing.T) {
 		wantMsg string
 		vision  bool
 	}{
-		{"nil profile", nil, "user has no ai_config (kind=text)", false},
-		{"empty config", new(""), "user has no ai_config (kind=text)", false},
+		{"nil profile", nil, "user has no ai_config (kind=chat)", false},
+		{"empty config", new(""), "user has no ai_config (kind=chat)", false},
 		{"invalid json", new("{bad"), "ai_config_json invalid JSON:", false},
 		{"not dict", new("[]"), "ai_config not a dict", false},
-		{"no binding", new(`{"providers":[]}`), "textProviderId not bound", false},
+		{"no binding", new(`{"providers":[]}`), "chatProviderId/textProviderId not bound", false},
 		{"no providers", new(`{"binding":{"textProviderId":"x"}}`), "provider 'x' not found", false},
 		{"no apikey", new(`{"providers":[{"id":"x","baseUrl":"u","textModel":"m"}],"binding":{"textProviderId":"x"}}`), "provider 'x' apiKey empty", false},
 		{"no baseurl", new(`{"providers":[{"id":"x","apiKey":"k","textModel":"m"}],"binding":{"textProviderId":"x"}}`), "provider 'x' baseUrl empty", false},
@@ -519,11 +519,11 @@ func TestPostChatAdaptiveMaxStrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != 400 || len(payloads) != 4 {
+	if resp.StatusCode != 400 || len(payloads) != 5 {
 		t.Fatalf("status=%d requests=%d", resp.StatusCode, len(payloads))
 	}
-	if _, has := payloads[3]["seed"]; !has {
-		t.Fatalf("4th request should still have 4th optional key: %#v", payloads[3])
+	if _, has := payloads[4]["seed"]; has {
+		t.Fatalf("5th request should have stripped seed: %#v", payloads[4])
 	}
 	if payload.Has("temperature") != true {
 		t.Fatal("caller payload must not be mutated")

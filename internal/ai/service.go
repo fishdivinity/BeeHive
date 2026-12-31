@@ -26,7 +26,7 @@ const (
 	hybridKeywordK          = 12
 	defaultEmbed            = "https://api.siliconflow.cn/v1"
 	defaultModel            = "BAAI/bge-m3"
-	maxAIProfileConfigBytes = 64 << 10
+	maxAIProfileConfigBytes = 1 << 20
 )
 
 // Options 构造 AI 服务；所有外部依赖可注入（测试用 httptest fake server）。
@@ -42,11 +42,13 @@ type Options struct {
 	EmbeddingModel            string
 	EmbeddingTimeout          time.Duration
 	HTTPVerifySSL             *bool
+	AIDomesticOnly            bool
 	AIPrivateNetworkAllowlist string
 	Clock                     func() time.Time
 	Logger                    *slog.Logger
 	ImageCache                *attach.ImageCache
 	RateLimiter               *RateLimiter
+	DiscoverRateLimiter       *RateLimiter
 	JSONTimeout               time.Duration
 	StreamTimeout             time.Duration
 	TestTextTimeout           time.Duration
@@ -68,8 +70,10 @@ type Service struct {
 	embeddingTimeout    time.Duration
 	clock               func() time.Time
 	logger              *slog.Logger
+	domesticOnly        bool
 	imageCache          *attach.ImageCache
 	rateLimiter         *RateLimiter
+	discoverRateLimiter *RateLimiter
 	jsonTimeout         time.Duration
 	streamTimeout       time.Duration
 	testTextTimeout     time.Duration
@@ -108,6 +112,10 @@ func New(opts Options) *Service {
 	if limiter == nil {
 		limiter = NewRateLimiter(60*time.Second, 30, clock)
 	}
+	discoverLimiter := opts.DiscoverRateLimiter
+	if discoverLimiter == nil {
+		discoverLimiter = NewRateLimiter(60*time.Second, 30, clock)
+	}
 	baseURL := opts.EmbeddingBaseURL
 	if baseURL == "" {
 		baseURL = defaultEmbed
@@ -139,8 +147,10 @@ func New(opts Options) *Service {
 		embeddingTimeout:    resolve(opts.EmbeddingTimeout, 10*time.Second),
 		clock:               clock,
 		logger:              logger,
+		domesticOnly:        opts.AIDomesticOnly,
 		imageCache:          imageCache,
 		rateLimiter:         limiter,
+		discoverRateLimiter: discoverLimiter,
 		jsonTimeout:         resolve(opts.JSONTimeout, 30*time.Second),
 		streamTimeout:       resolve(opts.StreamTimeout, 30*time.Second),
 		testTextTimeout:     resolve(opts.TestTextTimeout, 15*time.Second),
@@ -409,8 +419,10 @@ func (s *Service) LoadLedgerContext(ctx context.Context, ledgerID *string, userI
 
 // AskRequest 是 /ai/ask 的服务入参（字段校验由路由层 DTO 完成）。
 type AskRequest struct {
-	Query  string
-	Locale string
+	Query          string
+	Locale         string
+	ThinkingMode   *string
+	ThinkingEffort *string
 }
 
 func (r *AskRequest) applyDefaults() {
@@ -428,11 +440,13 @@ type askSource struct {
 
 // AskRun 是同步校验通过后的流式问答执行体。
 type AskRun struct {
-	provider *ChatProviderConfig
-	messages []ChatMessage
-	sources  []askSource
-	svc      *Service
-	lease    *CallLease
+	provider       *ChatProviderConfig
+	messages       []ChatMessage
+	sources        []askSource
+	svc            *Service
+	lease          *CallLease
+	thinkingMode   *string
+	thinkingEffort *string
 }
 
 // Close 归还调用名额；幂等，Run 正常结束后也会调用。
@@ -474,7 +488,7 @@ func (s *Service) PrepareAsk(ctx context.Context, userID string, req AskRequest)
 	if err != nil {
 		return nil, internalAPIError()
 	}
-	provider, err := ResolveChatProvider(aiCfg)
+	provider, err := ResolveChatProvider(aiCfg, s.domesticOnly)
 	if err != nil {
 		if noChat, ok := errors.AsType[*NoChatProviderError](err); ok {
 			return nil, apiErr(http.StatusBadRequest, noChat.Error(), "AI_NO_CHAT_PROVIDER")
@@ -522,7 +536,15 @@ func (s *Service) PrepareAsk(ctx context.Context, userID string, req AskRequest)
 			URL:      c.Chunk.URL,
 		})
 	}
-	return &AskRun{provider: provider, messages: messages, sources: sources, svc: s, lease: lease}, nil
+	return &AskRun{
+		provider:       provider,
+		messages:       messages,
+		sources:        sources,
+		svc:            s,
+		lease:          lease,
+		thinkingMode:   req.ThinkingMode,
+		thinkingEffort: req.ThinkingEffort,
+	}, nil
 }
 
 // Run 流式输出 data: SSE 帧（"data: {...}\n\n"）；provider 错误转为 error 事件后结束。
@@ -536,8 +558,10 @@ func (r *AskRun) Run(ctx context.Context, yield func([]byte) error) error {
 		return yield(frame)
 	}
 	err := StreamChatCompletion(ctx, r.provider, r.messages, StreamOptions{
-		HTTPClient: r.svc.httpClient,
-		Timeout:    r.svc.streamTimeout,
+		HTTPClient:     r.svc.httpClient,
+		Timeout:        r.svc.streamTimeout,
+		ThinkingMode:   r.thinkingMode,
+		ThinkingEffort: r.thinkingEffort,
 	}, func(delta string) error {
 		return emit("chunk", NewObject().Set("text", delta))
 	})
@@ -545,7 +569,7 @@ func (r *AskRun) Run(ctx context.Context, yield func([]byte) error) error {
 		if chatErr, ok := errors.AsType[*ChatProviderError](err); ok {
 			return emit("error", NewObject().
 				Set("error_code", "AI_PROVIDER_ERROR").
-				Set("message", truncRunes(chatErr.Error(), 200)))
+				Set("message", truncRunes(sanitizeErrorMessage(chatErr.Error(), r.svc.domesticOnly), 200)))
 		}
 		return err
 	}
@@ -637,7 +661,7 @@ func (s *Service) ParseTxImage(ctx context.Context, userID string, in ParseTxIma
 	if err != nil {
 		return nil, internalAPIError()
 	}
-	visionCfg, err := ResolveVisionProvider(aiCfg)
+	visionCfg, err := ResolveVisionProvider(aiCfg, s.domesticOnly)
 	if err != nil {
 		if noVision, ok := errors.AsType[*NoVisionProviderError](err); ok {
 			return nil, apiErr(http.StatusBadRequest, noVision.Error(), "AI_NO_VISION_PROVIDER")
@@ -664,8 +688,10 @@ func (s *Service) ParseTxImage(ctx context.Context, userID string, in ParseTxIma
 		return nil, internalAPIError()
 	}
 	result, err := CallChatJSON(ctx, visionCfg, messages, ChatCallOptions{
-		HTTPClient: s.httpClient,
-		Timeout:    s.jsonTimeout,
+		HTTPClient:     s.httpClient,
+		Timeout:        s.jsonTimeout,
+		ThinkingMode:   nil,
+		ThinkingEffort: nil,
 	})
 	if err != nil {
 		return nil, mapChatCallError(err)
@@ -689,7 +715,7 @@ func (s *Service) ParseTxText(ctx context.Context, userID string, in ParseTxText
 	if err != nil {
 		return nil, internalAPIError()
 	}
-	chatCfg, err := ResolveChatProvider(aiCfg)
+	textCfg, err := ResolveTextProvider(aiCfg, s.domesticOnly)
 	if err != nil {
 		if noChat, ok := errors.AsType[*NoChatProviderError](err); ok {
 			return nil, apiErr(http.StatusBadRequest, noChat.Error(), "AI_NO_CHAT_PROVIDER")
@@ -713,7 +739,7 @@ func (s *Service) ParseTxText(ctx context.Context, userID string, in ParseTxText
 	if err != nil {
 		return nil, internalAPIError()
 	}
-	result, err := CallChatJSON(ctx, chatCfg, messages, ChatCallOptions{
+	result, err := CallChatJSON(ctx, textCfg, messages, ChatCallOptions{
 		HTTPClient: s.httpClient,
 		Timeout:    s.jsonTimeout,
 	})
@@ -739,6 +765,16 @@ func (s *Service) TestProvider(ctx context.Context, userID string, req *TestProv
 	}
 	p := req.Provider
 	capability := req.Capability
+	providerObj := p.aiObject()
+	explicitModel := strings.TrimSpace(req.Model)
+	if isProviderUnavailable(providerObj, s.domesticOnly) ||
+		(explicitModel != "" && !isModelAllowed(explicitModel, "", s.domesticOnly)) {
+		return &TestProviderResponse{
+			Success:      false,
+			ErrorCode:    strPtr("AI_TEST_PROVIDER_UNAVAILABLE"),
+			ErrorMessage: strPtr(UnavailableProviderMessage),
+		}, nil
+	}
 	if p.APIKey == "" || p.BaseURL == "" {
 		return &TestProviderResponse{
 			Success:      false,
@@ -747,13 +783,26 @@ func (s *Service) TestProvider(ctx context.Context, userID string, req *TestProv
 		}, nil
 	}
 	var model string
-	switch capability {
-	case "text":
-		model = p.TextModel
-	case "vision":
-		model = p.VisionModel
-	default:
-		model = p.AudioModel
+	if explicitModel != "" {
+		model = explicitModel
+	} else {
+		switch capability {
+		case "chat", "text":
+			model = strings.TrimSpace(p.TextModel)
+			if model == "" {
+				model = firstSavedModelForKind(providerObj, capability, s.domesticOnly)
+			}
+		case "vision":
+			model = strings.TrimSpace(p.VisionModel)
+			if model == "" {
+				model = firstSavedModelForKind(providerObj, "vision", s.domesticOnly)
+			}
+		default:
+			model = strings.TrimSpace(p.AudioModel)
+			if model == "" {
+				model = firstSavedModelForKind(providerObj, "speech", s.domesticOnly)
+			}
+		}
 	}
 	if model == "" {
 		return &TestProviderResponse{
@@ -762,15 +811,29 @@ func (s *Service) TestProvider(ctx context.Context, userID string, req *TestProv
 			ErrorMessage: new(fmt.Sprintf("%s model not configured", capability)),
 		}, nil
 	}
-	baseURL := strings.TrimRight(p.BaseURL, "/")
+	if !isModelAllowed(model, "", s.domesticOnly) {
+		return &TestProviderResponse{
+			Success:      false,
+			ErrorCode:    strPtr("AI_TEST_PROVIDER_UNAVAILABLE"),
+			ErrorMessage: strPtr(UnavailableProviderMessage),
+		}, nil
+	}
+	if ok, urlErr := ValidateProviderBaseURL(ctx, p.BaseURL); !ok {
+		return &TestProviderResponse{
+			Success:      false,
+			ErrorCode:    strPtr("AI_TEST_NETWORK"),
+			ErrorMessage: strPtr(urlErr),
+		}, nil
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	started := s.clock()
 	var (
 		preview string
 		err     error
 	)
 	switch capability {
-	case "text":
-		preview, err = TestTextCapability(ctx, TestCapabilityHTTPOptions{HTTPClient: s.httpClient, Timeout: s.testTextTimeout}, baseURL, p.APIKey, model)
+	case "chat", "text":
+		preview, err = TestTextCapability(ctx, TestCapabilityHTTPOptions{HTTPClient: s.httpClient, Timeout: s.testTextTimeout}, baseURL, p.APIKey, model, providerObj)
 	case "vision":
 		preview, err = TestVisionCapability(ctx, TestCapabilityHTTPOptions{HTTPClient: s.httpClient, Timeout: s.testVisionTimeout}, baseURL, p.APIKey, model)
 	default:
@@ -786,22 +849,23 @@ func (s *Service) TestProvider(ctx context.Context, userID string, req *TestProv
 		switch {
 		case errors.Is(err, netguard.ErrBlocked):
 			resp.ErrorCode = new("AI_TEST_NETWORK")
-			resp.ErrorMessage = new("network target blocked by AI_PRIVATE_NETWORK_ALLOWLIST")
+			resp.ErrorMessage = new(redactSecret(sanitizeErrorMessage("network target blocked by AI_PRIVATE_NETWORK_ALLOWLIST", s.domesticOnly), p.APIKey))
 		case errors.As(err, &upstream):
 			resp.ErrorCode = new(ClassifyTestProviderError(upstream.StatusCode, upstream.Body))
-			resp.ErrorMessage = new(fmt.Sprintf("provider returned HTTP %d", upstream.StatusCode))
+			resp.ErrorMessage = new(redactSecret(sanitizeErrorMessage(
+				fmt.Sprintf("%d: %s", upstream.StatusCode, truncRunes(upstream.Body, 200)), s.domesticOnly), p.APIKey))
 		case errors.As(err, &timeoutErr):
 			resp.ErrorCode = new("AI_TEST_TIMEOUT")
-			resp.ErrorMessage = new("request timed out")
+			resp.ErrorMessage = new(redactSecret(sanitizeErrorMessage(timeoutErr.Error(), s.domesticOnly), p.APIKey))
 		case errors.As(err, &networkErr):
 			resp.ErrorCode = new("AI_TEST_NETWORK")
-			resp.ErrorMessage = new("network request failed")
+			resp.ErrorMessage = new(redactSecret(sanitizeErrorMessage(networkErr.Error(), s.domesticOnly), p.APIKey))
 		case errors.As(err, &tooLarge):
 			resp.ErrorCode = new("AI_TEST_UNKNOWN")
 			resp.ErrorMessage = new("provider response too large")
 		default:
 			resp.ErrorCode = new("AI_TEST_UNKNOWN")
-			resp.ErrorMessage = new("provider test failed")
+			resp.ErrorMessage = new(redactSecret(sanitizeErrorMessage(err.Error(), s.domesticOnly), p.APIKey))
 		}
 		return resp, nil
 	}

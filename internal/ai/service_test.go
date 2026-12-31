@@ -395,16 +395,16 @@ func TestTestProviderErrorsAndRateLimit(t *testing.T) {
 		return res
 	}
 	if res := resultFor(svc, "status-401"); res.Success || res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_AUTH" ||
-		res.ErrorMessage == nil || *res.ErrorMessage != "provider returned HTTP 401" || strings.Contains(*res.ErrorMessage, "sk-test") {
+		res.ErrorMessage == nil || *res.ErrorMessage != `401: {"error":"Invalid API key"}` || strings.Contains(*res.ErrorMessage, "sk-test") {
 		t.Fatalf("401 result = %+v", res)
 	}
-	if res := resultFor(svc, "status-404"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_MODEL_NOT_FOUND" || *res.ErrorMessage != "provider returned HTTP 404" {
+	if res := resultFor(svc, "status-404"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_MODEL_NOT_FOUND" || *res.ErrorMessage != `404: {"error":"model not found"}` {
 		t.Fatalf("404 result = %+v", res)
 	}
 	if res := resultFor(svc, "status-400-temp"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" {
 		t.Fatalf("400 temp result = %+v", res)
 	}
-	if res := resultFor(svc, "status-500"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" || *res.ErrorMessage != "provider returned HTTP 500" {
+	if res := resultFor(svc, "status-500"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" || *res.ErrorMessage != "500: boom" {
 		t.Fatalf("500 result = %+v", res)
 	}
 	if res := resultFor(svc, "invalid-json"); res.ErrorCode == nil || *res.ErrorCode != "AI_TEST_UNKNOWN" || res.ErrorMessage == nil || *res.ErrorMessage == "" {
@@ -594,7 +594,7 @@ func TestAskServiceAndStream(t *testing.T) {
 	if apiErr == nil || apiErr.Status != 400 || apiErr.Extra["error_code"] != "AI_NO_CHAT_PROVIDER" {
 		t.Fatalf("no provider apiErr = %+v", apiErr)
 	}
-	if apiErr.Message != "user has no ai_config (kind=text)" {
+	if apiErr.Message != "user has no ai_config (kind=chat)" {
 		t.Fatalf("no provider message = %q", apiErr.Message)
 	}
 

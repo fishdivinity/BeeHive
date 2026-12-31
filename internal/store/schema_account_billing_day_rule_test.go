@@ -32,8 +32,8 @@ func TestAccountBillingDayRuleUpgrade(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 13 {
-		t.Fatalf("schema version = %d want 13", version)
+	if version != 14 {
+		t.Fatalf("schema version = %d want 14", version)
 	}
 	var old sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT billing_day_rule FROM user_account_projection WHERE user_id='u1' AND sync_id='acc-old'`).Scan(&old); err != nil {

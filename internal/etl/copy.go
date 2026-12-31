@@ -23,9 +23,9 @@ import (
 
 const (
 	// BaselineCloudRelease 是当前迁移基准的 BeeCount-Cloud 正式版。
-	BaselineCloudRelease = "1.13.0"
+	BaselineCloudRelease = "1.13.1"
 	// ExpectedAlembicRevision 是 BaselineCloudRelease 对应的上游 Alembic head。
-	ExpectedAlembicRevision = "0030_annual_reminders"
+	ExpectedAlembicRevision = "0031_github_community"
 )
 
 // ToolVersion 写入 etl_run，用于断点续跑时拒绝不同版本的检查点。
@@ -194,7 +194,7 @@ func sourcePreflight(ctx context.Context, opts Options) (*sql.DB, string, error)
 	}
 	if rev != ExpectedAlembicRevision {
 		return closeWithErr(fmt.Errorf(
-			"源库 alembic 版本为 %q，仅支持 BeeCount Cloud %s 基准的 %q（不自动猜测或升级；请先用官方 BeeCount Cloud 镜像升级到该版本并停服）",
+			"源库 alembic 版本为 %q，仅支持 BeeCount Cloud %s 的 %q；不支持更低版本或未记录版本直接迁移，也不自动猜测或升级。请先用官方 BeeCount Cloud 升级到该版本并停服后再迁移",
 			rev, BaselineCloudRelease, ExpectedAlembicRevision))
 	}
 	// 39 张上游表必须齐全（ws_relay_frames 允许存在但数据不迁）。

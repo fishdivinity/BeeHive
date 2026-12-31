@@ -29,7 +29,7 @@ type ValidationError struct {
 }
 
 const (
-	maxProfileJSONBytes = 64 << 10
+	maxProfileJSONBytes = 1 << 20
 	maxProfileJSONDepth = 16
 )
 
@@ -52,6 +52,7 @@ type Profile struct {
 	Appearance        any
 	AIConfig          any
 	PrimaryCurrency   *string
+	GitHubCommunity   any
 
 	// AvatarFileID 仅内部广播/上传用，不进入响应。
 	AvatarFileID string
@@ -73,12 +74,15 @@ func (p *Profile) Out() map[string]any {
 		"appearance":          p.Appearance,
 		"ai_config":           p.AIConfig,
 		"primary_currency":    ptrOrNil(p.PrimaryCurrency),
+		"github_community":    p.GitHubCommunity,
 	}
 }
 
-// PatchBroadcast 是 PATCH /me 推给 WS 的 profile_change 负载（不含 ai_config）。
-func (p *Profile) PatchBroadcast() map[string]any {
-	return map[string]any{
+// PatchBroadcast 是 PATCH /me 推给 WS 的 profile_change 负载。
+// ai_config 与 github_community 可能含凭据，只通知发生变更，不携带内容；
+// 传入 true 仅在本次 PATCH 显式提供非 null 的 github_community 时加变更标记。
+func (p *Profile) PatchBroadcast(githubCommunityUpdated ...bool) map[string]any {
+	payload := map[string]any{
 		"avatar_version":      p.AvatarVersion,
 		"display_name":        ptrOrNil(p.DisplayName),
 		"income_is_red":       ptrOrNilBool(p.IncomeIsRed),
@@ -86,6 +90,10 @@ func (p *Profile) PatchBroadcast() map[string]any {
 		"appearance":          p.Appearance,
 		"primary_currency":    ptrOrNil(p.PrimaryCurrency),
 	}
+	if len(githubCommunityUpdated) > 0 && githubCommunityUpdated[0] {
+		payload["github_community_updated"] = true
+	}
+	return payload
 }
 
 // AvatarBroadcast 是头像上传推给 WS 的 profile_change 负载。
@@ -113,7 +121,7 @@ func ptrOrNilBool(p *bool) any {
 }
 
 // PatchInput 是已校验的 PATCH 字段集合；nil 指针表示"未提供或 null，不改"。
-// Appearance/AIConfig 用指向 map 的指针：非 nil 且空 map 表示显式 {} 清空。
+// Appearance/AIConfig/GitHubCommunity 用指向 map 的指针：非 nil 且空 map 表示显式 {} 清空。
 type PatchInput struct {
 	DisplayName       *string
 	IncomeIsRed       *bool
@@ -121,6 +129,7 @@ type PatchInput struct {
 	Appearance        *map[string]any
 	AIConfig          *map[string]any
 	PrimaryCurrency   *string
+	GitHubCommunity   *map[string]any
 }
 
 // BuildPatch 从 JSON 对象构造并校验 PATCH 输入；字段校验失败返回 *ValidationError。
@@ -189,10 +198,20 @@ func BuildPatch(obj map[string]any) (*PatchInput, *ValidationError) {
 		upper := strings.ToUpper(s)
 		out.PrimaryCurrency = &upper
 	}
+	if raw, ok := obj["github_community"]; ok && raw != nil {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return nil, &ValidationError{Field: "github_community", Message: "Input should be a valid dictionary", Type: "dict_type"}
+		}
+		if verr := validateProfileJSON("github_community", m); verr != nil {
+			return nil, verr
+		}
+		out.GitHubCommunity = &m
+	}
 	return out, nil
 }
 
-// validateProfileJSON 限制可持久化的 appearance/ai_config 结构与体积；
+// validateProfileJSON 限制可持久化的 appearance/ai_config/github_community 结构与体积；
 // 先查深度再做序列化，避免在拒绝之前先为超深对象付出编码成本。
 func validateProfileJSON(field string, value map[string]any) *ValidationError {
 	if exceedsJSONDepth(value, maxProfileJSONDepth) {
@@ -317,7 +336,7 @@ func parsePydanticLaxBool(raw any) (bool, bool) {
 	}
 }
 
-// dumpAppearanceJSON 把客户端对象转成落库 TEXT；nil/空 dict 存 NULL。
+// dumpAppearanceJSON 把客户端资料对象转成落库 TEXT；nil/空 dict 存 NULL。
 // 对齐上游 routers/profile.py:132 的 json.dumps(v, ensure_ascii=False, sort_keys=True)。
 func dumpAppearanceJSON(value *map[string]any) any {
 	if value == nil || len(*value) == 0 {
@@ -333,31 +352,58 @@ func dumpAppearanceJSON(value *map[string]any) any {
 	return string(encoded)
 }
 
-// parseAppearanceJSON 把库里 TEXT 解析成接口对象；无值/非法 JSON/非对象 → nil。
-func parseAppearanceJSON(raw sql.NullString) any {
-	if !raw.Valid {
-		return nil
-	}
-	stripped := strings.TrimSpace(raw.String)
+// decodeStoredJSONObject 把库里的 JSON 文本解析为对象；空串、超限、非法 JSON
+// 或非对象都返回 ok=false。调用方决定是否记录长度，错误细节与原始内容不外抛。
+func decodeStoredJSONObject(stripped string) (map[string]any, bool) {
 	if stripped == "" || len(stripped) > maxProfileJSONBytes {
-		return nil
+		return nil, false
 	}
 	dec := json.NewDecoder(strings.NewReader(stripped))
 	dec.UseNumber()
 	var parsed any
 	if err := dec.Decode(&parsed); err != nil {
-		return nil
+		return nil, false
 	}
 	// 尾随非空白内容不是合法单值 JSON（Python json.loads 语义）→ 降级 nil。
 	if err := dec.Decode(new(any)); err == nil {
-		return nil
+		return nil, false
 	} else if !errors.Is(err, io.EOF) {
-		return nil
+		return nil, false
 	}
 	if m, ok := parsed.(map[string]any); ok {
+		return m, true
+	}
+	return nil, false
+}
+
+// parseAppearanceJSON 把库里 TEXT 解析成接口对象；无值/非法 JSON/非对象 → nil。
+func parseAppearanceJSON(raw sql.NullString) any {
+	if !raw.Valid {
+		return nil
+	}
+	if m, ok := decodeStoredJSONObject(strings.TrimSpace(raw.String)); ok {
 		return m
 	}
 	return nil
+}
+
+// parseSensitiveProfileJSON 解析可能含凭据的资料字段；失败只记录字段名与长度。
+func parseSensitiveProfileJSON(raw sql.NullString, field string, logger *slog.Logger) (map[string]any, bool) {
+	if !raw.Valid {
+		return nil, false
+	}
+	stripped := strings.TrimSpace(raw.String)
+	if stripped == "" {
+		return nil, false
+	}
+	m, ok := decodeStoredJSONObject(stripped)
+	if ok {
+		return m, true
+	}
+	if logger != nil {
+		logger.Warn(fmt.Sprintf("profile %s parse failed: len=%d", field, len(stripped)))
+	}
+	return nil, false
 }
 
 // Service 是资料域运行时。
@@ -434,24 +480,27 @@ func (s *Service) avatarURL(userID string, version int64) string {
 }
 
 type profileRow struct {
-	displayName       sql.NullString
-	avatarFileID      sql.NullString
-	avatarVersion     sql.NullInt64
-	incomeIsRed       sql.NullInt64
-	themePrimaryColor sql.NullString
-	appearanceJSON    sql.NullString
-	aiConfigJSON      sql.NullString
-	primaryCurrency   sql.NullString
+	displayName         sql.NullString
+	avatarFileID        sql.NullString
+	avatarVersion       sql.NullInt64
+	incomeIsRed         sql.NullInt64
+	themePrimaryColor   sql.NullString
+	appearanceJSON      sql.NullString
+	aiConfigJSON        sql.NullString
+	primaryCurrency     sql.NullString
+	githubCommunityJSON sql.NullString
 }
 
 func readProfileRow(ctx context.Context, tx *sql.Tx, userID string) (*profileRow, error) {
 	var r profileRow
 	err := tx.QueryRowContext(ctx, `
 		SELECT display_name, avatar_file_id, avatar_version, income_is_red,
-		       theme_primary_color, appearance_json, ai_config_json, primary_currency
+		       theme_primary_color, appearance_json, ai_config_json, primary_currency,
+		       github_community_json
 		FROM user_profiles WHERE user_id = ?`, userID).Scan(
 		&r.displayName, &r.avatarFileID, &r.avatarVersion, &r.incomeIsRed,
-		&r.themePrimaryColor, &r.appearanceJSON, &r.aiConfigJSON, &r.primaryCurrency)
+		&r.themePrimaryColor, &r.appearanceJSON, &r.aiConfigJSON, &r.primaryCurrency,
+		&r.githubCommunityJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -461,7 +510,7 @@ func readProfileRow(ctx context.Context, tx *sql.Tx, userID string) (*profileRow
 	return &r, nil
 }
 
-func profileFromRow(userID, email string, r *profileRow, avatarURL string) *Profile {
+func profileFromRow(userID, email string, r *profileRow, avatarURL string, logger *slog.Logger) *Profile {
 	p := &Profile{UserID: userID, Email: email}
 	if r == nil {
 		return p
@@ -493,7 +542,12 @@ func profileFromRow(userID, email string, r *profileRow, avatarURL string) *Prof
 		p.PrimaryCurrency = &v
 	}
 	p.Appearance = parseAppearanceJSON(r.appearanceJSON)
-	p.AIConfig = parseAppearanceJSON(r.aiConfigJSON)
+	if m, ok := parseSensitiveProfileJSON(r.aiConfigJSON, "ai_config_json", logger); ok {
+		p.AIConfig = m
+	}
+	if m, ok := parseSensitiveProfileJSON(r.githubCommunityJSON, "github_community_json", logger); ok && len(m) > 0 {
+		p.GitHubCommunity = m
+	}
 	return p
 }
 
@@ -509,7 +563,7 @@ func (s *Service) Get(ctx context.Context, userID, email string) (*Profile, erro
 		if row != nil && row.avatarVersion.Valid {
 			version = row.avatarVersion.Int64
 		}
-		out = profileFromRow(userID, email, row, s.avatarURL(userID, version))
+		out = profileFromRow(userID, email, row, s.avatarURL(userID, version), s.logger)
 		return nil
 	})
 	if err != nil {
@@ -524,6 +578,7 @@ func (s *Service) Update(ctx context.Context, userID, email string, in *PatchInp
 		in = &PatchInput{}
 	}
 	var out *Profile
+	githubCommunityLen := 0
 	err := s.store.WithTx(ctx, func(tx *sql.Tx) error {
 		row, err := readProfileRow(ctx, tx, userID)
 		if err != nil {
@@ -536,11 +591,13 @@ func (s *Service) Update(ctx context.Context, userID, email string, in *PatchInp
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO user_profiles
 					(user_id, display_name, avatar_file_id, avatar_version, income_is_red,
-					 theme_primary_color, appearance_json, ai_config_json, primary_currency, updated_at)
-				VALUES (?, ?, NULL, 0, ?, ?, ?, ?, ?, ?)`,
+					 theme_primary_color, appearance_json, ai_config_json, primary_currency,
+					 github_community_json, updated_at)
+				VALUES (?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
 				userID, nullStrArg(row.displayName), nullIntArg(row.incomeIsRed),
 				nullStrArg(row.themePrimaryColor), nullStrArg(row.appearanceJSON),
-				nullStrArg(row.aiConfigJSON), nullStrArg(row.primaryCurrency), nowText); err != nil {
+				nullStrArg(row.aiConfigJSON), nullStrArg(row.primaryCurrency),
+				nullStrArg(row.githubCommunityJSON), nowText); err != nil {
 				return fmt.Errorf("创建用户资料：%w", err)
 			}
 		} else {
@@ -548,12 +605,13 @@ func (s *Service) Update(ctx context.Context, userID, email string, in *PatchInp
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE user_profiles SET
 					display_name = ?, income_is_red = ?, theme_primary_color = ?,
-					appearance_json = ?, ai_config_json = ?, primary_currency = ?, updated_at = ?
+					appearance_json = ?, ai_config_json = ?, primary_currency = ?,
+					github_community_json = ?, updated_at = ?
 				WHERE user_id = ?`,
 				nullStrArg(row.displayName), nullIntArg(row.incomeIsRed),
 				nullStrArg(row.themePrimaryColor), nullStrArg(row.appearanceJSON),
 				nullStrArg(row.aiConfigJSON), nullStrArg(row.primaryCurrency),
-				nowText, userID); err != nil {
+				nullStrArg(row.githubCommunityJSON), nowText, userID); err != nil {
 				return fmt.Errorf("更新用户资料：%w", err)
 			}
 		}
@@ -565,11 +623,17 @@ func (s *Service) Update(ctx context.Context, userID, email string, in *PatchInp
 		if saved != nil && saved.avatarVersion.Valid {
 			version = saved.avatarVersion.Int64
 		}
-		out = profileFromRow(userID, email, saved, s.avatarURL(userID, version))
+		if saved != nil && saved.githubCommunityJSON.Valid {
+			githubCommunityLen = len(saved.githubCommunityJSON.String)
+		}
+		out = profileFromRow(userID, email, saved, s.avatarURL(userID, version), s.logger)
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.logger != nil {
+		s.logger.Info("profile_patch", "github_community_len", githubCommunityLen)
 	}
 	return out, nil
 }
@@ -604,6 +668,13 @@ func applyPatchToRow(row *profileRow, in *PatchInput) {
 	}
 	if in.PrimaryCurrency != nil {
 		row.primaryCurrency = sql.NullString{String: *in.PrimaryCurrency, Valid: true}
+	}
+	if in.GitHubCommunity != nil {
+		if dumped, ok := dumpAppearanceJSON(in.GitHubCommunity).(string); ok {
+			row.githubCommunityJSON = sql.NullString{String: dumped, Valid: true}
+		} else {
+			row.githubCommunityJSON = sql.NullString{}
+		}
 	}
 }
 

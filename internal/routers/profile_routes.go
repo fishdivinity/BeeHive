@@ -219,7 +219,7 @@ func (p *Profile) patchMe(c fiber.Ctx) error {
 	if err != nil {
 		return p.internalError(err)
 	}
-	p.broadcast(authCtx.User.ID, out.PatchBroadcast())
+	p.broadcast(authCtx.User.ID, out.PatchBroadcast(in.GitHubCommunity != nil))
 	return httpx.JSON(c, http.StatusOK, out.Out())
 }
 

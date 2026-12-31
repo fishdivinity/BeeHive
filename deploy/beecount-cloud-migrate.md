@@ -11,7 +11,7 @@
 ## 准备
 
 - 停止旧 BeeCount Cloud 服务与全部写入方，并确认没有容器或定时任务仍在写入旧数据卷。
-- 源库需为 BeeCount Cloud **1.13.0**（Alembic `0030_annual_reminders`）的数据目录。仍停留在 1.12.0 或更早的实例，先用官方 1.13.0 镜像完成升级并停服，再执行本迁移；旧 revision 的源库会被拒绝。
+- 源库必须恰好是 BeeCount Cloud **1.13.1**（Alembic `0031_github_community`）的数据目录。其他版本（含更早的 1.13.0 及以下）不提供向下兼容，不能直接迁移，迁移入口会拒绝；请先在官方 BeeCount Cloud 升级到 1.13.1 并确认 Alembic 为 `0031_github_community`，停服后再执行本迁移。
 - 准备一个新的空目标卷或空目标目录；已有数据库或其他数据的目标会被拒绝。目标卷不存在时，下面的封装脚本会自动创建。
 - 旧数据卷根目录下需要有 `beecount.db`；`attachments/` 与 `backups/` 存在时会一并复制。旧 `attachments/.thumbnails/` 缓存不复制，BeeHive 会按需重新生成。
 - 迁移入口以镜像内的 UID `65532` 运行，需要能读取旧数据卷；宿主目标目录需要能让 UID `65532` 写入（命名卷由镜像初始化，无需额外授权）。

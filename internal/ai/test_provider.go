@@ -16,20 +16,24 @@ import (
 
 // TestProviderProvider 对齐 TestProviderProvider（camelCase 字段）。
 type TestProviderProvider struct {
-	ID          *string `json:"id"`
-	Name        *string `json:"name"`
-	IsBuiltIn   bool    `json:"isBuiltIn"`
-	APIKey      string  `json:"apiKey"`
-	BaseURL     string  `json:"baseUrl"`
-	TextModel   string  `json:"textModel"`
-	VisionModel string  `json:"visionModel"`
-	AudioModel  string  `json:"audioModel"`
+	ID          *string          `json:"id"`
+	Name        *string          `json:"name"`
+	IsBuiltIn   bool             `json:"isBuiltIn"`
+	APIKey      string           `json:"apiKey"`
+	BaseURL     string           `json:"baseUrl"`
+	TextModel   string           `json:"textModel"`
+	VisionModel string           `json:"visionModel"`
+	AudioModel  string           `json:"audioModel"`
+	TemplateID  *string          `json:"templateId"`
+	Protocol    *string          `json:"protocol"`
+	SavedModels []map[string]any `json:"savedModels"`
 }
 
 // TestProviderRequest 对齐 TestProviderRequest。
 type TestProviderRequest struct {
 	Provider   TestProviderProvider `json:"provider"`
 	Capability string               `json:"capability"`
+	Model      string               `json:"model"`
 }
 
 // TestProviderResponse 对齐 TestProviderResponse（可空字段输出 null）。
@@ -64,8 +68,8 @@ func DecodeTestProviderRequest(data []byte) (*TestProviderRequest, error) {
 		return nil, errors.New("capability is required")
 	}
 	capStr, ok := rawCap.(string)
-	if !ok || (capStr != "text" && capStr != "vision" && capStr != "speech") {
-		return nil, errors.New("capability must be text, vision or speech")
+	if !ok || (capStr != "chat" && capStr != "text" && capStr != "vision" && capStr != "speech") {
+		return nil, errors.New("capability must be chat, text, vision or speech")
 	}
 	var req TestProviderRequest
 	if err := json.Unmarshal(data, &req); err != nil {
@@ -234,7 +238,12 @@ func probeChatResponse(resp *HTTPResult) (string, error) {
 		return "", nil
 	}
 	rawContent, exists := message.Get("content")
-	if !exists || rawContent == nil {
+	if !exists || rawContent == nil || rawContent == "" {
+		if rawReasoning, has := message.Get("reasoning_content"); has {
+			rawContent = rawReasoning
+		}
+	}
+	if rawContent == nil || rawContent == "" {
 		return "", nil
 	}
 	if s, ok := rawContent.(string); ok {
@@ -247,7 +256,7 @@ func probeChatResponse(resp *HTTPResult) (string, error) {
 }
 
 // TestTextCapability 对齐 _test_text：POST {base}/chat/completions，"hi"，adaptive 摘参。
-func TestTextCapability(ctx context.Context, opts TestCapabilityHTTPOptions, baseURL, apiKey, model string) (string, error) {
+func TestTextCapability(ctx context.Context, opts TestCapabilityHTTPOptions, baseURL, apiKey, model string, providerDict ...*Object) (string, error) {
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 15 * time.Second
@@ -258,6 +267,16 @@ func TestTextCapability(ctx context.Context, opts TestCapabilityHTTPOptions, bas
 	payload.Set("messages", []any{NewObject().Set("role", "user").Set("content", "hi")})
 	payload.Set("max_tokens", 16)
 	payload.Set("temperature", 0.2)
+	if len(providerDict) > 0 && providerDict[0] != nil {
+		control, _ := InferThinkingControl(providerDict[0], model)
+		if control == thinkingControlToggle || control == thinkingControlEffortLevels {
+			for k, v := range BuildThinkingParams(ThinkingParamsOptions{
+				Provider: providerDict[0], ModelID: model, Mode: "off",
+			}) {
+				payload.Set(k, v)
+			}
+		}
+	}
 	headers := map[string]string{
 		"Authorization": "Bearer " + apiKey,
 		"Content-Type":  "application/json",
@@ -267,6 +286,37 @@ func TestTextCapability(ctx context.Context, opts TestCapabilityHTTPOptions, bas
 		return "", classifyProbeError(err)
 	}
 	return probeChatResponse(resp)
+}
+
+// aiObject 把请求 DTO 转为 presets 使用的有序对象；字段名保持上游 camelCase。
+func (p TestProviderProvider) aiObject() *Object {
+	obj := NewObject()
+	if p.ID != nil {
+		obj.Set("id", *p.ID)
+	}
+	if p.Name != nil {
+		obj.Set("name", *p.Name)
+	}
+	obj.Set("isBuiltIn", p.IsBuiltIn)
+	obj.Set("apiKey", p.APIKey)
+	obj.Set("baseUrl", p.BaseURL)
+	obj.Set("textModel", p.TextModel)
+	obj.Set("visionModel", p.VisionModel)
+	obj.Set("audioModel", p.AudioModel)
+	if p.TemplateID != nil {
+		obj.Set("templateId", *p.TemplateID)
+	}
+	if p.Protocol != nil {
+		obj.Set("protocol", *p.Protocol)
+	}
+	if p.SavedModels != nil {
+		list := make([]any, 0, len(p.SavedModels))
+		for _, item := range p.SavedModels {
+			list = append(list, toAIValue(item))
+		}
+		obj.Set("savedModels", list)
+	}
+	return obj
 }
 
 // TestVisionCapability 对齐 _test_vision：发送上游红色 64x64 JPEG 样本 + "describe"。

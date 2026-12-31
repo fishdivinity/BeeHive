@@ -108,6 +108,7 @@ func (p Probes) VersionHandler(c fiber.Ctx) error {
 func (p Probes) WebConfig(c fiber.Ctx) error {
 	return httpx.JSON(c, http.StatusOK, map[string]any{
 		"project_partnerships_enabled": p.Config.ProjectPartnershipsEnabled,
+		"ai_domestic_only":             p.Config.AIDomesticOnly,
 	})
 }
 

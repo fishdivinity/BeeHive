@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ const (
 	requiredKeyModel         = "model"
 	requiredKeyMessages      = "messages"
 	requiredKeyStream        = "stream"
-	maxParamStrips           = 3
+	maxParamStrips           = 4
 	maxProviderResponseBytes = 8 << 20
 	maxProviderErrorBytes    = 64 << 10
 	maxProviderStreamBytes   = 32 << 20
@@ -166,14 +167,32 @@ func RejectedParam(payload *Object, statusCode int, body string) string {
 			}
 		}
 	}
-	// 2) 文案回退：按 payload 插入顺序找被点名的可丢键。
+	// 2) 文案回退：按候选键长度降序匹配，避免 thinking 抢先匹配 enable_thinking。
 	low := strings.ToLower(body)
+	keys := make([]string, 0, len(payload.Keys))
 	for _, key := range payload.Keys {
 		if _, required := requiredChatKeys[key]; required {
 			continue
 		}
+		keys = append(keys, key)
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+	for _, key := range keys {
 		if strings.Contains(low, strings.ToLower(key)) {
 			return key
+		}
+	}
+	// 3) 思考/推理参数的自然语言报错兜底。
+	if statusCode == 400 || statusCode == 422 {
+		if payload.Has("reasoning_effort") && (strings.Contains(low, "reasoning effort") ||
+			strings.Contains(low, "reasoning_effort") || strings.Contains(low, "reasoning")) {
+			return "reasoning_effort"
+		}
+		if payload.Has("enable_thinking") && (strings.Contains(low, "enable thinking") || strings.Contains(low, "thinking")) {
+			return "enable_thinking"
+		}
+		if payload.Has("thinking") && (strings.Contains(low, "thinking") || strings.Contains(low, "reasoning")) {
+			return "thinking"
 		}
 	}
 	return ""
@@ -249,10 +268,12 @@ func TryParseJSON(raw string) any {
 
 // ChatCallOptions 是 CallChatJSON 的可注入依赖。
 type ChatCallOptions struct {
-	HTTPClient  *http.Client
-	Timeout     time.Duration // 默认 30s（每次 HTTP 请求）
-	MaxAttempts int           // 0 → 默认 2（attempt0 + 重试 1 次）
-	Now         func() time.Time
+	HTTPClient     *http.Client
+	Timeout        time.Duration // 默认 30s（每次 HTTP 请求）
+	MaxAttempts    int           // 0 → 默认 2（attempt0 + 重试 1 次）
+	Now            func() time.Time
+	ThinkingMode   *string
+	ThinkingEffort *string
 }
 
 func extractChatContent(data any) (string, error) {
@@ -324,6 +345,7 @@ func CallChatJSON(ctx context.Context, cfg *ChatProviderConfig, messages []ChatM
 		"Authorization": "Bearer " + cfg.APIKey,
 		"Content-Type":  "application/json",
 	}
+	thinking := thinkingParamsForConfig(cfg, opts.ThinkingMode, opts.ThinkingEffort)
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		temperature := 0.05
@@ -337,13 +359,16 @@ func CallChatJSON(ctx context.Context, cfg *ChatProviderConfig, messages []ChatM
 		if attempt == 0 {
 			payload.Set("response_format", NewObject().Set("type", "json_object"))
 		}
+		for k, v := range thinking {
+			payload.Set(k, v)
+		}
 		startedAt := nowFn()
 		resp, err := PostChatAdaptive(ctx, client, url, headers, payload, timeout)
 		if err != nil {
 			if isTimeoutError(err) {
 				elapsed := nowFn().Sub(startedAt)
-				lastErr = &ChatProviderError{Message: fmt.Sprintf(
-					"provider %s timed out after %.1fs", cfg.ProviderID, elapsed.Seconds())}
+				lastErr = &ChatProviderError{Message: sanitizeErrorMessage(fmt.Sprintf(
+					"provider %s timed out after %.1fs", cfg.ProviderID, elapsed.Seconds()), cfg.DomesticOnly)}
 				if attempt < maxRetries {
 					continue
 				}
@@ -356,11 +381,11 @@ func CallChatJSON(ctx context.Context, cfg *ChatProviderConfig, messages []ChatM
 			if errors.Is(err, netguard.ErrBlocked) {
 				message = fmt.Sprintf("provider %s target is not allowed by network policy", cfg.ProviderID)
 			}
-			return nil, &ChatProviderError{Message: message}
+			return nil, &ChatProviderError{Message: sanitizeErrorMessage(message, cfg.DomesticOnly)}
 		}
 		if resp.StatusCode >= 400 {
-			return nil, &ChatProviderError{Message: fmt.Sprintf(
-				"provider %s returned HTTP %d", cfg.ProviderID, resp.StatusCode)}
+			return nil, &ChatProviderError{Message: sanitizeErrorMessage(fmt.Sprintf(
+				"provider %s returned HTTP %d", cfg.ProviderID, resp.StatusCode), cfg.DomesticOnly)}
 		}
 		parsedResp, err := ParseJSONValue(resp.Text())
 		if err != nil {
@@ -387,8 +412,10 @@ func CallChatJSON(ctx context.Context, cfg *ChatProviderConfig, messages []ChatM
 
 // StreamOptions 注入流式 chat 的 HTTP client 与超时（默认 30s 无数据/无响应即超时）。
 type StreamOptions struct {
-	HTTPClient *http.Client
-	Timeout    time.Duration
+	HTTPClient     *http.Client
+	Timeout        time.Duration
+	ThinkingMode   *string
+	ThinkingEffort *string
 }
 
 // StreamChatCompletion 对齐 provider_client.stream_chat_completion：
@@ -416,6 +443,9 @@ func StreamChatCompletion(ctx context.Context, cfg *ChatProviderConfig, messages
 	basePayload.Set("messages", messages)
 	basePayload.Set("stream", true)
 	basePayload.Set("temperature", 0.3)
+	for k, v := range thinkingParamsForConfig(cfg, opts.ThinkingMode, opts.ThinkingEffort) {
+		basePayload.Set(k, v)
+	}
 	attemptPayload := basePayload.Clone()
 
 	for iter := 0; iter <= maxParamStrips; iter++ {
@@ -425,7 +455,7 @@ func StreamChatCompletion(ctx context.Context, cfg *ChatProviderConfig, messages
 			if errors.Is(err, netguard.ErrBlocked) {
 				message = fmt.Sprintf("provider %s target is not allowed by network policy", cfg.ProviderID)
 			}
-			return &ChatProviderError{Message: message}
+			return &ChatProviderError{Message: sanitizeErrorMessage(message, cfg.DomesticOnly)}
 		}
 		if resp.StatusCode >= 400 {
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderErrorBytes))
@@ -434,8 +464,8 @@ func StreamChatCompletion(ctx context.Context, cfg *ChatProviderConfig, messages
 			body := string(raw)
 			param := RejectedParam(attemptPayload, resp.StatusCode, body)
 			if param == "" {
-				return &ChatProviderError{Message: fmt.Sprintf(
-					"provider %s returned HTTP %d", cfg.ProviderID, resp.StatusCode)}
+				return &ChatProviderError{Message: sanitizeErrorMessage(fmt.Sprintf(
+					"provider %s returned HTTP %d", cfg.ProviderID, resp.StatusCode), cfg.DomesticOnly)}
 			}
 			attemptPayload = attemptPayload.Without(param)
 			continue
@@ -446,7 +476,35 @@ func StreamChatCompletion(ctx context.Context, cfg *ChatProviderConfig, messages
 		}
 		return nil
 	}
-	return &ChatProviderError{Message: fmt.Sprintf("provider %s stream failed after stripping params", cfg.ProviderID)}
+	return &ChatProviderError{Message: sanitizeErrorMessage(fmt.Sprintf("provider %s stream failed after stripping params", cfg.ProviderID), cfg.DomesticOnly)}
+}
+
+func thinkingParamsForConfig(cfg *ChatProviderConfig, modeOverride, effortOverride *string) map[string]any {
+	if cfg == nil {
+		return nil
+	}
+	mode := cfg.ThinkingMode
+	if modeOverride != nil {
+		mode = *modeOverride
+	}
+	effort := cfg.ThinkingEffort
+	if effortOverride != nil {
+		effort = *effortOverride
+	}
+	if effort == "" {
+		effort = thinkingDefaultEffort
+	}
+	return BuildThinkingParams(ThinkingParamsOptions{
+		ModelID:               cfg.Model,
+		Mode:                  mode,
+		Effort:                effort,
+		ThinkingControl:       cfg.ThinkingControl,
+		SupportedEfforts:      cfg.SupportedEfforts,
+		ThinkingWireStyle:     cfg.ThinkingWireStyle,
+		IsKnownPreset:         boolPtr(cfg.IsKnownPreset),
+		ExplicitlyUnsupported: boolPtr(cfg.ExplicitlyUnsupportedThinking),
+		Protocol:              cfg.Protocol,
+	})
 }
 
 func startStream(ctx context.Context, client *http.Client, url string, headers map[string]string, payload *Object, timeout time.Duration) (*http.Response, context.CancelFunc, error) {

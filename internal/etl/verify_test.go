@@ -203,8 +203,8 @@ func TestReverseSchemaIndexesMatchFixtureAndEnforceUnique(t *testing.T) {
 			SELECT 'rt-dup',user_id,device_id,token_hash,expires_at,revoked_at,created_at FROM refresh_tokens WHERE id='rt1'`},
 		{"personal_access_tokens.token_hash", `INSERT INTO personal_access_tokens(id,user_id,name,token_hash,prefix,scopes_json,expires_at,last_used_at,last_used_ip,revoked_at,created_at)
 			SELECT 'pat-dup',user_id,name,token_hash,prefix,scopes_json,expires_at,last_used_at,last_used_ip,revoked_at,created_at FROM personal_access_tokens WHERE id='pat1'`},
-		{"user_profiles.user_id", `INSERT INTO user_profiles(id,user_id,display_name,avatar_file_id,avatar_version,income_is_red,theme_primary_color,appearance_json,ai_config_json,primary_currency,updated_at)
-			SELECT 99,user_id,display_name,avatar_file_id,avatar_version,income_is_red,theme_primary_color,appearance_json,ai_config_json,primary_currency,updated_at FROM user_profiles WHERE user_id='u1'`},
+		{"user_profiles.user_id", `INSERT INTO user_profiles(id,user_id,display_name,avatar_file_id,avatar_version,income_is_red,theme_primary_color,appearance_json,ai_config_json,primary_currency,github_community_json,updated_at)
+			SELECT 99,user_id,display_name,avatar_file_id,avatar_version,income_is_red,theme_primary_color,appearance_json,ai_config_json,primary_currency,github_community_json,updated_at FROM user_profiles WHERE user_id='u1'`},
 	}
 	for _, tc := range dups {
 		if _, err := db.ExecContext(context.Background(), tc.stmt); err == nil {
@@ -330,6 +330,7 @@ func TestVerifyRejectsTrailingJSONGarbage(t *testing.T) {
 		{"read_tx_projection", "pending_attachment_gc_json", "ledger_id='l2' AND sync_id='tx-3'"},
 		{"user_profiles", "appearance_json", "user_id='u1'"},
 		{"user_profiles", "ai_config_json", "user_id='u1'"},
+		{"user_profiles", "github_community_json", "user_id='u1'"},
 		{"personal_access_tokens", "scopes_json", "id='pat1'"},
 	}
 	for _, tc := range cases {

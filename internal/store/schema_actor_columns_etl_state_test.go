@@ -36,8 +36,8 @@ func applyMigrationsUpTo(t *testing.T, s *Store, max int) {
 
 func TestActorColumnsAndWorkflowTablesMigration(t *testing.T) {
 	ctx := context.Background()
-	if SchemaVersion() != 13 {
-		t.Fatalf("SchemaVersion=%d want 13", SchemaVersion())
+	if SchemaVersion() != 14 {
+		t.Fatalf("SchemaVersion=%d want 14", SchemaVersion())
 	}
 	s := openTestStore(t)
 
@@ -158,8 +158,8 @@ func TestActorColumnsMigrationBackfillsLegacyRows(t *testing.T) {
 	}
 	var version int
 	_ = s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version)
-	if version != 13 {
-		t.Fatalf("version=%d want 13", version)
+	if version != 14 {
+		t.Fatalf("version=%d want 14", version)
 	}
 	type row struct {
 		device, actor sql.NullString

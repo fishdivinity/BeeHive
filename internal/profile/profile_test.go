@@ -71,13 +71,15 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 	for _, k := range []string{
 		"user_id", "email", "display_name", "avatar_url", "avatar_version",
 		"income_is_red", "theme_primary_color", "appearance", "ai_config", "primary_currency",
+		"github_community",
 	} {
 		if _, ok := out[k]; !ok {
 			t.Fatalf("profile out missing %q: %v", k, out)
 		}
 	}
-	if len(out) != 10 || out["user_id"] != uid || out["email"] != email || out["avatar_version"] != int64(0) ||
-		out["avatar_url"] != nil || out["display_name"] != nil || out["appearance"] != nil || out["ai_config"] != nil {
+	if len(out) != 11 || out["user_id"] != uid || out["email"] != email || out["avatar_version"] != int64(0) ||
+		out["avatar_url"] != nil || out["display_name"] != nil || out["appearance"] != nil || out["ai_config"] != nil ||
+		out["github_community"] != nil {
 		t.Fatalf("empty profile out = %v", out)
 	}
 
@@ -110,6 +112,10 @@ func TestProfileGetDefaultsPatchAndValidation(t *testing.T) {
 	}
 	if _, verr := BuildPatch(map[string]any{"ai_config": "x"}); verr == nil || verr.Field != "ai_config" {
 		t.Fatalf("non-object ai_config verr = %+v", verr)
+	}
+	if _, verr := BuildPatch(map[string]any{"github_community": []any{}}); verr == nil || verr.Field != "github_community" ||
+		verr.Type != "dict_type" || verr.Message != "Input should be a valid dictionary" {
+		t.Fatalf("non-object github_community verr = %+v", verr)
 	}
 	// Pydantic v2 lax bool：字符串大小写不敏感精确匹配（不 trim）；数值恰好 0/1。
 	for raw, want := range map[any]bool{

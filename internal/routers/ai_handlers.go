@@ -79,7 +79,36 @@ func (a *AI) parseAskRequest(c fiber.Ctx) (ai.AskRequest, *httpx.APIError) {
 			return ai.AskRequest{}, validationError("locale", "String should match pattern '^(zh|zh-CN|zh-TW|en)$'")
 		}
 	}
-	return ai.AskRequest{Query: queryValue.(string), Locale: locale}, nil
+	req := ai.AskRequest{Query: queryValue.(string), Locale: locale}
+	if raw, ok := body["thinking_mode"]; ok {
+		value, apiErr := aiParseOptionalString(raw, "thinking_mode")
+		if apiErr != nil {
+			return ai.AskRequest{}, apiErr
+		}
+		if value != nil {
+			switch *value {
+			case "off", "followModel", "on":
+				req.ThinkingMode = value
+			default:
+				return ai.AskRequest{}, validationError("thinking_mode", "Input should be 'off', 'followModel' or 'on'")
+			}
+		}
+	}
+	if raw, ok := body["thinking_effort"]; ok {
+		value, apiErr := aiParseOptionalString(raw, "thinking_effort")
+		if apiErr != nil {
+			return ai.AskRequest{}, apiErr
+		}
+		if value != nil {
+			switch *value {
+			case "low", "high", "max":
+				req.ThinkingEffort = value
+			default:
+				return ai.AskRequest{}, validationError("thinking_effort", "Input should be 'low', 'high' or 'max'")
+			}
+		}
+	}
+	return req, nil
 }
 
 func (a *AI) ask(c fiber.Ctx) error {
@@ -282,20 +311,115 @@ func (a *AI) decodeTestProviderRequest(c fiber.Ctx) (*ai.TestProviderRequest, *h
 		}
 		*item.dst = value.(string)
 	}
+	for _, item := range []struct {
+		key string
+		dst **string
+	}{
+		{"templateId", &req.Provider.TemplateID},
+		{"protocol", &req.Provider.Protocol},
+	} {
+		raw, ok := providerFields[item.key]
+		if !ok {
+			continue
+		}
+		value, apiErr := aiParseOptionalString(raw, item.key)
+		if apiErr != nil {
+			return nil, providerErr(item.key, apiErr)
+		}
+		*item.dst = value
+	}
+	if raw, ok := providerFields["savedModels"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		var entries []json.RawMessage
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return nil, providerErr("savedModels", validationError("savedModels", "Input should be a valid list"))
+		}
+		models := make([]map[string]any, 0, len(entries))
+		for _, entry := range entries {
+			var item map[string]any
+			if err := json.Unmarshal(entry, &item); err != nil || item == nil {
+				return nil, providerErr("savedModels", validationError("savedModels", "Input should be a valid dictionary or instance of dict"))
+			}
+			models = append(models, item)
+		}
+		req.Provider.SavedModels = models
+	}
 	capabilityRaw, ok := body["capability"]
 	if !ok {
 		return nil, validationError("capability", "Field required")
 	}
 	capabilityValue, apiErr := parseDTOString(capabilityRaw, "capability", fieldSpec{}, false)
 	if apiErr != nil {
-		return nil, validationError("capability", "Input should be 'text', 'vision' or 'speech'")
+		return nil, validationError("capability", "Input should be 'chat', 'text', 'vision' or 'speech'")
 	}
 	capability := capabilityValue.(string)
-	if capability != "text" && capability != "vision" && capability != "speech" {
-		return nil, validationError("capability", "Input should be 'text', 'vision' or 'speech'")
+	if capability != "chat" && capability != "text" && capability != "vision" && capability != "speech" {
+		return nil, validationError("capability", "Input should be 'chat', 'text', 'vision' or 'speech'")
 	}
 	req.Capability = capability
+	if raw, ok := body["model"]; ok {
+		value, apiErr := aiParseOptionalString(raw, "model")
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		if value != nil {
+			req.Model = *value
+		}
+	}
 	return req, nil
+}
+
+func (a *AI) discoverModels(c fiber.Ctx) error {
+	user, err := aiCurrentUser(c)
+	if err != nil {
+		return err
+	}
+	body, apiErr := decodeWriteObject(c)
+	if apiErr != nil {
+		return apiErr
+	}
+	req := ai.DiscoverModelsRequest{}
+	for _, field := range []struct {
+		key string
+		dst *string
+	}{
+		{"baseUrl", &req.BaseURL},
+		{"apiKey", &req.APIKey},
+	} {
+		raw, ok := body[field.key]
+		if !ok {
+			continue
+		}
+		value, apiErr := parseDTOString(raw, field.key, fieldSpec{}, false)
+		if apiErr != nil {
+			return apiErr
+		}
+		*field.dst = value.(string)
+	}
+	for _, field := range []struct {
+		key string
+		dst *string
+	}{
+		{"templateId", &req.TemplateID},
+		{"protocol", &req.Protocol},
+		{"providerId", &req.ProviderID},
+	} {
+		raw, ok := body[field.key]
+		if !ok {
+			continue
+		}
+		value, apiErr := aiParseOptionalString(raw, field.key)
+		if apiErr != nil {
+			return apiErr
+		}
+		if value != nil {
+			*field.dst = *value
+		}
+	}
+	resp, apiErr := a.svc.DiscoverModels(c.Context(), user.ID, req)
+	if apiErr != nil {
+		return apiErr
+	}
+	return httpx.JSON(c, http.StatusOK, resp)
 }
 
 func (a *AI) testProvider(c fiber.Ctx) error {

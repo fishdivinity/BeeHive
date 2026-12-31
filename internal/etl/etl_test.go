@@ -156,6 +156,14 @@ func TestMigrateVerifyFixtureAllTables(t *testing.T) {
 	if muted != 0 || shownYear != 0 || shownAt != 0 || viewedYear != 0 || hiddenYear != 0 {
 		t.Fatalf("annual_reminders u2 = %d,%d,%d,%d,%d, want defaults", muted, shownYear, shownAt, viewedYear, hiddenYear)
 	}
+	// GitHub 社区配置作为 JSON 文本逐字保留，不在这里解释其中的令牌。
+	var githubCommunity sql.NullString
+	if err := dst.DB().QueryRowContext(context.Background(), `SELECT github_community_json FROM user_profiles WHERE user_id='u1'`).Scan(&githubCommunity); err != nil {
+		t.Fatalf("read github_community_json: %v", err)
+	}
+	if !githubCommunity.Valid || !strings.Contains(githubCommunity.String, `"token":"github_pat_fixture_token_12345"`) {
+		t.Fatalf("github_community_json = %v", githubCommunity)
+	}
 	// 唯一空账本 l3 为空快照边界；l1 有投影 tx-1；l2 有 tx-3。
 	var name sql.NullString
 	_ = dst.DB().QueryRowContext(context.Background(), `SELECT name FROM ledgers WHERE id='l3'`).Scan(&name)
@@ -450,18 +458,20 @@ func TestResumeFromPartialTempAndFingerprintGuard(t *testing.T) {
 func TestPreflightRejections(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	// alembic 版本错误。
-	wrongRev := filepath.Join(root, "wrong.db")
-	copyFile(t, fixturePath(t), wrongRev)
-	db, _ := sql.Open("sqlite", "file:"+filepath.ToSlash(wrongRev))
-	if _, err := db.ExecContext(context.Background(), `UPDATE alembic_version SET version_num='0026_ws_relay'`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	if _, err := Run(ctx, Options{From: wrongRev, To: filepath.Join(root, "a.db"), BackupOut: filepath.Join(root, "a.bak")}); err == nil ||
-		!strings.Contains(err.Error(), "alembic") || !strings.Contains(err.Error(), BaselineCloudRelease) ||
-		!strings.Contains(err.Error(), ExpectedAlembicRevision) {
-		t.Fatalf("wrong alembic revision should be rejected: %v", err)
+	// 只接受精确基准；上一版、更早版本与未记录的后续版本都必须拒绝。
+	for _, rev := range []string{"0026_ws_relay", "0030_annual_reminders", "0031_github_community_future"} {
+		wrongRev := filepath.Join(root, "wrong-"+rev+".db")
+		copyFile(t, fixturePath(t), wrongRev)
+		db, _ := sql.Open("sqlite", "file:"+filepath.ToSlash(wrongRev))
+		if _, err := db.ExecContext(context.Background(), `UPDATE alembic_version SET version_num=?`, rev); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		if _, err := Run(ctx, Options{From: wrongRev, To: filepath.Join(root, "a-"+rev+".db"), BackupOut: filepath.Join(root, "a-"+rev+".bak")}); err == nil ||
+			!strings.Contains(err.Error(), "alembic") || !strings.Contains(err.Error(), BaselineCloudRelease) ||
+			!strings.Contains(err.Error(), ExpectedAlembicRevision) || !strings.Contains(err.Error(), "不支持更低版本") {
+			t.Fatalf("alembic revision %q should be rejected: %v", rev, err)
+		}
 	}
 	// 非空 WAL 默认拒绝。
 	walSrc := filepath.Join(root, "wal.db")
@@ -540,6 +550,13 @@ func TestReverseExportRoundTripAndLossReport(t *testing.T) {
 	}
 	if device.Valid || !actor.Valid || actor.String != "u2" || !strings.Contains(payload, "tx-1") {
 		t.Fatalf("reverse change 2 device=%v actor=%v payload=%s", device, actor, payload)
+	}
+	var githubCommunity sql.NullString
+	if err := pyDB.QueryRowContext(context.Background(), `SELECT github_community_json FROM user_profiles WHERE user_id='u1'`).Scan(&githubCommunity); err != nil {
+		t.Fatalf("reverse github_community_json: %v", err)
+	}
+	if !githubCommunity.Valid || !strings.Contains(githubCommunity.String, `"token":"github_pat_fixture_token_12345"`) {
+		t.Fatalf("reverse github_community_json = %v", githubCommunity)
 	}
 	hasGoOnly := 0
 	_ = pyDB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('entity','seq_counter','schema_migrations','change_log')`).Scan(&hasGoOnly)

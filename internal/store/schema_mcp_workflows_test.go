@@ -49,15 +49,15 @@ func seedMCPFixture(t *testing.T, s *Store) {
 func TestMCPWorkflowsMigrationSchema(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
-	if SchemaVersion() != 13 {
-		t.Fatalf("SchemaVersion = %d want 13", SchemaVersion())
+	if SchemaVersion() != 14 {
+		t.Fatalf("SchemaVersion = %d want 14", SchemaVersion())
 	}
 	var maxVersion int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVersion); err != nil {
 		t.Fatal(err)
 	}
-	if maxVersion != 13 {
-		t.Fatalf("applied version = %d want 13", maxVersion)
+	if maxVersion != 14 {
+		t.Fatalf("applied version = %d want 14", maxVersion)
 	}
 
 	wantColumns := map[string][]string{
@@ -186,8 +186,8 @@ func TestMCPWorkflowsMigrationSchema(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVersion); err != nil {
 		t.Fatal(err)
 	}
-	if maxVersion != 13 {
-		t.Fatalf("after second Migrate version = %d want 13", maxVersion)
+	if maxVersion != 14 {
+		t.Fatalf("after second Migrate version = %d want 14", maxVersion)
 	}
 }
 
@@ -249,8 +249,8 @@ func TestLegacyDatabaseMigratesToMCPWorkflows(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 13 || SchemaVersion() != 13 {
-		t.Fatalf("version=%d SchemaVersion=%d want 13", version, SchemaVersion())
+	if version != 14 || SchemaVersion() != 14 {
+		t.Fatalf("version=%d SchemaVersion=%d want 14", version, SchemaVersion())
 	}
 	var logs int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_call_logs WHERE user_id='u1'`).Scan(&logs); err != nil || logs != 1 {

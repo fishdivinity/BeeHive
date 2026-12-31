@@ -197,6 +197,7 @@ func newAITestEnv(t *testing.T, opts aiTestEnvOptions) *aiTestEnv {
 		EmbeddingAPIKey:           embedKey,
 		EmbeddingModel:            "test-model",
 		EmbeddingTimeout:          2 * time.Second,
+		AIDomesticOnly:            cfg.AIDomesticOnly,
 		AIPrivateNetworkAllowlist: cfg.AIPrivateNetworkAllowlist,
 	}
 	if opts.mutateAI != nil {
@@ -1264,7 +1265,7 @@ func TestAITestProviderFlowAndRateLimit(t *testing.T) {
 	}
 	eBody := parseJSONMap(t, errResp.body)
 	if eBody["success"] != false || eBody["error_code"] != "AI_TEST_AUTH" ||
-		eBody["error_message"] != "provider returned HTTP 401" {
+		eBody["error_message"] != "401: bad key\n" {
 		t.Fatalf("provider 401 body = %v", eBody)
 	}
 	fake.setHandler(func(w http.ResponseWriter, r *http.Request, body []byte) {

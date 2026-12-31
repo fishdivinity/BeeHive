@@ -12,7 +12,7 @@ index 0000000..ae6bb63
 + */
 +export const BEEHIVE_SOURCE_URL = 'https://github.com/fishdivinity/BeeHive'
 +export const UPSTREAM_SOURCE_URL =
-+  'https://github.com/TNT-Likely/BeeCount-Cloud/tree/3576a9f6654ffe6a98dac506831948c80cf655de/frontend'
++  'https://github.com/TNT-Likely/BeeCount-Cloud/tree/390e2b91786e14d6624f938cce2bb98b41bbcab7/frontend'
 +
 +export function AgplSourceLink({ className = '' }: { className?: string }) {
 +  return (

@@ -29,14 +29,14 @@ func TestAnnualRemindersUpgrade(t *testing.T) {
 	}
 
 	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("migrate v12 -> v13: %v", err)
+		t.Fatalf("migrate v12 -> v14: %v", err)
 	}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 13 {
-		t.Fatalf("schema version = %d want 13", version)
+	if version != 14 {
+		t.Fatalf("schema version = %d want 14", version)
 	}
 
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO annual_reminders(user_id) VALUES ('u1')`); err != nil {

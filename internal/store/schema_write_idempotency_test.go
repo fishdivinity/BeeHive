@@ -79,7 +79,7 @@ func TestLegacyDatabaseMigratesToIdempotencyTable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if version != SchemaVersion() || SchemaVersion() != 13 {
+	if version != SchemaVersion() || SchemaVersion() != 14 {
 		t.Fatalf("version=%d want %d (SchemaVersion=%d)", version, SchemaVersion(), SchemaVersion())
 	}
 	cols := tableColumns(t, s, "sync_push_idempotency")
