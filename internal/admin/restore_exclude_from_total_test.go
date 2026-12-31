@@ -27,7 +27,7 @@ func TestRestoreLegacySnapshotExcludeFromTotal(t *testing.T) {
 	snapshot := map[string]any{
 		"items": []any{},
 		"accounts": []any{
-			// 0029 迁移之前的备份：没有 exclude 键 -> 保留已有的 true。
+			// 不含 exclude 键的备份 -> 保留已有的 true。
 			map[string]any{
 				"syncId": "acc-keep-true", "name": "Resurrected", "type": "deposit",
 				"currency": "CNY", "initialBalance": 1000.0,
@@ -36,7 +36,7 @@ func TestRestoreLegacySnapshotExcludeFromTotal(t *testing.T) {
 				"syncId": "acc-explicit-false", "name": "Reset", "type": "cash",
 				"currency": "CNY", "initialBalance": 500.0, "excludeFromTotal": false,
 			},
-			// 全新的旧版快照账户，没有该键 -> 默认 false。
+			// 不含 exclude 键的新快照账户 -> 默认 false。
 			map[string]any{
 				"syncId": "acc-new-legacy", "name": "New", "type": "cash",
 				"currency": "CNY", "initialBalance": 200.0,

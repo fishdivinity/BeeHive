@@ -153,7 +153,7 @@ func TestVectorSearchNormalizationAndErrors(t *testing.T) {
 }
 
 func TestHybridFallsBackWhenFTSMissingOrBroken(t *testing.T) {
-	// 无 chunks_fts（旧索引）：只走向量。
+	// 无 chunks_fts 表（仅向量索引）：只走向量。
 	path := filepath.Join(t.TempDir(), "docs-index.zh.sqlite")
 	writeSearchIndex(t, path, []searchChunk{
 		{id: 1, content: "aaa", path: "a", title: "a", section: "s", url: "u", vector: []float32{0, 1}},

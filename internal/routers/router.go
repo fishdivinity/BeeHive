@@ -387,7 +387,7 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 }
 
 // transportConfigFor 把 Config 中非空的传输限额覆盖到 httpx 的环境/默认值上。
-// 空字段继续回退到 HTTP_* 环境变量或内置默认值，兼容直接构造 Config 的调用方。
+// 空字段继续回退到 HTTP_* 环境变量或内置默认值。
 func transportConfigFor(cfg *config.Config) httpx.TransportConfig {
 	transport := httpx.TransportConfigFromEnv()
 	if cfg == nil {

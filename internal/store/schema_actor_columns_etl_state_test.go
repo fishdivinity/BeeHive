@@ -193,7 +193,7 @@ func TestActorColumnsMigrationBackfillsLegacyRows(t *testing.T) {
 	if r := get(6); !r.device.Valid || r.actor.Valid {
 		t.Fatalf("seq6 = %+v", r)
 	}
-	// 空串 / 空白 actor 必须折成 NULL，不再回填 ''；合法值 trim 后保留。
+	// 空串 / 空白 actor 必须折成 NULL，而不是回填 ''；合法值 trim 后保留。
 	for _, seq := range []int{7, 8} {
 		if r := get(seq); r.actor.Valid {
 			t.Fatalf("seq%d empty actor should be NULL: %+v", seq, r)

@@ -12,9 +12,8 @@ const uploadAttachmentBase64Error = "content_base64 must be valid standard Base6
 var errInvalidBase64 = errors.New("invalid base64 data")
 
 // validateStandardBase64 在不分配解码结果的前提下，按标准 Base64（带填充）
-// 校验原始 ASCII 字节，并返回解码后的字节数。它有意不接受空白与换行，因为
-// upload_attachment 的旧校验会先拒绝空格、制表符、CR、LF；非严格解码对末尾
-// 未使用位的容忍与 base64.StdEncoding.DecodeString 一致。
+// 校验原始 ASCII 字节，并返回解码后的字节数。它有意不接受空白（空格、制表符、
+// CR、LF）与换行；非严格解码对末尾未使用位的容忍与 base64.StdEncoding.DecodeString 一致。
 func validateStandardBase64(encoded []byte) (int64, bool) {
 	n := len(encoded)
 	if n == 0 {

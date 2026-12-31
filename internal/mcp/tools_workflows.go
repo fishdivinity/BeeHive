@@ -16,7 +16,7 @@ import (
 // ---------- workflow 读工具（4） ----------
 
 // workflowListFullDataBytes 限定内联列表 payload 的大小。较小的记录保留
-// 原有的完整 data 结构；较大的记录返回在 SQL 中计算的按 kind 摘要，
+// 完整的 data 结构；较大的记录返回在 SQL 中计算的按 kind 摘要，
 // 使列表响应不随存储的 data_json 大小线性增长。
 const workflowListFullDataBytes = 4096
 

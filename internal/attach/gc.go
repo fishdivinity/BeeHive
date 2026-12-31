@@ -39,8 +39,7 @@ func newGCCollector(storageRoot ...string) *GCCollector {
 	if len(storageRoot) > 0 {
 		// 传入根参数（即使配置值为空）即启用包含性检查。
 		// 空值会解析为附件存储使用的同一默认根；
-		// 不传该参数则保留旧的无根行为，
-		// 仅供低层单元测试使用。
+		// 不传该参数时不做存储根包含性检查，仅供低层单元测试使用。
 		candidate := ""
 		for _, value := range storageRoot {
 			if strings.TrimSpace(value) != "" {
@@ -60,8 +59,8 @@ func newGCCollector(storageRoot ...string) *GCCollector {
 // WithGCCollector 把收集器挂到 context；write/sync 事务入口各挂一个。
 // 传入附件存储根（空值按默认附件根解析）后，Unlink/Rollback 只删除解析后
 // 仍位于根内的普通文件；根外路径、末级符号链接（含指向根内目标的链接）与
-// 非普通文件跳过并记 warning。只有完全不传参数时才保留旧的直接 unlink 行为，
-// 供内部单元测试使用；生产装配必须至少传一个根参数（可为空配置值）。
+// 非普通文件跳过并记 warning。完全不传参数时跳过存储根包含性检查，直接 unlink，
+// 仅供内部单元测试使用；生产装配必须至少传一个根参数（可为空配置值）。
 func WithGCCollector(ctx context.Context, storageRoot ...string) (context.Context, *GCCollector) {
 	c := newGCCollector(storageRoot...)
 	return context.WithValue(ctx, gcKey{}, c), c
@@ -180,7 +179,7 @@ func (c *GCCollector) unlinkFiles(logger *slog.Logger, paths []string) {
 			}
 			target = resolved
 		} else {
-			// 无根模式是低层测试的兼容路径；它仍然不得
+			// 无根模式只供低层测试使用；它仍然不得
 			// 跟随末级符号链接或删除非普通文件。
 			info, err := os.Lstat(p)
 			if err != nil {

@@ -587,7 +587,7 @@ func TestGCPendingHoldExpireAndRetain(t *testing.T) {
 		WHERE sync_id='tx-2'`, string(mustJSON(newAtts2)), string(pendingJSON), store.FormatTime(e.now)); err != nil {
 		t.Fatalf("prepare retain row: %v", err)
 	}
-	// 再加一条旧式未完成条目，按本地文件名保留。
+	// 再加一条只有本地文件名、没有 cloudFileId 的未完成条目，按本地文件名保留。
 	file3, err := e.svc.Upload(ctx, owner, "L1", "legacy.png", "image/png", []byte("f3"))
 	if err != nil {
 		t.Fatalf("upload f3: %v", err)

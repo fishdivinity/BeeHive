@@ -36,7 +36,7 @@ func CanWriteLedgerRole(role string) bool { return role == "owner" || role == "e
 
 // SharedLedgerAccessTx 查找调用方作为成员可访问的账本。
 // 访问权限严格以 ledger_members 行为准，不按 ledgers.user_id 回退；
-// 老库 owner 行已由同步接入迁移回填。
+// 缺少 owner 成员行的账本已由同步接入迁移回填。
 // 同一 external_id 可能对应多个用户的账本；优先返回调用方自己名下的那个，
 // 与 write/sync 的账本解析排序保持一致。
 func SharedLedgerAccessTx(ctx context.Context, tx *sql.Tx, userID, externalID string) (*SharedLedgerAccess, error) {

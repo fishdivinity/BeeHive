@@ -165,7 +165,7 @@ func ParseDatetime(raw string, format *string, tzOffsetMinutes *int) *time.Time 
 
 // ParseSourceDatetime 按上游 MCP preview_import_file 的顺序解析导入源时间并保留 aware 标志：
 // 显式 format 时只做 strptime；否则先 fromisoformat，再按 _DATETIME_CANDIDATES 顺序尝试。
-// 与 ParseDatetime 的候选顺序不同（legacy 导入器先 strptime），MCP 恢复墙钟必须走这里。
+// 与 ParseDatetime 的候选顺序不同（ParseDatetime 先尝试 strptime），MCP 恢复墙钟必须走这里。
 func ParseSourceDatetime(raw string, format *string) (time.Time, bool, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {

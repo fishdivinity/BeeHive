@@ -69,8 +69,8 @@ var stateRetentionPolicies = map[string]stateRetentionPolicy{
 }
 
 // stateRecordSizeSQL 统计存储的 payload 字节数。导出记录在 data_json 中
-// 只保留少量元数据，但按它拥有的 CSV 文件大小计账；而旧版导出行仍按
-// 内联 CSV 计数，因此清理时会优先排空它们。
+// 只保留少量元数据，但按它拥有的 CSV 文件大小计账；没有 file_bytes 的内联
+// CSV 行仍按 data_json 字节数计数，因此清理时会优先排空它们。
 const stateRecordSizeSQL = `CASE
 	WHEN kind = 'export' AND json_valid(data_json)
 		THEN COALESCE(json_extract(data_json, '$.file_bytes'), length(CAST(data_json AS BLOB)))

@@ -34,7 +34,7 @@ $env:JWT_SECRET = '<至少 32 字节的随机值>'
 $env:DATA_DIR = '<临时数据目录>'
 $env:DATABASE_URL = 'sqlite:///D:/<临时目录>/beehive.db'
 # 可选：ATTACHMENT_STORAGE_DIR / BACKUP_STORAGE_DIR / RESTORE_DIR / RAG_INDEX_CACHE_DIR 指向同一临时目录
-go run ./cmd/beehive -listen 127.0.0.1:18090
+go run ./cmd/beehive --listen 127.0.0.1:18090
 ```
 
 Go 侧 `internal/routers/spa.go` 使用显式 `staticContentTypes` 表（`.svg → image/svg+xml`、`.webmanifest → application/manifest+json` 等，不依赖操作系统 MIME 表），由 `internal/routers/spa_mime_test.go` 的 `TestSPAStaticMIME`、`TestStaticContentTypeMapping` 锁定；运行旧二进制前需重新构建 Go 服务。

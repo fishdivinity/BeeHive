@@ -96,7 +96,7 @@ func WSHubLimitsFromEnv() WSHubLimits {
 }
 
 // WSHubLimitsForConfig 用 Config 中非空的 WS 限额覆盖 WS_* 环境变量/内置默认值。
-// 空字段继续回退到环境或默认值，兼容直接构造 Config 的调用方。
+// 空字段继续回退到环境或默认值。
 func WSHubLimitsForConfig(cfg *config.Config) WSHubLimits {
 	limits := WSHubLimitsFromEnv()
 	if cfg == nil {

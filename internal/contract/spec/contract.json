@@ -1649,6 +1649,13 @@
       "default": "1048576",
       "note": "(1 MiB)",
       "gotype": "int"
+    },
+    {
+      "field": "log_level",
+      "env": "LOG_LEVEL",
+      "default": "info",
+      "note": "（debug/info/warn/error；BeeHive 自有配置）",
+      "gotype": "string"
     }
   ],
   "client_breakages": [

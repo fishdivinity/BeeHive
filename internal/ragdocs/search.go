@@ -141,7 +141,7 @@ func (l *LoadedIndex) HybridSearch(query string, queryVector []float64, k, vecto
 }
 
 // keywordChunkIDs 对齐上游 _keyword_chunk_ids：中文整串 + 英文数字 token 切 3-gram，
-// 引号短语 OR 进 FTS5（bm25 权重 1/5/4）；旧索引无 chunks_fts 或任何 SQLite 错误都静默降级。
+// 引号短语 OR 进 FTS5（bm25 权重 1/5/4）；索引没有 chunks_fts 表或遇到任何 SQLite 错误都静默降级。
 func (l *LoadedIndex) keywordChunkIDs(query string, limit int) []int {
 	normalized := strings.TrimSpace(query)
 	if l == nil || limit <= 0 || utf8.RuneCountInString(normalized) < minTrigramQueryChars {

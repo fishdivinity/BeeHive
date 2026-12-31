@@ -4,11 +4,11 @@ package store
 //
 // change_log/entity 的 updated_by_device_id 从 NOT NULL 收紧为可空：上游
 // SyncChange 两列均可空（models.py:392-393），服务端 restore 无设备来源时写
-// NULL（admin.py:1009-1011）。旧 Go 版本把无设备写成了空串，升级时把空串折回
-// NULL，语义从“未知设备标识”回到“没有设备”。
+// NULL（admin.py:1009-1011）。迁移时会把无设备写成的空串折回 NULL，
+// 语义从“未知设备标识”回到“没有设备”。
 //
 // updated_by_user_id 是 v10 新增列：上游 push/write/restore 都写真实操作者。
-// 旧 Go 行无法完整还原共享账本里 editor 的身份，只能回填能确定的来源：
+// 既有行无法完整还原共享账本里 editor 的身份，只能回填能确定的来源：
 // user-scope 与 ledger_snapshot 行的 user_id 就是操作者；交易 payload 里带
 // updatedByUserId 的直接取用；其余留 NULL（未知，而不是错填账本 owner）。
 //

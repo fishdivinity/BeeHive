@@ -63,7 +63,7 @@ func (s *Service) NewStagedUpload() (*StagedUpload, error) {
 	}, nil
 }
 
-// removeStaleStagedUploads 顺手清理异常退出遗留的旧暂存文件；只删除暂存目录
+// removeStaleStagedUploads 顺手清理异常退出遗留的暂存文件；只删除暂存目录
 // 直属的普通文件，不跟随符号链接，也不影响新近写入的上传会话。
 func (s *Service) removeStaleStagedUploads(stagingDir string) {
 	entries, err := os.ReadDir(stagingDir)

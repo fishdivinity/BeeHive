@@ -8,7 +8,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/beehive -listen 127.0.0.1:8080
+ExecStart=%h/.local/bin/beehive --listen 127.0.0.1:8080
 # 原生二进制的默认相对路径（./beecount.db、./data/*）落在 StateDirectory 下，数据库与附件都可写。
 # %S 是 $XDG_STATE_HOME（默认 ~/.local/state），与 StateDirectory=beehive 创建的目录一致。
 WorkingDirectory=%S/beehive

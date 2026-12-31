@@ -614,8 +614,8 @@ func (e *Engine) DeleteLedger(ctx context.Context, sc Scope) (*CommitMeta, error
 
 // cleanupAttachmentFile 在 DB commit 后删除物理附件并向上清理空目录；
 // 失败只记 warning，不回滚已提交的 DB 删除。有存储根时只删除根内普通文件，
-// 根外路径、末级符号链接与非普通文件一律跳过；空根参数分支仅供低层单元测试
-// 保留旧的直接删除行为，引擎构造时已把空配置解析为默认附件根。
+// 根外路径、末级符号链接与非普通文件一律跳过；空根参数分支跳过存储根检查并直接删除，
+// 仅供低层单元测试使用；引擎构造时已把空配置解析为默认附件根。
 func cleanupAttachmentFile(logger *slog.Logger, ledgerExternal, rawPath, storageDir, storageRoot string) {
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" {

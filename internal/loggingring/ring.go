@@ -1,7 +1,8 @@
 // Package loggingring 是 /api/v1/admin/logs 的进程内日志环形缓冲区。
 //
-// 语义对齐上游 src/logging_ring.py：容量下限 100，带单调递增 seq，level 阈值
-// DEBUG，支持按最低级别、logger 前缀（OR）、关键词、since_seq 过滤，返回最后 N 条。
+// 语义对齐上游 src/logging_ring.py：容量下限 100，带单调递增 seq，捕获阈值跟随
+// 日志 handler 的 LOG_LEVEL（默认 info），支持按最低级别、logger 前缀（OR）、
+// 关键词、since_seq 过滤，返回最后 N 条。
 package loggingring
 
 import (

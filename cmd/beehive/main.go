@@ -7,11 +7,12 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/fishdivinity/beehive/internal/buildinfo"
 	"github.com/fishdivinity/beehive/internal/config"
 	"github.com/fishdivinity/beehive/internal/httpx"
+	"github.com/fishdivinity/beehive/internal/instance"
 	"github.com/fishdivinity/beehive/internal/loggingring"
 	"github.com/fishdivinity/beehive/internal/payload"
 	"github.com/fishdivinity/beehive/internal/routers"
@@ -40,18 +42,22 @@ var (
 const closeTimeout = 10 * time.Second
 
 func main() {
-	listen := flag.String("listen", ":8080", "监听地址")
-	showVersion := flag.Bool("version", false, "打印版本与构建信息后退出")
-	showVersionJSON := flag.Bool("version-json", false, "以 JSON 打印版本与构建信息后退出")
-	flag.Parse()
+	opts, err := parseCLI(os.Args[1:])
+	if err != nil {
+		writeUsage(os.Stderr)
+		os.Exit(2)
+	}
+	if opts.help {
+		writeUsage(os.Stdout)
+		return
+	}
 
 	if version == "" {
 		version = buildinfo.DefaultVersion()
 	}
 	info := buildinfo.Collect(version, commit, buildTime)
-	if *showVersion || *showVersionJSON {
-		var err error
-		if *showVersionJSON {
+	if opts.showVersion || opts.showVersionJSON {
+		if opts.showVersionJSON {
 			err = buildinfo.WriteJSON(os.Stdout, info)
 		} else {
 			err = buildinfo.WriteText(os.Stdout, info)
@@ -64,20 +70,44 @@ func main() {
 	}
 
 	ring := loggingring.Install(loggingring.DefaultCapacity)
-	baseLogger := slog.New(loggingring.NewHandler(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}), ring))
+	// LOG_LEVEL 要等配置（含 .env）加载后才确定，用 LevelVar 让日志器在加载后切换阈值，
+	// stdout 与 ring 共用同一个 handler，因此两边阈值天然一致。
+	level := new(slog.LevelVar)
+	baseLogger := newBaseLogger(os.Stdout, ring, level)
+	// 未显式注入 logger 的组件会回退到 slog.Default；让它同样受 LOG_LEVEL 与 ring 约束。
+	slog.SetDefault(baseLogger)
 	logger := loggingring.Named(baseLogger, loggingring.NameMain)
-	if err := run(*listen, logger, info); err != nil {
+	if err := run(opts.listen, level, logger, info); err != nil {
 		logger.Error("进程退出", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
+func run(listen string, level *slog.LevelVar, logger *slog.Logger, info buildinfo.Info) (err error) {
 	cfg, err := config.Load(".")
 	if err != nil {
 		return fmt.Errorf("加载配置：%w", err)
 	}
+	logLevel, err := config.ParseLogLevel(cfg.LogLevel)
+	if err != nil {
+		return err
+	}
+	level.Set(logLevel)
+	dbPath, err := cfg.DatabasePath()
+	if err != nil {
+		return fmt.Errorf("数据库配置：%w", err)
+	}
+	// 单实例锁按本地数据目录生效：DATA_DIR 已设置时锁在数据目录，否则锁在 SQLite 文件旁。
+	// 必须在写 JWT 密钥、打开数据库、跑迁移和启动后台任务之前拿到锁。
+	lockDir := strings.TrimSpace(os.Getenv(config.EnvDataDir))
+	if lockDir == "" {
+		lockDir = filepath.Dir(dbPath)
+	}
+	instanceLock, err := instance.Acquire(lockDir)
+	if err != nil {
+		return fmt.Errorf("获取单实例锁：%w", err)
+	}
+	defer func() { err = errors.Join(err, instanceLock.Close()) }()
 	generated, err := config.EnsureJWTSecret(cfg, config.DataDir())
 	if err != nil {
 		return fmt.Errorf("初始化 JWT_SECRET：%w", err)
@@ -87,10 +117,6 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 	}
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("配置不安全：%w", err)
-	}
-	dbPath, err := cfg.DatabasePath()
-	if err != nil {
-		return fmt.Errorf("数据库配置：%w", err)
 	}
 
 	// 存储先起：路由里的就绪探针要拿它的句柄，迁移没过就不该有对外服务。
@@ -109,15 +135,17 @@ func run(listen string, logger *slog.Logger, info buildinfo.Info) (err error) {
 
 	// 首个管理员初始化与上游 ensure_admin() 同位：在路由/监听前、存储迁移后。
 	// 失败只记日志，不阻断启动（上游对 bootstrap_admin 异常也是记录后继续）；
-	// 不记录密码、哈希或 token，只记录创建结果与落盘路径。
+	// 哈希与 token 从不记录；自动生成的明文密码只在本次创建时向 stdout 输出一次。
 	adminResult, adminErr := bootstrapadmin.EnsureAdmin(context.Background(), storage.Store(), bootstrapadmin.Options{})
 	switch {
 	case adminErr != nil:
 		logger.Error("初始管理员初始化失败", "status", string(adminResult.Status), "error", adminErr)
 	case adminResult.Created:
 		logger.Info("已创建初始管理员", "email", adminResult.Email, "source", adminResult.Source)
-		if adminResult.PasswordFile != "" {
-			logger.Warn("初始管理员凭证已写入文件（仅本次创建；读取后请立即登录改密并删除该文件）", "path", adminResult.PasswordFile)
+		if adminResult.GeneratedPassword != "" {
+			if writeErr := writeInitialAdminCredentials(os.Stdout, adminResult.Email, adminResult.GeneratedPassword, adminResult.PasswordFile); writeErr != nil {
+				logger.Error("输出初始管理员凭证失败", "error", writeErr)
+			}
 		}
 	case adminResult.Status == bootstrapadmin.StatusSkippedExisting && adminResult.EnvConfigured:
 		logger.Info("已有用户，忽略 BOOTSTRAP_ADMIN_EMAIL/PASSWORD")

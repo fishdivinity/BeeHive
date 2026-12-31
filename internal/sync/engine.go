@@ -186,8 +186,8 @@ func New(st *store.Store, opts ...EngineOption) (*Engine, error) {
 		opt(e)
 	}
 	if e.attachmentStorageRoot == "" {
-		// 配置为空时解析为 attachment 默认目录；只有不带 root 的
-		// 低层 collector API 保留仅测试用的旧行为。
+		// 配置为空时解析为 attachment 默认目录；不带 root 的低层
+		// collector API 只供测试使用。
 		e.attachmentStorageRoot = attach.ResolveStorageRoot("")
 	}
 	return e, nil

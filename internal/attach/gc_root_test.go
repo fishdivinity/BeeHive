@@ -66,7 +66,7 @@ func TestGCCollectorStorageRootUnlinkAndRollback(t *testing.T) {
 		t.Fatalf("outside created file must survive rollback: %v", err)
 	}
 
-	// 不传根时保留旧行为，兼容只校验 DB 语义的既有测试。
+	// 不传根时不校验存储根，只供校验 DB 语义的测试使用。
 	legacyFile := writeGCFile(t, outsideDir, "legacy.txt")
 	_, legacyCollector := WithGCCollector(context.Background())
 	legacyCollector.unlinks = []string{legacyFile}

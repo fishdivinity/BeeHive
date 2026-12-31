@@ -920,7 +920,7 @@ func TestMCPImportDatetimeFormats(t *testing.T) {
 	if plansAfter != plansBefore {
 		t.Fatalf("format mismatch created plan: before=%d after=%d", plansBefore, plansAfter)
 	}
-	// 无 format 且无法解析 → 保持 legacy 行为（mapping_or_data_errors，不新造工具错误）。
+	// 无 format 且无法解析 → 返回映射错误（mapping_or_data_errors），不作为工具错误。
 	out, isErr, text := preview("not-a-date", "UTC", nil, nil)
 	if isErr {
 		t.Fatalf("unparseable legacy value should not be tool error: %s", text)

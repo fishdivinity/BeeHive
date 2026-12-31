@@ -30,6 +30,7 @@ const (
 type Config struct {
 	AppName                      string   `env:"APP_NAME"`
 	AppEnv                       string   `env:"APP_ENV"`
+	LogLevel                     string   `env:"LOG_LEVEL"`
 	APIPrefix                    string   `env:"API_PREFIX"`
 	WebStaticDir                 string   `env:"WEB_STATIC_DIR"`
 	CloudTimezone                string   `env:"TZ"`

@@ -7,7 +7,8 @@
 //     <DATA_DIR>/.initial_admin_password（0600）。
 //
 // 与上游的差异：环境变量凭证按注册接口的规则校验（邮箱 trim+lower、域名含点；
-// 密码至少 6 个字符），不合法时拒绝创建并让启动继续；不向日志打印明文密码；
+// 密码至少 6 个字符），不合法时拒绝创建并让启动继续；本包不写日志，自动生成的
+// 明文密码只放在 Result.GeneratedPassword 里交给启动代码首次输出一次；
 // 只给一个环境变量时视为配置错误，不静默改走自动生成。
 package bootstrapadmin
 
@@ -75,14 +76,17 @@ type Options struct {
 	Rand    io.Reader
 }
 
-// Result 是不含任何明文密码/哈希的初始化结果。
+// Result 是一次初始化的结果；只有本次新建且密码是自动生成时，
+// GeneratedPassword 才带明文，供首次启动输出给管理员后立即改密。
 type Result struct {
-	Created       bool
-	Status        Status
-	Email         string
-	Source        string // 取值：env | auto-generated
-	PasswordFile  string
-	EnvConfigured bool
+	Created      bool
+	Status       Status
+	Email        string
+	Source       string // 取值：env | auto-generated
+	PasswordFile string
+	// GeneratedPassword 仅在本次自动生成管理员时非空；不落日志、不进状态文件。
+	GeneratedPassword string
+	EnvConfigured     bool
 }
 
 // EnsureAdmin 在库里没有任何用户时创建一个管理员。幂等、事务内复查空库。
@@ -118,7 +122,7 @@ func EnsureAdmin(ctx context.Context, st *store.Store, opts Options) (Result, er
 		}
 		source = "env"
 	case email == "" && password == "":
-		// 上游零配置分支：随机密码同步落盘，方便运维读取；不写日志明文。
+		// 上游零配置分支：随机密码同步落盘，并只在本次返回给启动代码输出到 stdout；本包不写日志。
 		email = DefaultEmail
 		password, err = generatePassword(opts.Rand, GeneratedPasswordLength)
 		if err != nil {
@@ -191,14 +195,18 @@ func EnsureAdmin(ctx context.Context, st *store.Store, opts Options) (Result, er
 	if source == "auto-generated" {
 		status = StatusCreatedGenerated
 	}
-	return Result{
+	result := Result{
 		Created:       true,
 		Status:        status,
 		Email:         email,
 		Source:        source,
 		PasswordFile:  passwordFile,
 		EnvConfigured: envConfigured,
-	}, nil
+	}
+	if source == "auto-generated" {
+		result.GeneratedPassword = password
+	}
+	return result, nil
 }
 
 func withDefaults(opts Options) Options {

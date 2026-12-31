@@ -38,7 +38,7 @@ const (
 // AuthOptions 允许 main 或测试注入时钟、共享限流器、日志与版本策略。
 type AuthOptions struct {
 	Now func() time.Time
-	// Limiter 是 AuthLimiter 的历史别名，保持旧调用方兼容。
+	// Limiter 与 AuthLimiter 同义；两者都设置时 AuthLimiter 优先。
 	Limiter       *RateLimiter
 	AuthLimiter   *RateLimiter
 	VerifyLimiter *RateLimiter

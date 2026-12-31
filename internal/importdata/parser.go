@@ -28,7 +28,7 @@ type CSVLimitError struct {
 func (e *CSVLimitError) Error() string { return e.Message }
 
 var (
-	// ErrCSVTooManyRows 保持原有 5 万数据行语义与 MCP 文案。
+	// ErrCSVTooManyRows 表示超过 5 万数据行上限，错误文案与 MCP 保持一致。
 	ErrCSVTooManyRows = &CSVLimitError{Kind: "rows", Limit: MaxRowCount, Message: "Import files may contain at most 50000 rows"}
 	// ErrCSVTooManyColumns 表示单行字段数超过 MaxCSVColumns。
 	ErrCSVTooManyColumns = &CSVLimitError{Kind: CSVLimitColumns, Limit: MaxCSVColumns, Message: fmt.Sprintf("CSV row has more than %d columns", MaxCSVColumns)}

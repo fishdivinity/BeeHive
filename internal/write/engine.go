@@ -100,7 +100,7 @@ func WithRateProvider(p rates.Provider) Option {
 	return func(e *Engine) { e.rateProvider = p }
 }
 
-// WithRateLookup 注入共享汇率代理；优先于 WithRateLoader 的旧适配器。
+// WithRateLookup 注入共享汇率代理；同时设置时优先于 WithRateLoader。
 func WithRateLookup(lookup RateLookup) Option {
 	return func(e *Engine) {
 		if lookup != nil {
@@ -168,7 +168,7 @@ func New(st *store.Store, opts ...Option) (*Engine, error) {
 		opt(e)
 	}
 	if strings.TrimSpace(e.attachmentStorageRoot) == "" {
-		// 空附件目录按附件存储的默认根解析；GC 不再退回无根直接 unlink。
+		// 空附件目录按附件存储的默认根解析；GC 始终在存储根内删除文件。
 		e.attachmentStorageRoot = attach.ResolveStorageRoot(e.attachmentDir)
 	}
 	if strings.TrimSpace(e.attachmentDir) == "" {

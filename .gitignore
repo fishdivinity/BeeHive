@@ -1,6 +1,7 @@
 # 运行期数据
 /data/
 .beehive.env
+/.beehive.lock
 *.db
 *.db-wal
 *.db-shm

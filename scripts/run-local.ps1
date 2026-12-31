@@ -304,7 +304,7 @@ Write-Host ''
 
 Push-Location $RepoRoot
 try {
-  & go run ./cmd/beehive -listen $listenAddr
+  & go run ./cmd/beehive --listen $listenAddr
   exit $LASTEXITCODE
 } finally {
   Pop-Location

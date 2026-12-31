@@ -353,7 +353,7 @@ func TestUploadAttachmentBase64ErrorsAndLimits(t *testing.T) {
 	}
 	uploadTestAssertNoSideEffects(t, env, 1, 1)
 
-	// 带 JSON 转义或非 ASCII 的 content_base64 回退原来字符串解码路径，语义不变。
+	// 带 JSON 转义或非 ASCII 的 content_base64 回退到字符串解码路径，结果不变。
 	isErr, structured, text = env.callRaw(t, testPATWrite,
 		`{"file_name":"escaped.bin","content_base64":"QUJDRA\u003d=","ledger_id":"ext-l1"}`)
 	if isErr || structured == nil || structured["size"] != float64(4) {

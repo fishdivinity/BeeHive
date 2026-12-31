@@ -7,8 +7,8 @@ import (
 	"fmt"
 )
 
-// ledgerMemberAccess 以 ledger_members 为权限来源，同时兼容老库里没有成员行的
-// owner（ledgers.user_id）。共享账本的 owner 与 editor 都通过成员行访问。
+// ledgerMemberAccess 以 ledger_members 为权限来源；缺少成员行的 owner
+// （ledgers.user_id）也按 owner 处理。共享账本的 owner 与 editor 都通过成员行访问。
 type ledgerMemberAccess struct{}
 
 func scanLedgerRef(scanner interface{ Scan(dest ...any) error }) (*LedgerRef, error) {

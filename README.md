@@ -36,7 +36,7 @@ curl -s localhost:8080/healthz
 curl -s localhost:8080/api/v1/version
 ```
 
-排查环境时，Windows 运行 `.\bin\beehive.exe -version`，Linux/macOS 运行 `./bin/beehive -version`（或加 `-version-json`）；它会打印二进制版本、commit、构建时间、Go 工具链版本、目标平台与 VCS 信息，然后直接退出，不读取配置或数据库。
+排查环境时，Windows 运行 `.\bin\beehive.exe -v`（或 `--version`），Linux/macOS 运行 `./bin/beehive -v`（或 `--version`）；加 `--version-json` 输出 JSON。它会打印二进制版本、commit、构建时间、Go 工具链版本、目标平台与 VCS 信息，然后直接退出，不读取配置或数据库。
 
 `/api/v1/version` 无需鉴权，只从内存读取版本信息。客户端在登录前就会请求它检查连通性，因此它不能依赖数据库，也不能要求令牌。
 
@@ -66,7 +66,7 @@ pwsh -File scripts/run-local.ps1 -Lan -ResetData
 - 自助注册默认关闭，加 `-OpenRegister` 开启普通账号注册。
 - 数据目录里还没有 `beecount.db` 时，脚本会生成首个管理员 `owner@example.com` 和随机强密码，只通过本次进程的环境变量传给服务，并在终端显示一次，不写入 `.beehive.env`。也可以用 `-AdminEmail` / `-AdminPassword` 指定。已有数据库时，按 `BOOTSTRAP_ADMIN_*` 或自动生成文件处理。
 
-其余参数见脚本头部注释。直接 `go run ./cmd/beehive -listen 127.0.0.1:8080` 时不会加载这份配置：`WEB_STATIC_DIR` 默认是 `/app/static`，目录不存在则 `/` 返回 404，只提供 API；`REGISTRATION_ENABLED` 默认 `false`，注册返回 403；库中没有任何用户时按 `BOOTSTRAP_ADMIN_*` 创建初始管理员（详见[配置](#配置)）。缺少 Web 产物时先运行 `pwsh -File scripts/frontend/build_web.ps1`，或加 `-NoWeb` 只跑 API。
+其余参数见脚本头部注释。直接 `go run ./cmd/beehive --listen 127.0.0.1:8080` 时不会加载这份配置：`WEB_STATIC_DIR` 默认是 `/app/static`，目录不存在则 `/` 返回 404，只提供 API；`REGISTRATION_ENABLED` 默认 `false`，注册返回 403；库中没有任何用户时按 `BOOTSTRAP_ADMIN_*` 创建初始管理员，两者都未设置时自动生成并打印初始凭据（详见[配置](#配置)）。缺少 Web 产物时先运行 `pwsh -File scripts/frontend/build_web.ps1`，或加 `-NoWeb` 只跑 API。
 
 用手机 App 连接（BeeCount App 无需修改）：
 
@@ -98,11 +98,13 @@ podman run -d --userns=keep-id:uid=65532,gid=65532 -v ./data:/data:Z -p 8080:808
 
 从 BeeCount Cloud 迁移：先停旧服务，再用标准镜像内置的 `beecount-cloud-migrate` 把旧数据卷迁到新的空数据卷并校验；Compose 样例、Windows PowerShell 与 POSIX sh 封装脚本、完整步骤见 [deploy/beecount-cloud-migrate.md](deploy/beecount-cloud-migrate.md)。
 
-`JWT` 密钥的唯一权威来源是数据目录下的 `.jwt_secret`（镜像内 `/data/.jwt_secret`，权限 `0600`）。首次启动时程序用密码学安全随机源生成 32 字节密钥并写入，之后直接读取该文件，不通过环境变量传入，也不要求用户手工生成或记忆。文件头带有“请勿手动编辑”的说明；请随数据卷一并备份，重建容器只要复用同一个卷即可继续使用。删除数据卷或删除/替换该文件会让已签发的会话以及已保存的 2FA 密钥失效。
+`JWT` 密钥的唯一权威来源是数据目录下的 `.jwt_secret`（镜像内 `/data/.jwt_secret`，权限 `0600`）。首次启动时程序用密码学安全随机源生成 32 字节密钥并写入，之后直接读取该文件，不通过环境变量传入，也不要求用户手工生成或记忆；程序不会把密钥打印到日志或终端。文件头带有“请勿手动编辑”的说明；请随数据卷一并备份，重建容器只要复用同一个卷即可继续使用。删除数据卷或删除/替换该文件会让已签发的会话以及已保存的 2FA 密钥失效。
 
 从 BeeCount-Cloud 迁移时，如果源服务只通过强 `JWT_SECRET` 环境变量提供密钥、没有 `.jwt_secret`，可以在首次启动 BeeHive 时传入该旧值：只有 `.jwt_secret` 不存在或没有值时，程序才会把它一次性写入文件；文件存在后环境变量不再覆盖它。BeeHive 自身的新部署不使用 `JWT_SECRET` 环境变量。
 
-首个管理员由 `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 在**库中没有任何用户**时创建一次。建议把这两个变量一起写进 `.beehive.env`，使用强密码，首次登录改密后移除。库里已有任意账号时这两个变量会被忽略，不会修改密码。两者都没设置时，服务会自动生成 `owner@example.com` 和 16 位随机密码，写入 `<DATA_DIR>/.initial_admin_password`（0600，不打印密码）。
+首个管理员由 `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 在**库中没有任何用户**时创建一次。建议把这两个变量一起写进 `.beehive.env`，使用强密码，首次登录改密后移除。库里已有任意账号时这两个变量会被忽略，不会修改密码。两者都没设置时，服务会自动生成 `owner@example.com` 和 16 位随机密码，写入 `<DATA_DIR>/.initial_admin_password`（0600），并在首次创建成功的那一次把邮箱和密码打印到 stdout（`docker logs` 可见）；已有用户或重启不重复打印，环境变量提供的密码不打印。
+
+同一个数据目录只允许一个 BeeHive 进程：程序持有 `.beehive.lock` 独占锁（设置 `DATA_DIR` 时锁在 `DATA_DIR`，未设置时锁在 SQLite 数据库文件所在目录）。第二个进程使用同一数据目录时会在启动阶段报错退出；进程退出或崩溃后操作系统自动释放锁，运行期间不要删除锁文件。多个容器各自挂载独立的数据卷时互不影响，可以各跑一个；共用同一数据卷会被阻断。迁移前先停掉使用该数据目录的服务。
 
 Docker 镜像已内置上游 Web 控制台静态产物（AGPL-3.0-only，构建时按固定上游 commit 生成，含 `UPSTREAM-*` 许可/来源与源码入口页脚），无需再准备或挂载 `web/dist`；仍可通过 `WEB_STATIC_DIR` 指向自备前端覆盖。裸二进制部署仍需自备含 `index.html` 的 Web 静态目录（见 `deploy/README.md`）。
 
@@ -120,31 +122,35 @@ systemd 用户单元样例在 `deploy/beehive.service`：用 `systemctl --user` 
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DATA_DIR` | `/data` | 启动日志的 `data_dir` 展示与缺省初始管理员凭证文件路径；不会把数据库/附件等路径拼到它下面 |
+| `DATA_DIR` | `/data` | 启动日志的 `data_dir` 展示、缺省初始管理员凭证文件路径，以及设置后的单实例锁位置；不会把数据库/附件等路径拼到它下面 |
 | `DATABASE_URL` | `sqlite:///./beecount.db` | 相对路径按进程 cwd 解析；镜像显式设为 `sqlite:////data/beecount.db` |
 | `JWT_SECRET` | 占位值 | 仅用于从 BeeCount-Cloud 迁移时一次性导入：源只用该环境变量且目标 `.jwt_secret` 不存在/没有值时，强环境值会被写入文件；文件存在后以文件为准。BeeHive 新部署不要设置 |
 | `CORS_ORIGINS` | 三个 localhost | 含 `*` 时非 `development` 环境拒绝启动 |
 | `API_PREFIX` | `/api/v1` | 客户端把前缀拼在路径前面，改它等于改契约 |
 | `WEB_STATIC_DIR` | `/app/static` | 目录不存在时不注册 SPA 回退路由 |
 | `TZ` / `SCHEDULER_TIMEZONE` | 空 | 影响定时任务与无偏移时间的解析 |
+| `LOG_LEVEL` | `info` | 可选 `debug` / `info` / `warn` / `error`（不区分大小写）；同时决定 stdout 与 Web 管理端日志面板（内存最近 1000 条，重启清空）的捕获级别 |
 | `REGISTRATION_ENABLED` | `false` | 关闭时注册接口返回 403 |
 | `ALLOW_APP_RW_SCOPES` | `true` | 关闭后读写端点只认 Web scope |
 | `BOOTSTRAP_ADMIN_EMAIL` | 空 | 与 `BOOTSTRAP_ADMIN_PASSWORD` 同时非空且库中无任何用户时创建管理员；不合法（按注册规则：邮箱含 `@` 且域名含 `.`、密码至少 6 个字符）或只设一个时拒绝创建并记录错误，服务继续启动 |
-| `BOOTSTRAP_ADMIN_PASSWORD` | 空 | 仅首启创建使用，不写日志；两者都空时自动生成 `owner@example.com` + 16 位随机密码并写 `<DATA_DIR>/.initial_admin_password`（0600，写失败则拒绝创建）；已有任意用户时忽略 |
+| `BOOTSTRAP_ADMIN_PASSWORD` | 空 | 仅首启创建使用，不打印；两者都空时自动生成 `owner@example.com` + 16 位随机密码并写 `<DATA_DIR>/.initial_admin_password`（0600，写失败则拒绝创建）；已有任意用户时忽略 |
 
-监听地址不进环境变量：用命令行 `-listen :8080`。
+`LOG_LEVEL` 是 BeeHive 自有扩展，不在上游 `Settings` 中；Web 日志查询的 `level` 参数是在已捕获条目中按最低级别过滤。
 
-`BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 与上游一样不在 `Settings` 契约键表内（键表仍 44 项），由启动时的管理员初始化逻辑直接读取。
+监听地址不进环境变量，用命令行 `--listen` 指定（默认 `:8080`，也可写作 `--listen=:8080`）。命令行只接受 `--listen`、`-v`/`--version`、`--version-json`、`-h`/`--help`：`-h`/`--help` 把包含用法、选项、常用环境变量、示例和退出码的中文帮助写到 stdout 并退出 0，版本选项同样写 stdout 并退出 0；未知选项、多余的位置参数（例如 `beehive version`、`beehive sh`）以及 `--listen` 缺值或空值，只把同一份帮助文本写到 stderr 并退出 2，不启动服务；启动或运行失败退出 1。
+
+`BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 与上游一样不在 `Settings` 契约键表内（键表共 67 项，含 BeeHive 自有的 `LOG_LEVEL`），由启动时的管理员初始化逻辑直接读取。
 
 ## 数据目录与权限
 
 | 路径 | 权限 | 说明 |
 |---|---|---|
 | SQLite 数据库所在子目录 | `0770` | 只新建，不改已存在目录的权限 |
+| `.beehive.lock` | `0600` | 单实例独占锁文件；设置 `DATA_DIR` 时位于 `DATA_DIR`，未设置时位于 SQLite 数据库文件所在目录。运行期间不要删除；进程退出或崩溃后操作系统自动释放锁，文件保留 |
 | 附件/头像/分类图标/备份/恢复/RAG 缓存等目录 | `0755` | 只新建；宿主目录的属主/权限按上文容器 UID 映射方式授权（镜像内为 UID 65532） |
 | 普通文件 | `0644` | 部分备份产物（加密 zip、tar 等）为 `0600` |
 | `<DATA_DIR>/.jwt_secret` | `0600` | JWT 签名密钥的唯一权威文件；首次启动自动生成 64 位十六进制值，之后直接读取。程序自动维护、请勿手动编辑；随数据卷备份。文件存在但值无效时启动失败，不会静默覆盖 |
-| 初始管理员密码文件 | `0600` | 仅当库空且未提供 `BOOTSTRAP_ADMIN_*` 时写 `<DATA_DIR>/.initial_admin_password`（内容同上游 `email:`/`password:` 两行），写入失败则不创建管理员；日志只提示文件路径、不打印密码；env 方式不写文件 |
+| 初始管理员密码文件 | `0600` | 仅当库空且未提供 `BOOTSTRAP_ADMIN_*` 时写 `<DATA_DIR>/.initial_admin_password`（内容同上游 `email:`/`password:` 两行），写入失败则不创建管理员；首次创建成功时同时把邮箱和密码打印到 stdout 一次，已有用户或重启不重复；env 方式不写文件 |
 
 `TMPDIR` 不在契约键表里，由运行库读取环境变量：镜像设为 `/data/tmp`；原生部署可以把它指向一个可写的持久目录，或使用 `deploy/beehive.service` 里的 `PrivateTmp`。
 

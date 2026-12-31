@@ -231,7 +231,7 @@ class ServiceInstance:
 
     def _local_go(self) -> None:
         self.env = base_server_env(self.run_dir, self.db_path, self.manifest, container=False)
-        self.command = [str(self.go_bin), "-listen", f"127.0.0.1:{self.port}"]
+        self.command = [str(self.go_bin), "--listen", f"127.0.0.1:{self.port}"]
         self.cwd = str(self.run_dir)
 
     def _local_python(self) -> None:

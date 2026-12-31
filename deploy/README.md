@@ -5,7 +5,7 @@
 | 样例 | 适用场景 | 运行方式 |
 |---|---|---|
 | `docker-compose.yml` | 有 Docker Compose | 单容器 + 命名卷 `beehive-data:/data`，镜像 `beehive:latest`，`8080:8080` |
-| `beehive.service` | 裸二进制 + `systemd --user` | `%h/.local/bin/beehive -listen 127.0.0.1:8080`，`StateDirectory=beehive` |
+| `beehive.service` | 裸二进制 + `systemd --user` | `%h/.local/bin/beehive --listen 127.0.0.1:8080`，`StateDirectory=beehive` |
 | `beehive.container` + `beehive-data.volume` | 无根 Podman Quadlet + `systemd --user` | 生成 `beehive.service`，发布 `127.0.0.1:8080`，命名卷挂 `/data` |
 | `Caddyfile` | 公网入口/TLS 反代 | Caddy 终结 HTTPS 并反代 `127.0.0.1:8080` |
 
@@ -21,13 +21,19 @@
 
 需要配置首个管理员或其他变量时，可另建 `.beehive.env`（权限 0600，不入仓库、不打进镜像）并通过 `--env-file` 传入；其中不需要也不建议写 `JWT_SECRET`。
 
-首个管理员可在同一份 `.beehive.env` 里加 `BOOTSTRAP_ADMIN_EMAIL` 与 `BOOTSTRAP_ADMIN_PASSWORD`（至少 6 个字符，建议强随机密码，权限 0600，勿提交）：服务仅在数据库没有任何用户时创建一次该管理员，已有任意账号时忽略且不改密码，完成首次登录改密后可从 env 移除。两者都不设置时，空库首次启动会自动创建 `owner@example.com`，随机 16 位密码写入容器 `/data/.initial_admin_password`（0600，日志不打印密码）；读取后请立即改密并删除该文件。只设置其中一个或值不合法（邮箱格式/密码长度按注册规则）时不会创建管理员，服务记录错误后继续启动。`docker run --env-file`、systemd `EnvironmentFile` 与 Quadlet `EnvironmentFile` 直接透传这些变量；Compose 样例已声明这两个可选变量。
+首个管理员可在同一份 `.beehive.env` 里加 `BOOTSTRAP_ADMIN_EMAIL` 与 `BOOTSTRAP_ADMIN_PASSWORD`（至少 6 个字符，建议强随机密码，权限 0600，勿提交）：服务仅在数据库没有任何用户时创建一次该管理员，已有任意账号时忽略且不改密码，完成首次登录改密后可从 env 移除。两者都不设置时，空库首次启动会自动创建 `owner@example.com`，随机 16 位密码写入容器 `/data/.initial_admin_password`（0600），并在首次创建成功时把邮箱和密码打印到容器 stdout 一次（`docker logs` 可见）；已有用户或重启不再输出，环境变量提供的密码不打印。读取后请立即改密并删除该文件。只设置其中一个或值不合法（邮箱格式/密码长度按注册规则）时不会创建管理员，服务记录错误后继续启动。`docker run --env-file`、systemd `EnvironmentFile` 与 Quadlet `EnvironmentFile` 直接透传这些变量；Compose 样例已声明这两个可选变量。
 
 - Compose：`docker build -t beehive:latest .` 后执行 `docker compose -f deploy/docker-compose.yml up -d`；命名卷 `beehive-data:/data` 必须保留，数据库、附件与 `.jwt_secret` 都在其中。镜像已内置 Web 控制台，无需挂载 `web/dist`；若配置引导管理员或其他可选变量，可加 `--env-file .beehive.env`。
 - 裸二进制 `beehive.service`：JWT 密钥自动保存在 `StateDirectory` 的 `.jwt_secret`，无需配置；需要设置 `APP_ENV=production`、`BOOTSTRAP_ADMIN_*` 等环境变量时，把文件放到 `~/.config/beehive/env`，取消单元里 `EnvironmentFile=%h/.config/beehive/env` 的注释（不要写 `JWT_SECRET`）。不设置 `APP_ENV` 时原生二进制的默认值是 `development`（允许占位密钥与通配来源），只适合本机开发。
 - Quadlet `beehive.container`：固定读取 `%h/.config/beehive/env`，文件必须存在，但可以留空；JWT 密钥自动保存在 `beehive-data.volume` 的 `.jwt_secret`，不走环境变量。旧版 Podman（#17906 修复前）会把 `%h` 当相对路径并拼上单元目录，届时把该行改为绝对路径。
 
 镜像的 `ENV` 已把 `DATA_DIR`、`DATABASE_URL`、附件/备份/恢复/RAG 缓存/rclone 配置与 `TMPDIR` 指到 `/data` 下；`/data` 一个卷即可全量备份。
+
+## 单实例与数据目录
+
+BeeHive 以本地数据目录为粒度使用 `.beehive.lock` 独占锁：设置 `DATA_DIR` 时锁在 `DATA_DIR`，未设置时锁在 SQLite 数据库文件所在目录。同一数据目录只允许一个 beehive 进程，第二个进程会在启动时报错退出；进程退出或崩溃后操作系统自动释放锁，运行期间不要删除锁文件。
+
+多个容器各自挂载独立的数据卷时互不影响，可以各跑一个 BeeHive；两个容器共用同一数据卷（指向同一数据目录）时会被锁阻断。迁移前先停掉使用该数据目录的服务。
 
 ## 裸二进制（systemd --user）
 
@@ -42,7 +48,7 @@ systemctl --user enable --now beehive.service
 journalctl --user -u beehive.service -f
 ```
 
-`StateDirectory=beehive` 在 `$XDG_STATE_HOME/beehive` 创建并归属当前用户的目录（默认 `~/.local/state/beehive`），单元里对应的 `WorkingDirectory`、`DATA_DIR`、`ReadWritePaths` 都用 `%S/beehive`（`%S` 即 `$XDG_STATE_HOME`），自定义 `XDG_STATE_HOME` 时仍与 `StateDirectory` 一致。原生二进制的相对默认路径（`./beecount.db`、`./data/*`）按 `WorkingDirectory` 落在该目录；`DATA_DIR` 影响启动日志里的展示值，以及未提供 `BOOTSTRAP_ADMIN_*` 时自动生成的初始管理员凭证文件路径。`ProtectSystem=strict`、`ProtectHome=read-only`、`ReadWritePaths` 与 `PrivateTmp=true` 属于挂载命名空间硬化：**在支持非特权用户命名空间的系统上**，持久化写权限限制在 state 目录，另给私有可写的 `/tmp`；系统不支持时 systemd 会跳过这些挂载类加固，`NoNewPrivileges`、`RestrictSUIDSGID` 等仍生效，不能当作无条件强隔离。Web 产物可从 `%h/.local/share/beehive/web` 只读访问；目录不存在时服务照常启动，只提供 API。
+`StateDirectory=beehive` 在 `$XDG_STATE_HOME/beehive` 创建并归属当前用户的目录（默认 `~/.local/state/beehive`），单元里对应的 `WorkingDirectory`、`DATA_DIR`、`ReadWritePaths` 都用 `%S/beehive`（`%S` 即 `$XDG_STATE_HOME`），自定义 `XDG_STATE_HOME` 时仍与 `StateDirectory` 一致。原生二进制的相对默认路径（`./beecount.db`、`./data/*`）按 `WorkingDirectory` 落在该目录；`DATA_DIR` 影响启动日志里的展示值、未提供 `BOOTSTRAP_ADMIN_*` 时自动生成的初始管理员凭证文件路径，以及设置后的单实例锁位置（未设置时锁在 SQLite 数据库文件所在目录）。`ProtectSystem=strict`、`ProtectHome=read-only`、`ReadWritePaths` 与 `PrivateTmp=true` 属于挂载命名空间硬化：**在支持非特权用户命名空间的系统上**，持久化写权限限制在 state 目录，另给私有可写的 `/tmp`；系统不支持时 systemd 会跳过这些挂载类加固，`NoNewPrivileges`、`RestrictSUIDSGID` 等仍生效，不能当作无条件强隔离。Web 产物可从 `%h/.local/share/beehive/web` 只读访问；目录不存在时服务照常启动，只提供 API。
 
 ## Podman 无根（Quadlet）
 
