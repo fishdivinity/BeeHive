@@ -31,6 +31,22 @@
 
 镜像的 `ENV` 已把 `DATA_DIR`、`DATABASE_URL`、附件/备份/恢复/RAG 缓存/rclone 配置与 `TMPDIR` 指到 `/data` 下；`/data` 一个卷即可全量备份。
 
+## 原生压缩包（免安装）
+
+GitHub Release 附带五个原生包：Linux 与 macOS 的 amd64/arm64（`.tar.gz`），以及 Windows amd64（`.zip`）。解压后目录内有主程序、`web/`、启动脚本与许可文件；首次运行 `beehive.sh` 或 `beehive.cmd` 时在解压目录创建 `data/`。它不依赖 Node、Go 或 Docker，也不注册系统服务；需要常驻时按 systemd、launchd 或 Windows 任务计划程序自行配置。
+
+启动脚本显式设置以下默认值，外部同名环境变量优先：
+
+- `WEB_STATIC_DIR` → `<解压目录>/web`
+- `DATA_DIR` → `<解压目录>/data`
+- `DATABASE_URL` → `<DATA_DIR>/beecount.db`
+- `ATTACHMENT_STORAGE_DIR`、`BACKUP_STORAGE_DIR`、`BACKUP_STAGING_DIR`、`RESTORE_DIR`、`RAG_INDEX_CACHE_DIR`、`RCLONE_CONFIG_PATH`、`TMPDIR` → `DATA_DIR` 下对应的子目录或文件
+- `APP_ENV` → `production`
+
+`web/` 由 `Dockerfile` 的 `frontend-builder` 阶段产出，包含 `UPSTREAM-*` 许可与来源文件；同一 tag 的五个原生包共用同一份 Web 产物。镜像仍由 `Dockerfile` 自行构建 `/app/static`。
+
+与镜像的差异：原生包不包含 `rclone`、`beecount-cloud-migrate` 和镜像内 `/app/data` 的预置 RAG 文档索引。远端备份前需把 `rclone` 放入 PATH 或设置 `RCLONE_BINARY`；迁移旧库请使用标准镜像内的迁移工具。
+
 ## 单实例与数据目录
 
 BeeHive 以本地数据目录为粒度使用 `.beehive.lock` 独占锁：设置 `DATA_DIR` 时锁在 `DATA_DIR`，未设置时锁在 SQLite 数据库文件所在目录。同一数据目录只允许一个 beehive 进程，第二个进程会在启动时报错退出；进程退出或崩溃后操作系统自动释放锁，运行期间不要删除锁文件。

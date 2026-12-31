@@ -12,15 +12,18 @@ env:
   GHCR_IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
-  image:
+  test:
     runs-on: ubuntu-latest
+    outputs:
+      build_time: ${{ steps.meta.outputs.build_time }}
     steps:
-      # SHA-256 仓库需要 checkout v7（固定到 commit，升级由人工/Dependabot 改 SHA）。
+      # SHA-256 仓库需要 checkout v7（固定到 commit，升级由人工改 SHA）。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: 校验版本标签与版本文件
+        id: meta
         run: |
           tag="$GITHUB_REF_NAME"
           if ! printf '%s\n' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$'; then
@@ -32,6 +35,7 @@ jobs:
             echo "版本标签 $tag 与 internal/buildinfo/VERSION 的 $expected 不一致" >&2
             exit 1
           fi
+          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -39,10 +43,7 @@ jobs:
           go-version: '1.27.5'
           cache: true
 
-      - name: 规范化镜像名
-        run: echo "GHCR_IMAGE=$(printf '%s' "$GHCR_IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
-
-      # 更新日志对不上、或缺 releases/<tag>.md，都在推镜像之前失败。
+      # 正文缺文件或更新日志缺条目时，在构建与发布前失败。
       - name: 生成 Release 正文
         run: |
           go run ./cmd/changelog check
@@ -54,13 +55,143 @@ jobs:
 
       - name: 测试
         run: |
+          sh scripts/check-env.sh
           test -z "$(gofmt -l .)"
           go vet ./...
           go test -race -timeout 30m ./...
           go run ./cmd/contractgen gen -check \
             -spec internal/contract/spec/contract.json -out internal/contract
+          go run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
+
+      - name: 上传 Release 正文
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-latest
+    outputs:
+      web_sha256: ${{ steps.hash.outputs.web_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # 直接复用 Dockerfile 的 Web 构建阶段，版本与补丁只认 Dockerfile。
+      - name: 从 Dockerfile 构建 Web 产物
+        run: |
+          docker build --target frontend-builder --tag beehive-web-builder .
+          container_id="$(docker create beehive-web-builder)"
+          trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+          mkdir -p "$RUNNER_TEMP/web-static"
+          docker cp "$container_id:/out/static/." "$RUNNER_TEMP/web-static/"
+
+      - name: 检查 Web 产物
+        run: python3 scripts/qa/check_web_artifact.py --dir "$RUNNER_TEMP/web-static"
+
+      - name: 计算 Web 产物哈希
+        id: hash
+        run: |
+          hash="$(cd "$RUNNER_TEMP/web-static" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+          echo "web_sha256=$hash" >> "$GITHUB_OUTPUT"
+          echo "Web 静态产物 SHA-256：$hash" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传 Web 产物
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: web-static
+          path: ${{ runner.temp }}/web-static
+          if-no-files-found: error
+
+  native:
+    name: native-${{ matrix.target }}
+    needs: [test, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            runner: ubuntu-latest
+            python: python3
+            ext: tar.gz
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            python: python3
+            ext: tar.gz
+          - target: windows-amd64
+            runner: windows-latest
+            python: python
+            ext: zip
+          - target: macos-amd64
+            runner: macos-15-intel
+            python: python3
+            ext: tar.gz
+          - target: macos-arm64
+            runner: macos-15
+            python: python3
+            ext: tar.gz
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ github.ref_name }}
+      COMMIT: ${{ github.sha }}
+      BUILD_TIME: ${{ needs.test.outputs.build_time }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+
+      - name: 下载 Web 产物
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: web-static
+          path: ${{ runner.temp }}/web-static
+
+      - name: 构建原生包
+        shell: bash
+        run: |
+          "${{ matrix.python }}" scripts/release/build_native.py \
+            --target "${{ matrix.target }}" \
+            --version "$VERSION" \
+            --commit "$COMMIT" \
+            --build-time "$BUILD_TIME" \
+            --web-dir "$RUNNER_TEMP/web-static" \
+            --out-dir "$RUNNER_TEMP/dist"
+
+      - name: 冒烟验证原生包
+        shell: bash
+        run: |
+          "${{ matrix.python }}" scripts/release/smoke_native.py \
+            --archive "$RUNNER_TEMP/dist/beehive-$VERSION-${{ matrix.target }}.${{ matrix.ext }}" \
+            --target "${{ matrix.target }}" \
+            --version "$VERSION" \
+            --commit "$COMMIT" \
+            --build-time "$BUILD_TIME"
+
+      - name: 上传原生包
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist/beehive-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.ext }}
+          if-no-files-found: error
+
+  image:
+    needs: [test, native]
+    runs-on: ubuntu-latest
+    outputs:
+      dockerhub_image: ${{ steps.login.outputs.dockerhub_image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: 规范化镜像名
+        run: echo "GHCR_IMAGE=$(printf '%s' "$GHCR_IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
 
       - name: 登录镜像仓库
+        id: login
         env:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -68,15 +199,17 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          dockerhub_image=""
           if [ -n "$DOCKERHUB_USERNAME" ] || [ -n "$DOCKERHUB_TOKEN" ]; then
             if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
               echo "DOCKERHUB_USERNAME 与 DOCKERHUB_TOKEN 必须同时配置" >&2
               exit 1
             fi
             echo "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
-            printf 'DOCKERHUB_IMAGE=docker.io/%s/beehive\n' \
-              "$(printf '%s' "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+            dockerhub_image="docker.io/$(printf '%s' "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')/beehive"
+            echo "DOCKERHUB_IMAGE=$dockerhub_image" >> "$GITHUB_ENV"
           fi
+          echo "dockerhub_image=$dockerhub_image" >> "$GITHUB_OUTPUT"
 
       - name: 版本 tag 不可覆盖
         run: |
@@ -88,6 +221,8 @@ jobs:
           fi
 
       - name: 构建与推送
+        env:
+          BUILD_TIME: ${{ needs.test.outputs.build_time }}
         run: |
           tag="${GITHUB_REF_NAME}"
           case "$tag" in
@@ -102,42 +237,87 @@ jobs:
           docker buildx build --push --platform linux/amd64,linux/arm64 \
             --build-arg VERSION="$tag" \
             --build-arg COMMIT="${GITHUB_SHA::7}" \
-            --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg BUILD_TIME="$BUILD_TIME" \
             "${tags[@]}" .
 
-      # 正文 = releases/<tag>.md（相对链接已展开）+ 镜像与升级尾巴。
-      - name: 建 Release
+  publish:
+    needs: [test, web, native, image]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载 Release 正文
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}
+
+      - name: 下载原生包
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+
+      - name: 生成校验和
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          tag="$GITHUB_REF_NAME"
+          expected=(
+            "beehive-$tag-linux-amd64.tar.gz"
+            "beehive-$tag-linux-arm64.tar.gz"
+            "beehive-$tag-windows-amd64.zip"
+            "beehive-$tag-macos-amd64.tar.gz"
+            "beehive-$tag-macos-arm64.tar.gz"
+          )
+          for name in "${expected[@]}"; do
+            if [ ! -f "$name" ]; then
+              echo "缺少原生包：$name" >&2
+              exit 1
+            fi
+          done
+          sha256sum beehive-*.tar.gz beehive-*.zip > checksums.txt
+          cat checksums.txt
+
+      # 正文 = releases/<tag>.md（相对链接已展开）+ 镜像、原生包与升级尾巴。
+      - name: 发布 Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DOCKERHUB_IMAGE: ${{ needs.image.outputs.dockerhub_image }}
+          WEB_SHA256: ${{ needs.web.outputs.web_sha256 }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          if [ -z "$WEB_SHA256" ]; then
+            echo "缺少 Web 静态产物哈希" >&2
+            exit 1
+          fi
           case "$tag" in
-            *-alpha.*) rolling="alpha" ;;
-            *)         rolling="latest" ;;
+            *-alpha.*) rolling="alpha"; extra="--prerelease" ;;
+            *)         rolling="latest"; extra="" ;;
           esac
-          case "$tag" in
-            *-alpha.*) extra="--prerelease" ;;
-            *)         extra="" ;;
-          esac
+          ghcr_image="$(printf '%s' "$GHCR_IMAGE" | tr '[:upper:]' '[:lower:]')"
+          dockerhub_image=""
+          if [ -n "${DOCKERHUB_IMAGE:-}" ]; then
+            dockerhub_image="$DOCKERHUB_IMAGE"
+          fi
           {
             cat "$RUNNER_TEMP/release-notes.md"
-            printf '\n---\n\n**镜像**：`%s:%s`' "$GHCR_IMAGE" "$tag"
-            if [ -n "${DOCKERHUB_IMAGE:-}" ]; then
-              printf '、`%s:%s`' "$DOCKERHUB_IMAGE" "$tag"
+            printf '\n\n---\n\n**镜像**：`%s:%s`' "$ghcr_image" "$tag"
+            if [ -n "$dockerhub_image" ]; then
+              printf '、`%s:%s`' "$dockerhub_image" "$tag"
             fi
-            printf '（滚动 tag：`%s:' "$GHCR_IMAGE"
-            case "$tag" in
-              *-alpha.*) printf 'alpha`' ;;
-              *)         printf 'latest`' ;;
-            esac
-            if [ -n "${DOCKERHUB_IMAGE:-}" ]; then
-              printf '、`%s:%s`' "$DOCKERHUB_IMAGE" "${rolling}"
+            printf '（滚动 tag：`%s:%s`' "$ghcr_image" "$rolling"
+            if [ -n "$dockerhub_image" ]; then
+              printf '、`%s:%s`' "$dockerhub_image" "$rolling"
             fi
             printf '）'
-            printf '\n\n**升级**：`docker compose pull && docker compose up -d`。数据目录不用动，除非上面「升级须知」另有交代。\n'
-          } > release-notes.md
+            printf '\n\n**原生包**：附件中的 `beehive-%s-<平台>-<架构>.tar.gz` / `.zip`；解压后运行 `./beehive.sh`（Windows 为 `beehive.cmd`），无需另装 Web 或 Node。数据保存在解压目录的 `data/`。\n' "$tag"
+            printf '\n**Web 静态产物**：全部原生包共用同一份产物，SHA-256 为 `%s`。\n' "$WEB_SHA256"
+            printf '\n**校验和**：`checksums.txt`。\n'
+            printf '\n**升级**：Docker 使用 `docker compose pull && docker compose up -d`；原生包替换程序与 `web/`、保留 `data/`。数据目录不用动，除非上面「升级须知」另有交代。\n'
+          } > "$RUNNER_TEMP/release-notes-final.md"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$tag" --notes-file release-notes.md $extra
+            gh release edit "$tag" --title "$tag" --notes-file "$RUNNER_TEMP/release-notes-final.md" $extra
+            gh release upload "$tag" "$RUNNER_TEMP"/dist/* --clobber
           else
-            gh release create "$tag" --title "$tag" --notes-file release-notes.md --verify-tag $extra
+            gh release create "$tag" --title "$tag" --notes-file "$RUNNER_TEMP/release-notes-final.md" --verify-tag $extra "$RUNNER_TEMP"/dist/*
           fi

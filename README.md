@@ -106,7 +106,7 @@ podman run -d --userns=keep-id:uid=65532,gid=65532 -v ./data:/data:Z -p 8080:808
 
 同一个数据目录只允许一个 BeeHive 进程：程序持有 `.beehive.lock` 独占锁（设置 `DATA_DIR` 时锁在 `DATA_DIR`，未设置时锁在 SQLite 数据库文件所在目录）。第二个进程使用同一数据目录时会在启动阶段报错退出；进程退出或崩溃后操作系统自动释放锁，运行期间不要删除锁文件。多个容器各自挂载独立的数据卷时互不影响，可以各跑一个；共用同一数据卷会被阻断。迁移前先停掉使用该数据目录的服务。
 
-Docker 镜像已内置上游 Web 控制台静态产物（AGPL-3.0-only，构建时按固定上游 commit 生成，含 `UPSTREAM-*` 许可/来源与源码入口页脚），无需再准备或挂载 `web/dist`；仍可通过 `WEB_STATIC_DIR` 指向自备前端覆盖。裸二进制部署仍需自备含 `index.html` 的 Web 静态目录（见 `deploy/README.md`）。
+Docker 镜像和 GitHub Release 的免安装压缩包都已内置上游 Web 控制台静态产物（AGPL-3.0-only，构建时按固定上游 commit 生成，含 `UPSTREAM-*` 许可/来源与源码入口页脚），无需再准备或挂载 `web/dist`；仍可通过 `WEB_STATIC_DIR` 指向自备前端覆盖。自行 `make build` 得到的裸二进制仍需自备含 `index.html` 的 Web 静态目录（见 `deploy/README.md`）。
 
 使用宿主目录时，该目录必须能让容器内的 UID 65532 写入。Docker（rootful）需要把宿主机目录授权给 **UID 65532**。默认的 rootless 用户命名空间下，容器内 UID 65532 映射到宿主的 subordinate UID（通常不是 65532），普通用户无法仅靠 `chown 65532` 解决：可以使用挂载选项 `:U` 让 Podman 改写属主，或按实际映射关系授权。上面的 Podman 示例已经用 `keep-id:uid=65532,gid=65532` 映回当前用户，不需要再改属主。权限不足时会在建库或写文件时失败。附件目录如果跨设备挂载，会退化为复制，功能不受影响。
 
@@ -114,11 +114,39 @@ Docker 镜像已内置上游 Web 控制台静态产物（AGPL-3.0-only，构建�
 
 systemd 用户单元样例在 `deploy/beehive.service`：用 `systemctl --user` 管理，`StateDirectory` 创建目录，`WorkingDirectory` 让默认的相对路径落在该目录内。
 
+### 原生压缩包（免安装）
+
+每个版本在 [GitHub Releases](https://github.com/fishdivinity/BeeHive/releases) 提供 Windows、Linux、macOS 的免安装压缩包，不需要 Docker、Node 或 Go：
+
+- Linux：`beehive-<版本>-linux-amd64.tar.gz`、`beehive-<版本>-linux-arm64.tar.gz`
+- macOS：`beehive-<版本>-macos-amd64.tar.gz`、`beehive-<版本>-macos-arm64.tar.gz`
+- Windows：`beehive-<版本>-windows-amd64.zip`
+
+压缩包内有 `beehive`（Windows 为 `beehive.exe`）、同一版本的 Web 静态产物、启动脚本、README 与许可文件；Release 还提供 `checksums.txt`。Linux/macOS 解压后运行：
+
+```bash
+tar -xzf beehive-1.0.0-linux-amd64.tar.gz
+cd beehive-1.0.0-linux-amd64
+./beehive.sh
+```
+
+Windows PowerShell：
+
+```powershell
+Expand-Archive .\beehive-1.0.0-windows-amd64.zip
+cd .\beehive-1.0.0-windows-amd64
+.\beehive.cmd
+```
+
+然后打开 `http://127.0.0.1:8080`。启动脚本自动使用包内 `web/`，并把数据库、附件、备份、恢复、RAG 缓存与 rclone 配置放在包内 `data/`；这些默认值可用环境变量覆盖。首次启动的初始管理员凭据会显示在终端并写入 `data/.initial_admin_password`。默认监听 `:8080`（所有网卡），只在本机使用可加 `--listen 127.0.0.1:8080`。
+
+压缩包不捆绑 `rclone` 和从 BeeCount Cloud 迁库用的 `beecount-cloud-migrate`；远端备份前需自备 `rclone`，迁移旧库请使用标准镜像。macOS 包尚未签名和公证，Windows 可执行文件未签名，首次运行可能出现系统安全提示。
+
 ## 配置
 
 配置来自环境变量，也可以写在 `.env` 和 `.env.local` 中（后者覆盖前者）。完整键表由 `internal/contract/spec/contract.json` 的 `config_keys` 生成，配置项以那里为准；下面只列运维常改的几项。
 
-原生二进制的默认相对路径（`./beecount.db`、`./data/*`）按进程 cwd 解析。要把它们集中到一个可写目录，可以设置 `WorkingDirectory`（见 `deploy/beehive.service`），或逐个设置对应的路径变量。镜像已经把数据库、附件、备份、恢复、RAG 缓存和 rclone 配置显式设为 `/data` 下的绝对路径。
+自行运行的原生二进制默认使用相对路径（`./beecount.db`、`./data/*`），按进程 cwd 解析。要把它们集中到一个可写目录，可以设置 `WorkingDirectory`（见 `deploy/beehive.service`），或逐个设置对应的路径变量。镜像已经把数据库、附件、备份、恢复、RAG 缓存和 rclone 配置显式设为 `/data` 下的绝对路径；GitHub Release 的压缩包由启动脚本把它们设到解压目录的 `data/` 下。
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
