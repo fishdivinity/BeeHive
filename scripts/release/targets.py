@@ -20,6 +20,7 @@ TARGETS = {
         "goarch": "amd64",
         "extension": "zip",
         "launcher": "beehive.cmd",
+        "extra_launchers": ("beehive.ps1",),
     },
     "macos-amd64": {
         "goos": "darwin",

@@ -122,7 +122,7 @@ systemd 用户单元样例在 `deploy/beehive.service`：用 `systemctl --user` 
 - macOS：`beehive-<版本>-macos-amd64.tar.gz`、`beehive-<版本>-macos-arm64.tar.gz`
 - Windows：`beehive-<版本>-windows-amd64.zip`
 
-压缩包内有 `beehive`（Windows 为 `beehive.exe`）、同一版本的 Web 静态产物、启动脚本、README 与许可文件；Release 还提供 `checksums.txt`。Linux/macOS 解压后运行：
+压缩包内有 `beehive`（Windows 为 `beehive.exe`）、同一版本的 Web 静态产物、启动脚本（Windows 入口为 `beehive.cmd`，配套 `beehive.ps1`）、README 与许可文件；Release 还提供 `checksums.txt`。Linux/macOS 解压后运行：
 
 ```bash
 tar -xzf beehive-1.0.0-linux-amd64.tar.gz
@@ -138,9 +138,15 @@ cd .\beehive-1.0.0-windows-amd64
 .\beehive.cmd
 ```
 
-然后打开 `http://127.0.0.1:8080`。启动脚本自动使用包内 `web/`，并把数据库、附件、备份、恢复、RAG 缓存与 rclone 配置放在包内 `data/`；这些默认值可用环境变量覆盖。首次启动的初始管理员凭据会显示在终端并写入 `data/.initial_admin_password`。默认监听 `:8080`（所有网卡），只在本机使用可加 `--listen 127.0.0.1:8080`。
+无参数且处于交互终端时，启动脚本会先显示启动菜单：
 
-压缩包不捆绑 `rclone` 和从 BeeCount Cloud 迁库用的 `beecount-cloud-migrate`；远端备份前需自备 `rclone`，迁移旧库请使用标准镜像。macOS 包尚未签名和公证，Windows 可执行文件未签名，首次运行可能出现系统安全提示。
+- 默认所有网卡 `:8080`（本机访问 `http://127.0.0.1:8080`）；也可选择仅本机 `127.0.0.1`、更换端口或退出。
+- 8080 被占用时显示提示和下一个空闲端口建议，回车使用建议或输入其他端口；端口范围 `1024-65535`，格式不对或仍被占用会继续提示。
+- 服务就绪后自动打开浏览器，并在 `data/.initial_admin_password` 存在时再显示一次初始管理员凭据。终端保持前台并输出日志，按 Ctrl+C 停止。
+
+带参数时直接传给主程序，不显示菜单，例如 `./beehive.sh --listen 127.0.0.1:8081`；非交互终端（CI、计划任务）也保持直通。启动脚本自动使用包内 `web/`，并把数据库、附件、备份、恢复、RAG 缓存与 rclone 配置放在包内 `data/`；这些默认值可用环境变量覆盖。首次启动的初始管理员凭据会显示在终端并写入 `data/.initial_admin_password`。
+
+压缩包不捆绑 `rclone` 和从 BeeCount Cloud 迁库用的 `beecount-cloud-migrate`；远端备份前需自备 `rclone`，迁移旧库请使用标准镜像。macOS 包尚未签名和公证，Windows 可执行文件未签名，首次运行可能出现系统安全提示。从浏览器或聊天工具取得的 zip 可能被 Windows 标记为来自 Internet（Mark of the Web）；可在解压前于 zip 属性中勾选“解除锁定”，或解压后对目录运行 `Get-ChildItem -Recurse -File | Unblock-File`。这类来源标记由传递方式决定，不是压缩包缺字段，代码签名也不会移除它。
 
 ## 配置
 

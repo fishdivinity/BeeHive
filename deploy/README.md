@@ -33,7 +33,9 @@
 
 ## 原生压缩包（免安装）
 
-GitHub Release 附带五个原生包：Linux 与 macOS 的 amd64/arm64（`.tar.gz`），以及 Windows amd64（`.zip`）。解压后目录内有主程序、`web/`、启动脚本与许可文件；首次运行 `beehive.sh` 或 `beehive.cmd` 时在解压目录创建 `data/`。它不依赖 Node、Go 或 Docker，也不注册系统服务；需要常驻时按 systemd、launchd 或 Windows 任务计划程序自行配置。
+GitHub Release 附带五个原生包：Linux 与 macOS 的 amd64/arm64（`.tar.gz`），以及 Windows amd64（`.zip`）。解压后目录内有主程序、`web/`、启动脚本（Windows 入口为 `beehive.cmd`，配套 `beehive.ps1`）与许可文件；首次运行 `beehive.sh` 或 `beehive.cmd` 时在解压目录创建 `data/`。它不依赖 Node、Go 或 Docker，也不注册系统服务；需要常驻时按 systemd、launchd 或 Windows 任务计划程序自行配置。
+
+无参数且处于交互终端时，启动器会检查端口并显示启动菜单；菜单内容、端口重试、自动打开浏览器与初始凭据显示见根 [`README.md`](../README.md) 的「原生压缩包（免安装）」。带参数或非交互环境直接运行主程序，不显示菜单。Windows 交互逻辑在 `beehive.ps1`，macOS/Linux 在 `beehive.sh`。
 
 启动脚本显式设置以下默认值，外部同名环境变量优先：
 

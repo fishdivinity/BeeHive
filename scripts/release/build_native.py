@@ -38,6 +38,11 @@ def check_web_dir(web_dir: Path) -> None:
         require(False, f"Web 产物包含不应发布的 source map：{map_file}")
 
 
+def target_launchers(target: str) -> tuple[str, ...]:
+    info = TARGETS[target]
+    return (info["launcher"], *info.get("extra_launchers", ()))
+
+
 def build_binary(repo_root: Path, top: Path, target: str, version: str, commit: str, build_time: str) -> None:
     target_info = TARGETS[target]
     binary_name = "beehive.exe" if target_info["goos"] == "windows" else "beehive"
@@ -164,8 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     for name in TOP_LEVEL_DOCUMENTS:
         require((repo_root / name).is_file(), f"缺少文件：{repo_root / name}")
 
-    template = repo_root / "scripts/release/templates" / TARGETS[args.target]["launcher"]
-    require(template.is_file(), f"缺少启动脚本模板：{template}")
+    for name in target_launchers(args.target):
+        template = repo_root / "scripts/release/templates" / name
+        require(template.is_file(), f"缺少启动脚本模板：{template}")
 
     root_name = f"beehive-{version}-{args.target}"
     archive_name = f"{root_name}.{TARGETS[args.target]['extension']}"
@@ -182,7 +188,12 @@ def main(argv: list[str] | None = None) -> int:
         shutil.copytree(web_dir, top / "web", copy_function=shutil.copy2)
         for name in TOP_LEVEL_DOCUMENTS:
             shutil.copy2(repo_root / name, top / name)
-        write_launcher(template, top / TARGETS[args.target]["launcher"], TARGETS[args.target]["goos"] == "windows")
+        for name in target_launchers(args.target):
+            template = repo_root / "scripts/release/templates" / name
+            if name.endswith(".ps1"):
+                shutil.copyfile(template, top / name)
+            else:
+                write_launcher(template, top / name, TARGETS[args.target]["goos"] == "windows")
 
         if archive_name.endswith(".zip"):
             write_zip(archive, top)

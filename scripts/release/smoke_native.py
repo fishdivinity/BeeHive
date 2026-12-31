@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """解压并冒烟验证一个原生发布包。
 
-检查归档布局、启动脚本、构建信息、首次启动的数据目录、/healthz，以及首页
-与首页引用的本地脚本资源。验证只在隔离的临时目录进行，不改源码目录。
+检查归档布局、启动脚本、构建信息、交互菜单、首次启动的数据目录、/healthz，
+以及首页与首页引用的本地脚本资源。验证只在隔离的临时目录进行，不改源码目录。
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def read_version(root: Path, version: str, commit: str, build_time: str, target:
 
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("0.0.0.0", 0))
         return int(listener.getsockname()[1])
 
 
@@ -116,6 +116,89 @@ def check_web_page(base: str) -> None:
     with OPENER.open(asset_url, timeout=15) as response:
         check(response.status == 200, f"脚本资源状态码不是 200：{response.status}")
         check(len(response.read()) > 0, "脚本资源为空")
+
+
+def interactive_menu_smoke(root: Path) -> None:
+    env = os.environ.copy()
+    env["BEEHIVE_LAUNCHER_FORCE_INTERACTIVE"] = "1"
+    env["BEEHIVE_NO_BROWSER"] = "1"
+
+    def run_menu(answers: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            launcher_command(root),
+            cwd=root,
+            input=answers,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            env=env,
+        )
+
+    completed = run_menu("4\n")
+    check(completed.returncode == 0, f"交互菜单退出失败：{completed.returncode} {completed.stderr.strip()}")
+    combined = completed.stdout + completed.stderr
+    check("请选择" in combined, f"没有显示交互菜单：{combined[:300]!r}")
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
+        blocker.bind(("0.0.0.0", 0))
+        blocker.listen(1)
+        occupied = int(blocker.getsockname()[1])
+        completed = run_menu(f"3\n{occupied}\nq\n")
+    check(completed.returncode == 0, f"交互端口选择退出失败：{completed.returncode} {completed.stderr.strip()}")
+    combined = completed.stdout + completed.stderr
+    check("已被占用" in combined, f"端口占用没有被提示：{combined[-500:]!r}")
+
+
+def interactive_start_smoke(root: Path, server_binary: Path) -> None:
+    env = os.environ.copy()
+    env["BEEHIVE_LAUNCHER_FORCE_INTERACTIVE"] = "1"
+    env["BEEHIVE_NO_BROWSER"] = "1"
+    interactive_data = root.parent / "interactive-data"
+    shutil.rmtree(interactive_data, ignore_errors=True)
+    env["DATA_DIR"] = str(interactive_data)
+    port = free_port()
+    log_path = root.parent / "interactive-server.log"
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        with log_path.open("wb") as log_file:
+            popen_options: dict[str, object] = {}
+            if os.name != "nt":
+                popen_options["start_new_session"] = True
+            process = subprocess.Popen(
+                launcher_command(root),
+                cwd=root,
+                stdin=subprocess.PIPE,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                env=env,
+                **popen_options,
+            )
+        check(process.stdin is not None, "无法向交互启动器写入输入")
+        process.stdin.write(f"3\n{port}\n1\n".encode("ascii"))
+        process.stdin.flush()
+        base = f"http://127.0.0.1:{port}"
+        wait_for_health(base, process, timeout=45)
+        check_web_page(base)
+        credential_file = interactive_data / ".initial_admin_password"
+        check(credential_file.is_file(), "交互启动后没有生成初始管理员凭据文件")
+        deadline = time.monotonic() + 10
+        text = ""
+        while time.monotonic() < deadline:
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            if "BeeHive 已启动" in text and "初始管理员凭据" in text:
+                break
+            time.sleep(0.2)
+        check("BeeHive 已启动" in text, "交互启动没有打印启动完成提示")
+        check("初始管理员凭据" in text, "交互启动没有显示初始管理员凭据")
+    finally:
+        if process is not None and process.stdin is not None:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+        stop_process(process, server_binary)
 
 
 def stop_windows_image(binary_path: Path) -> None:
@@ -167,6 +250,11 @@ def stop_process(process: subprocess.Popen[bytes] | None, binary_path: Path | No
                 process.wait(timeout=10)
     if os.name == "nt" and binary_path is not None:
         stop_windows_image(binary_path)
+        if process is not None:
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
         time.sleep(0.3)
 
 
@@ -227,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
             root = entries[0]
             binary_name = "beehive.exe" if target_info["goos"] == "windows" else "beehive"
             server_binary = root / binary_name
-            for name in (*TOP_LEVEL_DOCUMENTS, binary_name, target_info["launcher"]):
+            launchers = (target_info["launcher"], *target_info.get("extra_launchers", ()))
+            for name in (*TOP_LEVEL_DOCUMENTS, binary_name, *launchers):
                 check((root / name).is_file(), f"归档缺少 {name}")
             for name in WEB_REQUIRED_FILES:
                 check((root / "web" / name).is_file(), f"归档的 Web 缺少 {name}")
@@ -261,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
             check_web_page(base)
             for relative in ("data/.jwt_secret", "data/beecount.db", "data/.beehive.lock"):
                 check((root / relative).is_file(), f"启动后缺少 {relative}")
+            interactive_menu_smoke(root)
+            interactive_start_smoke(root, server_binary)
         except Exception as exc:
             error = exc
         finally:

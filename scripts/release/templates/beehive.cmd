@@ -19,5 +19,13 @@ if not defined APP_ENV set "APP_ENV=production"
 if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
 if not exist "%DATA_DIR%\tmp" mkdir "%DATA_DIR%\tmp"
 cd /d "%BEEHIVE_ROOT%"
+
+if not "%~1"=="" goto direct
+where powershell.exe >nul 2>&1
+if errorlevel 1 goto direct
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0beehive.ps1"
+exit /b %ERRORLEVEL%
+
+:direct
 "%BEEHIVE_ROOT%\beehive.exe" %*
 exit /b %ERRORLEVEL%
