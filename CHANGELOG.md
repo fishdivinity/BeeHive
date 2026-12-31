@@ -34,6 +34,7 @@
 
 - 从 BeeCount Cloud 升级需要维护窗：停止旧服务与全部写者后，执行一次性离线迁移并校验（命令见 `beecount-cloud-migrate --help`）；源库与源资产只读保留作回滚锚点。升级前请备份源库与资产。
 - 迁移只接受已在官方 BeeCount Cloud **1.13.1** 上升级到 Alembic `0031_github_community` 的源库；更早版本不提供向下兼容，不能直接迁移，请先在官方 Cloud 升级到 1.13.1 并停服。
+- 迁移源仅支持 SQLite：PostgreSQL 连接串、数据目录或备份会被识别并拒绝。不要直接把 `DATABASE_URL` 改为 SQLite（不会搬运数据）；单用户自用可通过 BeeCount App 的移动端同步替代（多用户、共享账本或仅存于旧服务器的数据不适用），详见迁移指南。
 - 写入开启后回滚优先使用 `--reverse-export --verify` 生成 Python 版 schema 启动旧镜像；需阅读并接受损失报告（`change_log.created_at` 等无法无损还原）。不接受损失时只能恢复切换前备份，将丢失切换后的写入。
 - schema 没有降级迁移；旧 Go 二进制会拒绝打开较新版本的数据库，换回旧 Go 镜像前须恢复升级前备份。
 - Docker 镜像在构建时从上游固定 commit 生成并内置 Web 控制台静态产物（AGPL-3.0-only，含 `UPSTREAM-*` 许可/来源与页脚源码入口）；裸二进制部署仍需自备含 `index.html` 的目录并通过 `WEB_STATIC_DIR` 指定；面向网络提供时页面需带可访问的源码入口（AGPL §13）。

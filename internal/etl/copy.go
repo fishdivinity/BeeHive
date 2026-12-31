@@ -400,6 +400,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if opts.From == "" || opts.To == "" {
 		return setErr(errors.New("--from 与 --to 必填"))
 	}
+	if err := rejectPostgreSQLSource(opts.From); err != nil {
+		return setErr(err)
+	}
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 2000
 	}

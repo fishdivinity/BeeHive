@@ -24,7 +24,7 @@ function Show-Usage {
         '源和目标各自必须且只能指定一个：命名卷（*Volume）或宿主目录（*Dir）。',
         '  -Image 默认 beehive:latest。',
         '目标卷不存在时自动创建；已存在的目标卷或目标目录只允许为空或仅含 tmp，否则拒绝。',
-        '目标目录必须已存在；源卷或源目录必须存在并包含 beecount.db。',
+        '目标目录必须已存在；源卷或源目录必须存在并包含 beecount.db（PostgreSQL 源不支持直接迁移，见迁移指南）。',
         '运行前请先停止旧 BeeCount Cloud 服务；本脚本不会停止或启动任何容器。'
     )
     Write-Info ($lines -join "`n")
@@ -95,7 +95,7 @@ if ($hasSourceDir) {
     $resolvedSourceDir = (Resolve-Path -LiteralPath $SourceDir).ProviderPath
     $sourceDb = Join-Path $resolvedSourceDir 'beecount.db'
     if (-not (Test-Path -LiteralPath $sourceDb -PathType Leaf)) {
-        Fail ("源目录中没有 beecount.db：" + $SourceDir)
+        Fail ("源目录中没有 beecount.db：" + $SourceDir + "。请检查是否指向旧 BeeCount Cloud 的 SQLite 数据根；若旧实例使用 PostgreSQL，当前版本不支持直接迁移，请不要把 DATABASE_URL 改为 SQLite（不会搬运数据）。单用户自用可参考 deploy/beecount-cloud-migrate.md 的移动端同步说明。")
     }
     $sourceMount = 'type=bind,source=' + $resolvedSourceDir + ',target=/source,readonly'
 }
@@ -113,7 +113,7 @@ $probe = 'test -f /source/beecount.db || exit 3; test -r /source/beecount.db || 
 & docker run --rm --network none --mount $sourceMount --entrypoint /bin/sh $Image -c $probe
 $probeExit = $LASTEXITCODE
 if ($probeExit -eq 3) {
-    Fail '源数据中没有 beecount.db。请检查源卷或源目录是否指向旧 BeeCount Cloud 的数据根。'
+    Fail '源数据中没有 beecount.db。请检查源卷或源目录是否指向旧 BeeCount Cloud 的 SQLite 数据根；若旧实例使用 PostgreSQL，当前版本不支持直接迁移，请不要把 DATABASE_URL 改为 SQLite（不会搬运数据）。单用户自用可参考 deploy/beecount-cloud-migrate.md 的移动端同步说明。'
 }
 elseif ($probeExit -eq 4) {
     Fail '源库 /source/beecount.db 对容器用户不可读，请检查源文件权限。'

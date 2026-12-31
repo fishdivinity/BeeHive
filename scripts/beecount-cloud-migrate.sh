@@ -12,7 +12,7 @@ usage() {
     '源和目标各自必须且只能指定一个：命名卷（--*-volume）或宿主目录（--*-dir）。' \
     '  --image 默认 beehive:latest。' \
     '目标卷不存在时自动创建；已存在的目标卷或目标目录只允许为空或仅含 tmp，否则拒绝。' \
-    '目标目录必须已存在；源卷或源目录必须存在并包含 beecount.db。' \
+    '目标目录必须已存在；源卷或源目录必须存在并包含 beecount.db（PostgreSQL 源不支持直接迁移，见迁移指南）。' \
     '运行前请先停止旧 BeeCount Cloud 服务；本脚本不会停止或启动任何容器。'
 }
 
@@ -114,7 +114,7 @@ if [ -n "$source_dir" ]; then
     /*) ;;
     *) source_dir="$(pwd)/$source_dir" ;;
   esac
-  [ -f "$source_dir/beecount.db" ] || die "源目录中没有 beecount.db：$source_dir"
+  [ -f "$source_dir/beecount.db" ] || die "源目录中没有 beecount.db：$source_dir。请检查是否指向旧 BeeCount Cloud 的 SQLite 数据根；若旧实例使用 PostgreSQL，当前版本不支持直接迁移，请不要把 DATABASE_URL 改为 SQLite（不会搬运数据）。单用户自用可参考 deploy/beecount-cloud-migrate.md 的移动端同步说明。"
   source_mount="type=bind,source=$source_dir,target=/source,readonly"
 else
   if ! docker volume inspect "$source_volume" >/dev/null 2>&1; then
@@ -131,7 +131,7 @@ if docker run --rm --network none --mount "$source_mount" --entrypoint /bin/sh "
 else
   probe_rc=$?
   case "$probe_rc" in
-    3) die "源数据中没有 beecount.db。请检查源卷或源目录是否指向旧 BeeCount Cloud 的数据根。" ;;
+    3) die "源数据中没有 beecount.db。请检查源卷或源目录是否指向旧 BeeCount Cloud 的 SQLite 数据根；若旧实例使用 PostgreSQL，当前版本不支持直接迁移，请不要把 DATABASE_URL 改为 SQLite（不会搬运数据）。单用户自用可参考 deploy/beecount-cloud-migrate.md 的移动端同步说明。" ;;
     4) die "源库 /source/beecount.db 对容器用户不可读，请检查源文件权限。" ;;
     *) die "无法检查源数据（docker 退出码 $probe_rc）。" ;;
   esac

@@ -1,5 +1,7 @@
 # 从 BeeCount Cloud 迁移
 
+> 迁移只支持 SQLite 源的 BeeCount Cloud 1.13.1（Alembic `0031_github_community`）。PostgreSQL 源的处理见下方「PostgreSQL 源」。
+
 标准 BeeHive 镜像同时包含：
 
 - `/usr/local/bin/beehive`：正常启动的服务，仍是镜像默认入口；
@@ -7,6 +9,14 @@
 - `/usr/local/libexec/beecount-cloud-migrate-container`：一次性迁移入口，负责准备目标资产并调用上面的工具。
 
 迁移是维护窗内的离线操作：**先人工停止旧 BeeCount Cloud 服务**，再把旧数据卷以只读方式交给迁移入口，把结果写进一个新的空 BeeHive 数据卷。入口不会停止、启动或重启任何容器；旧数据卷不会被修改，回滚时可以继续使用它。
+
+## PostgreSQL 源
+
+当前版本不支持直接迁移 PostgreSQL 源。旧实例使用 PostgreSQL 时，数据库位于 PostgreSQL 数据卷或外部 PostgreSQL 服务中，不在 `/data/beecount.db`；附件仍在 `/data/attachments` 等文件目录中。
+
+- 向 `beecount-cloud-migrate` 传入 PostgreSQL 连接串、PostgreSQL 数据目录或 `pg_dump` 备份时，工具会识别并拒绝；通过源卷/源目录封装脚本运行时，缺少 `beecount.db` 的报错也会提示 PostgreSQL 可能原因。
+- **不要直接把 `DATABASE_URL` 改为 SQLite**：BeeCount Cloud 不会把 PostgreSQL 中的数据搬运到 SQLite，只会对空的 SQLite 库建表。上游 BeeCount Cloud 也没有 PG → SQLite 的转换能力；请保留源 PostgreSQL 数据，等待后续版本支持直接迁移。
+- 仅当旧实例只有一个人使用、且手机端已完整保存全部账本与附件/小票时，可以考虑用 BeeCount App 的移动端同步替代数据库迁移：先备份旧数据库与附件，再在 BeeHive 新建账号，在 App 中把服务地址切到新的 BeeHive 并等待全量上传；核对新服务中的账本、交易和附件完整之前不要删除旧数据。该方式不是完整的服务器迁移：多用户、共享账本、仅存于旧服务器的数据，以及用户管理、MCP/访问令牌等服务器侧配置不适用。
 
 ## 准备
 

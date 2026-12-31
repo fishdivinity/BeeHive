@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup 0
 
-[ -f "$source_db" ] || die "源数据缺少 /source/beecount.db，请检查源卷挂载。"
+[ -f "$source_db" ] || die "源数据缺少 /source/beecount.db，请检查源卷挂载。若旧实例使用 PostgreSQL，当前版本不支持直接迁移，请不要把 DATABASE_URL 改为 SQLite（不会搬运数据）；单用户自用可参考迁移指南中的移动端同步说明。"
 [ -d /data ] || die "目标 /data 不是目录，请检查目标卷挂载。"
 
 # 目标必须是未被使用的新数据目录。命名卷首次挂载时镜像只会初始化出 tmp。

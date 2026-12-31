@@ -20,7 +20,7 @@ func main() {
 func run(args []string) int {
 	fs := flag.NewFlagSet("beecount-cloud-migrate", flag.ContinueOnError)
 	fs.Usage = func() {
-		_, _ = fmt.Fprintf(fs.Output(), "正向迁移只接受 BeeCount Cloud %s（Alembic %s）的 SQLite 源库；其他版本直接拒绝，不提供向下兼容或自动升级。\n",
+		_, _ = fmt.Fprintf(fs.Output(), "正向迁移只接受 BeeCount Cloud %s（Alembic %s）的 SQLite 源库；PostgreSQL 源与其他版本会明确拒绝，不提供向下兼容或自动升级。\n",
 			etl.BaselineCloudRelease, etl.ExpectedAlembicRevision)
 		fs.PrintDefaults()
 	}
