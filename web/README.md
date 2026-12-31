@@ -45,7 +45,7 @@ Go 侧 `internal/routers/spa.go` 使用显式 `staticContentTypes` 表（`.svg �
 
 | 文件 | 改动 |
 |---|---|
-| `apps/web/src/components/AgplSourceLink.tsx`（新增） | 页脚组件：同时链接 BeeHive 源码（`https://github.com/fishdivinity/BeeHive`）与上游固定 commit 的 `frontend/` 源码（`TNT-Likely/BeeCount-Cloud` `3576a9f…`），可见文字分别标注 BeeHive 源码与上游 Web 源码，根节点带 `data-beehive-agpl-source="true"` |
+| `apps/web/src/components/AgplSourceLink.tsx`（新增） | 页脚组件：同时链接 BeeHive 源码（`https://github.com/fishdivinity/BeeHive`）与上游固定 commit 的 `frontend/` 源码（`TNT-Likely/BeeCount-Cloud`，固定版本见 `Dockerfile` 的 `WEB_COMMIT` 与产物内 `UPSTREAM-REVISION.txt`），可见文字分别标注 BeeHive 源码与上游 Web 源码，根节点带 `data-beehive-agpl-source="true"` |
 | `apps/web/src/layout/AppLayout.tsx` | 在 `<main>` 后渲染页脚（移动端 `pb-24` 避开底部导航） |
 | `apps/web/src/pages/LoginPage.tsx` | 登录页改为纵向 flex，底部渲染同一页脚 |
 
