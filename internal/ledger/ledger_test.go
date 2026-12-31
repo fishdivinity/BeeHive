@@ -102,14 +102,6 @@ func TestGenerateInviteCodeAlphabetAndNormalize(t *testing.T) {
 	if got := FormatInviteCode("ABC"); got != "ABC" {
 		t.Fatalf("format short = %q", got)
 	}
-	svc := New(nil, Options{ShareOrigin: "https://example.test/"})
-	if got := svc.shareURL("ABC123"); got != "https://example.test/invite/ABC123" {
-		t.Fatalf("share url = %q", got)
-	}
-	svc = New(nil, Options{})
-	if got := svc.shareURL("ABC123"); got != "https://count.beejz.com/invite/ABC123" {
-		t.Fatalf("default share url = %q", got)
-	}
 }
 
 func TestCreateInviteCollisionRetriesAnd503(t *testing.T) {

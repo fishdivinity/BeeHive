@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -118,35 +117,9 @@ func (p Probes) WebConfig(c fiber.Ctx) error {
 // resource_documentation 指向上游的 MCP 文档——它描述的是协议而不是本实例配置。
 func (p Probes) OAuthProtectedResource(c fiber.Ctx) error {
 	return httpx.JSON(c, http.StatusOK, map[string]any{
-		"resource":                 externalBaseURL(c) + p.Config.APIPrefixOrDefault() + "/mcp",
+		"resource":                 publicOrigin(c) + p.Config.APIPrefixOrDefault() + "/mcp",
 		"authorization_servers":    []string{},
 		"bearer_methods_supported": []string{"header"},
 		"resource_documentation":   "https://github.com/TNT-Likely/BeeCount-Cloud/blob/main/docs/MCP.md",
 	})
-}
-
-// externalBaseURL 还原对外的基址。
-//
-// 优先取反代给的 X-Forwarded-*：容器里服务自己只监听回环 http，
-// 用请求自身会拼出 http://127.0.0.1:8080 这种客户端拿不到的地址。
-// 端口要进 URL，所以取 Host 而不是 Hostname——后者会把端口丢掉。
-func externalBaseURL(c fiber.Ctx) string {
-	scheme := firstForwarded(c.Get("X-Forwarded-Proto"))
-	if scheme == "" {
-		scheme = strings.ToLower(strings.SplitN(c.Protocol(), "/", 2)[0])
-	}
-	host := firstForwarded(c.Get("X-Forwarded-Host"))
-	if host == "" {
-		host = c.Host()
-	}
-	return scheme + "://" + host
-}
-
-// firstForwarded 取转发链里的第一个值：反代会把多级代理串成逗号分隔列表。
-func firstForwarded(value string) string {
-	if value == "" {
-		return ""
-	}
-	first, _, _ := strings.Cut(value, ",")
-	return strings.TrimSpace(first)
 }

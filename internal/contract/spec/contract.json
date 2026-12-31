@@ -1407,7 +1407,8 @@
     {
       "field": "invite_share_origin",
       "env": "INVITE_SHARE_ORIGIN",
-      "default": "https://count.beejz.com",
+      "default": "",
+      "note": "（空 → 按请求公开地址）",
       "gotype": "string"
     },
     {

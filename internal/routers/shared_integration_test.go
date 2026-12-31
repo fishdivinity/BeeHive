@@ -111,10 +111,9 @@ func newSharedTestEnv(t *testing.T, mutate func(*config.Config), opts ...func(*l
 		t.Fatalf("write service: %v", err)
 	}
 	ledgerOpts := ledger.Options{
-		Now:         nowFn,
-		ShareOrigin: cfg.InviteShareOrigin,
-		APIPrefix:   cfg.APIPrefixOrDefault(),
-		Metrics:     metrics,
+		Now:       nowFn,
+		APIPrefix: cfg.APIPrefixOrDefault(),
+		Metrics:   metrics,
 	}
 	for _, apply := range opts {
 		apply(&ledgerOpts)
@@ -561,7 +560,7 @@ func TestSharedInvitesLifecycleHTTPWSAndErrors(t *testing.T) {
 	}
 	if created1["target_role"] != "editor" || created1["created_at"] != httpx.FormatTime(t0) ||
 		created1["expires_at"] != httpx.FormatTime(t0.Add(24*time.Hour)) ||
-		created1["share_url"] != "https://count.beejz.com/invite/"+code1 {
+		created1["share_url"] != "http://example.com/invite/"+code1 {
 		t.Fatalf("created invite fields = %v", created1)
 	}
 	if !strings.HasSuffix(created1["expires_at"].(string), "+00:00") {
@@ -595,7 +594,7 @@ func TestSharedInvitesLifecycleHTTPWSAndErrors(t *testing.T) {
 		t.Fatalf("invite list order = %v", items)
 	}
 	sharedWantKeys(t, items[0], "code", "formatted_code", "target_role", "expires_at", "created_at", "invited_by_user_id", "share_url")
-	if items[0]["invited_by_user_id"] != ownerID || items[0]["share_url"] != "https://count.beejz.com/invite/"+code3 {
+	if items[0]["invited_by_user_id"] != ownerID || items[0]["share_url"] != "http://example.com/invite/"+code3 {
 		t.Fatalf("invite list item = %v", items[0])
 	}
 	status, body, raw = env.send(editorToken, http.MethodGet, base+"/invites", nil)

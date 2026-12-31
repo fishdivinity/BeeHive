@@ -13,6 +13,8 @@
 
 `Caddyfile` 读取 `ACME_EMAIL`（必填，未设置时 `email` 无参数、Caddyfile 解析失败）与 `BEEHIVE_HOST`（默认 `beehive.example.com`）。启动或校验时显式传入两者，例如 `ACME_EMAIL=ops@example.com BEEHIVE_HOST=beehive.example.com caddy validate --config deploy/Caddyfile`，把 `validate` 换成 `run` 即启动；不要把真实邮箱写进仓库。上传上限 128MB，`flush_interval -1` 保持 WebSocket 与 MCP Streamable HTTP 不被缓冲。走反代时 BeeHive 只监听回环：`beehive.service` 与 `beehive.container` 已如此；`docker-compose.yml` 的 `8080:8080` 绑所有网卡，仅直连时使用，放到 Caddy 后面时改成 `127.0.0.1:8080:8080` 或由防火墙挡住 8080。对外域名不同源时把 `CORS_ORIGINS` 设为实际来源（非 development 环境拒绝 `*`）。
 
+共享账本的邀请 `share_url` 默认按本次请求的公开地址生成：反向代理部署优先使用 `X-Forwarded-Proto` 与 `X-Forwarded-Host`，否则使用请求自身的协议与 Host；因此域名只在反向代理配置，代理需把这两个头设成实际对外值（Caddy 的 `reverse_proxy` 默认会发送；自建 Nginx 需显式设置），BeeHive 不需要再填一份。没有反向代理且希望邀请链接固定使用主域名时，设置 `INVITE_SHARE_ORIGIN`；显式设置优先于请求地址。信任转发头的前提是 BeeHive 只经可信反向代理暴露，代理应覆盖客户端自带的同名头；不要把服务直接开放给不可信网络。
+
 ## 密钥与环境文件
 
 镜像默认 `APP_ENV=production`。JWT 密钥只保存在数据目录的 `.jwt_secret` 文件（容器内 `/data/.jwt_secret`，权限 `0600`）：首次启动由程序生成 32 字节随机密钥并写入，之后直接读取该文件，不通过环境变量传入，也无需用户手工生成或记忆。文件头部带有“请勿手动编辑”的说明；请连同数据卷一起备份，重启或重建容器只要复用同一个 `/data` 卷就会继续使用原密钥。删除或替换该文件会使已签发会话以及已保存的 2FA 密钥失效。

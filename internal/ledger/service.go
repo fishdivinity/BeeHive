@@ -33,8 +33,7 @@ const (
 	// MemberLimit 是单个共享账本的成员人数上限。
 	MemberLimit = 5
 
-	defaultShareOrigin = "https://count.beejz.com"
-	defaultAPIPrefix   = "/api/v1"
+	defaultAPIPrefix = "/api/v1"
 
 	metricInvitesCreated     = "beecount_shared_ledger_invites_created_total"
 	metricInvitesRevoked     = "beecount_shared_ledger_invites_revoked_total"
@@ -62,10 +61,9 @@ func httpError(status int, message string) *Error {
 	return &Error{Status: status, Message: message}
 }
 
-// Options 注入时钟、分享域名、API 前缀、邀请码生成器（测试可替换生成器覆盖碰撞分支）与指标注册表。
+// Options 注入时钟、API 前缀、邀请码生成器（测试可替换生成器覆盖碰撞分支）与指标注册表。
 type Options struct {
 	Now           func() time.Time
-	ShareOrigin   string
 	APIPrefix     string
 	CodeGenerator func() string
 	Metrics       *httpx.Metrics
@@ -77,7 +75,6 @@ type Options struct {
 type Service struct {
 	st            *store.Store
 	now           func() time.Time
-	shareOrigin   string
 	apiPrefix     string
 	codeGenerator func() string
 	metrics       *httpx.Metrics
@@ -91,10 +88,6 @@ func New(st *store.Store, opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	origin := strings.TrimSpace(opts.ShareOrigin)
-	if origin == "" {
-		origin = defaultShareOrigin
-	}
 	prefix := strings.TrimRight(strings.TrimSpace(opts.APIPrefix), "/")
 	if prefix == "" {
 		prefix = defaultAPIPrefix
@@ -106,7 +99,6 @@ func New(st *store.Store, opts Options) *Service {
 	return &Service{
 		st:            st,
 		now:           now,
-		shareOrigin:   origin,
 		apiPrefix:     prefix,
 		codeGenerator: gen,
 		metrics:       opts.Metrics,
@@ -191,10 +183,6 @@ func FormatInviteCode(code string) string {
 	return code
 }
 
-func (s *Service) shareURL(code string) string {
-	return strings.TrimRight(s.shareOrigin, "/") + "/invite/" + code
-}
-
 func formatTime(t time.Time) string { return httpx.FormatTime(t) }
 
 func formatOptionalTime(t *time.Time) *string {
@@ -236,8 +224,9 @@ type InviteCreated struct {
 	FormattedCode string `json:"formatted_code"`
 	TargetRole    string `json:"target_role"`
 	ExpiresAt     string `json:"expires_at"`
-	ShareURL      string `json:"share_url"`
-	CreatedAt     string `json:"created_at"`
+	// ShareURL 由 HTTP 层按本次请求的公开地址填充。
+	ShareURL  string `json:"share_url"`
+	CreatedAt string `json:"created_at"`
 }
 
 // InviteItem 是邀请码列表项。
@@ -248,7 +237,8 @@ type InviteItem struct {
 	ExpiresAt       string `json:"expires_at"`
 	CreatedAt       string `json:"created_at"`
 	InvitedByUserID string `json:"invited_by_user_id"`
-	ShareURL        string `json:"share_url"`
+	// ShareURL 由 HTTP 层按本次请求的公开地址填充。
+	ShareURL string `json:"share_url"`
 }
 
 // InvitePreview 是打开邀请链接时展示的账本与邀请信息。
@@ -330,7 +320,6 @@ func (s *Service) CreateInvite(ctx context.Context, callerID, ledgerExternal str
 			FormattedCode: FormatInviteCode(code),
 			TargetRole:    role,
 			ExpiresAt:     formatTime(expiresAt),
-			ShareURL:      s.shareURL(code),
 			CreatedAt:     formatTime(now),
 		}
 		return nil
@@ -363,7 +352,6 @@ func (s *Service) ListInvites(ctx context.Context, callerID, ledgerExternal stri
 				ExpiresAt:       formatTime(r.ExpiresAt),
 				CreatedAt:       formatTime(r.CreatedAt),
 				InvitedByUserID: r.InvitedBy,
-				ShareURL:        s.shareURL(r.Code),
 			})
 		}
 		return nil

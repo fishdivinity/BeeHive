@@ -198,6 +198,7 @@ func (s *Shared) createInvite(c fiber.Ctx) error {
 	if err != nil {
 		return s.sharedError(err)
 	}
+	created.ShareURL = inviteShareURL(c, s.auth.cfg.InviteShareOrigin, created.Code)
 	return httpx.JSON(c, http.StatusCreated, created)
 }
 
@@ -209,6 +210,9 @@ func (s *Shared) listInvites(c fiber.Ctx) error {
 	items, err := s.svc.ListInvites(c.Context(), userID, c.Params("ledger_external_id"))
 	if err != nil {
 		return s.sharedError(err)
+	}
+	for i := range items {
+		items[i].ShareURL = inviteShareURL(c, s.auth.cfg.InviteShareOrigin, items[i].Code)
 	}
 	return httpx.JSON(c, http.StatusOK, items)
 }

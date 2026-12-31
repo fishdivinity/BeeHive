@@ -57,9 +57,6 @@ func newSharedWith(a *Auth, hub *WSHub, opts ledger.Options) (*Shared, error) {
 	if opts.Now == nil {
 		opts.Now = a.now
 	}
-	if opts.ShareOrigin == "" && a.cfg != nil {
-		opts.ShareOrigin = a.cfg.InviteShareOrigin
-	}
 	if opts.APIPrefix == "" && a.cfg != nil {
 		opts.APIPrefix = a.cfg.APIPrefixOrDefault()
 	}

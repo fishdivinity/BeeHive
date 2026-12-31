@@ -129,6 +129,7 @@ systemd 用户单元样例在 `deploy/beehive.service`：用 `systemctl --user` 
 | `API_PREFIX` | `/api/v1` | 客户端把前缀拼在路径前面，改它等于改契约 |
 | `WEB_STATIC_DIR` | `/app/static` | 目录不存在时不注册 SPA 回退路由 |
 | `TZ` / `SCHEDULER_TIMEZONE` | 空 | 影响定时任务与无偏移时间的解析 |
+| `INVITE_SHARE_ORIGIN` | 空 | 邀请 `share_url` 的固定公开来源；空时按请求公开地址生成（优先反向代理的 `X-Forwarded-*`），反向代理部署无需设置 |
 | `LOG_LEVEL` | `info` | 可选 `debug` / `info` / `warn` / `error`（不区分大小写）；同时决定 stdout 与 Web 管理端日志面板（内存最近 1000 条，重启清空）的捕获级别 |
 | `REGISTRATION_ENABLED` | `false` | 关闭时注册接口返回 403 |
 | `ALLOW_APP_RW_SCOPES` | `true` | 关闭后读写端点只认 Web scope |
