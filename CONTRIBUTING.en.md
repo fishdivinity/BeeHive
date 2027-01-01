@@ -40,7 +40,7 @@ After adding a dependency, run `make licenses` and include the regenerated `THIR
 
 ## Commits
 
-- `dev` is the day-to-day integration branch; `main` only accepts merges from `dev` or `hotfix/*`.
+- `main` is the only long-lived branch; create short-lived branches for features and fixes, merge them back through a pull request, and delete them afterward.
 - Commit messages use `<type>: <one-line summary>`, with type one of `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `perf`.
 - One commit does one thing, so it can be reverted on its own.
 

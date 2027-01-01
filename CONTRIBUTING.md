@@ -40,7 +40,7 @@ services 只被 routers 调用
 
 ## 提交
 
-- `dev` 是日常集成分支；`main` 只接受来自 `dev` 或 `hotfix/*` 的合并。
+- 长期分支只有 `main`；功能与修复从 `main` 切短期分支，经 PR 合回后删除。
 - 提交信息用 `<type>: <一句话>`，type 取 `feat` `fix` `docs` `chore` `refactor` `test` `perf`。
 - 一个提交只做一件事，方便单独回退。
 
