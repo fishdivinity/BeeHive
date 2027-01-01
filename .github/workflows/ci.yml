@@ -23,6 +23,8 @@ jobs:
           cache: true
 
       - run: sh scripts/check-env.sh
+      # licensegen 会读取 go.mod 里的全部模块；普通 go test 不会下载仅在其它平台使用的间接依赖。
+      - run: go mod download
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       # 完整 -race 在 release.yml 的版本 tag 流程里执行；日常 CI 只跑普通测试。
