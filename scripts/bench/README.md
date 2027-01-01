@@ -1,21 +1,23 @@
 # 基准测试 harness（Python 与 Go 双实现性能对比）
 
+[简体中文](README.md) · [English](README.en.md)
+
 本目录是固定工作负载、固定种子与回环 HTTP 压测工具，用于在相同数据与配置下比较 Python 上游服务与 Go 实现的延迟与吞吐。工作负载、种子、并发/配额网格、统计公式、阈值与环境要求统一锁定在 `manifest.json`。
 
-`gate` 是要求双侧完整实测的严格 profile；`baseline_go`（仅 Go 单边基线）与 `smoke`（小数据集快速自检）不产生 100x 结论。任何报告在完成双侧完整实测且达到阈值前，`gate_claim_allowed` 恒为 `false`；单边基线或小数据集 smoke 不构成 100x 相对性能目标达标证据。
+`gate` 是要求双侧完整实测的严格 profile；`baseline_go` 与 `smoke` 都不会给出 100x 结论。报告里的 `gate_claim_allowed` 只有在 gate 双侧完整合规且达到阈值时才为 `true`。
 
-## 当前验证范围（2026-12-23）
+## 当前验证状态（2026-12-23）
 
 - 已在本机通过：`python scripts/bench/bench.py selftest` 与 `python -m unittest discover -s scripts/bench/tests`（26 项测试）、`python scripts/bench/bench.py --help`、`python -m py_compile`（harness 全部 Python 源文件）、`manifest.json` JSON 校验。
 - `python scripts/bench/bench.py probe` 退出码 `3`，如实报告本机未满足本地 `gate` 前置条件：Go `1.27.5` 可用且上游 `third_party/BeeCount-Cloud` 处于 `fbcd7d5`；系统 Python `3.13.17` 缺少 `fastapi/alembic/passlib/pyzipper/pyotp`；本机未生成 `python-requirements.lock.txt`；Docker 客户端存在但 daemon 未运行。
-- 未执行 Docker 镜像构建/容器运行，未执行完整 `gate` 双侧实测；本机结果不构成 100x 性能达标结论。
+- 未执行 Docker 镜像构建/容器运行，也未执行完整 `gate` 双侧实测。
 
 ## 依赖
 
 - Python 3：harness 本身只用标准库（可选的 `psutil` 仅用于资源采样补充）。
 - 本地 Python 被测服务：Python `3.12.x` + `third_party/BeeCount-Cloud/requirements.txt` 依赖（建议按下文脚本创建独立 venv），以及 `python-requirements.lock.txt`。
 - Go `1.27.5`：构建被测 Go 服务二进制。
-- Docker（可选）：`--python-runtime docker` 需要可用 daemon 与 `bench-python-upstream:fbcd7d5` 镜像；本机验证未运行 Docker。
+- Docker（可选）：`--python-runtime docker` 需要可用 daemon 与 `bench-python-upstream:fbcd7d5` 镜像。
 - 上游代码：`third_party/BeeCount-Cloud` HEAD 需匹配 `fbcd7d5`。
 - `rclone`、`sqlite3` CLI 仅做探测记录，不是 harness 运行必需；完整前置条件与排除项见 `manifest.json`。
 
@@ -122,8 +124,7 @@ python scripts/bench/bench.py run --profile gate --side both --build-go \
 `smoke_measured_non_gate`、`measured_gate_passed/failed` 等；`gate_claim_allowed` 仅在
 gate profile 双侧完整合规且通过时为 true。
 
-## 运行环境注意
+## 本地运行注意
 
-- 本机验证环境（2026-12-23）：Go `1.27.5` 可用；系统 Python `3.13.17` 缺 `fastapi/alembic/passlib/pyzipper/pyotp` 且无 requirements 锁；Docker CLI 存在但 daemon 未运行；上游 `third_party/BeeCount-Cloud` HEAD=`fbcd7d5`。因此本地 `probe` 如实 `blocked`（退出码 3），未运行 `gate`。
-- SQLite 临时目录：在 Windows 上若 Go 服务继承系统临时目录，WAL 增长到一定规模时曾出现 `unable to open database file (14)`；harness 对本地运行的服务统一设置 `TMPDIR/TMP/TEMP/SQLITE_TMPDIR=<run_dir>/tmp`；容器模式把 run 目录挂载到 `/bench/data`。
+- 在 Windows 上，如果 Go 服务继承系统临时目录，SQLite WAL 增长到一定规模时可能报 `unable to open database file (14)`；harness 对本地运行的服务统一设置 `TMPDIR/TMP/TEMP/SQLITE_TMPDIR=<run_dir>/tmp`；容器模式把 run 目录挂载到 `/bench/data`。
 - Go 服务传入不存在的 `WEB_STATIC_DIR` 以跳过 SPA 静态托管；两侧关闭备份/汇率外部代理/MCP 周期调度，仅保留六类被测路径（排除项见 manifest）。

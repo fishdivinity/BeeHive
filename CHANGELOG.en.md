@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 - 2027-01-01
 
 ### Added
 
@@ -13,6 +13,7 @@
 - Admin capabilities: user and device management, logs and health checks, data cleanup, RAG index status, sync failure records and debug snapshots.
 - MCP service: 55 tools (26 read / 29 write), 2 resources and 2 prompts, PAT-only authentication, call audit, recurring rules and inspectable/resumable operation state.
 - Self-hosting: single binary + SQLite + one data volume, a non-root container image with rclone, timezone data, a build-time fetched RAG document index and the upstream AGPL Web console static artifact; bare binaries still serve the Web console via `WEB_STATIC_DIR`.
+- Standalone native archives: Linux amd64/arm64, macOS amd64/arm64 and Windows amd64 bundles contain the same-version Web console and launch scripts; starting with no arguments in an interactive terminal offers port selection, opens the browser and shows the initial administrator credentials.
 - Migration from BeeCount Cloud: the standard image bundles `beecount-cloud-migrate`, supporting controlled offline migration, `--verify` checks, `--resume`, `--copy-assets` asset copying and `--reverse-export` for rollback; a one-shot Compose example and PowerShell/POSIX sh wrappers are included. The migrated database rolls forward to the current Go schema automatically at startup.
 - BeeCount Cloud 1.13.0 account and annual-review compatibility: accounts support an “exclude from total” preference (`excludeFromTotal`), annual reminders (`POST /api/v1/profile/annual-reminder`) and read-only annual story aggregation (`GET /api/v1/read/ledgers/{id}/annual-story`); shared ledgers hide account opening balances from non-owners and verify that referenced accounts and categories belong to the ledger owner; account types and asset/liability balance rules match upstream.
 - BeeCount Cloud 1.13.1 / BeeCount App 4.3.2 compatibility: profile fields now sync `github_community` (read-only GitHub token, community honours and preferences; WebSocket events never carry its contents); the bundled upstream Web console follows 1.13.1; Web AI adds model discovery, extended provider connectivity tests and thinking controls, plus the default-off `AI_DOMESTIC_ONLY` compliance switch.
@@ -20,6 +21,8 @@
 ### Changed
 
 - JSON encoding for database writes, backup metadata, uploaded snapshots and checksums now follows the Python version's semantics (number types, escaping and indentation).
+- The CLI uses GNU-style options: no arguments starts the server, with `--listen`, `-v`/`--version`, `--version-json` and `-h`/`--help`; only one running process may use a data directory at a time (`.beehive.lock`). `LOG_LEVEL` filters stdout and the Web admin memory log ring (default `info`).
+- Initial administrator setup supports `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`; when both are omitted, credentials are generated, written to `<DATA_DIR>/.initial_admin_password`, and printed to stdout once when the account is first created.
 - `/sync/full` uses an in-process snapshot cache: one entry per ledger, versioned by the maximum of the ledger cursor and the ledger owner's user-scope cursor, and invalidated after a successful restore commit.
 - The database schema moves to v14: v10 lets changes written by a restore omit the device field and record the real acting user, and adds transaction move receipts/retirements, user notification reads and migration bookkeeping tables; v12 adds the account “exclude from total” flag, v13 adds annual reminders and v14 adds a profile field for GitHub community sync; the ETL source is `0031_github_community`, the Cloud compatibility number is 1.13.1, `/version` recommends App 4.3.0, and the version compatibility constants are fixed product values that environment variables cannot override.
 

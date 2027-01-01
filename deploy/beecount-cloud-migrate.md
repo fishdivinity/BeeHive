@@ -1,5 +1,7 @@
 # 从 BeeCount Cloud 迁移
 
+[简体中文](beecount-cloud-migrate.md) · [English](beecount-cloud-migrate.en.md)
+
 > 迁移只支持 SQLite 源的 BeeCount Cloud 1.13.1（Alembic `0031_github_community`）。PostgreSQL 源的处理见下方「PostgreSQL 源」。
 
 标准 BeeHive 镜像同时包含：
@@ -71,7 +73,7 @@ docker volume ls --format '{{.Name}}'
 
 ```bash
 BEEHIVE_CLOUD_SOURCE_VOLUME=<旧数据卷名> \
-  -f deploy/docker-compose.yml \
+  docker compose -f deploy/docker-compose.yml \
   -f deploy/docker-compose.beecount-cloud-migrate.yml \
   run --rm beecount-cloud-migrate
 ```

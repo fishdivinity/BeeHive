@@ -6,13 +6,14 @@
 //
 //	check    标题格式、版本顺序、中英两份一致、归档链完整（make verify 里跑）
 //	archive  版本数超过保留量时，把最老的一组搬进归档文件
-//	notes    由 releases/X.Y.Z.md 生成 Release 正文，并把相对链接展开成绝对地址
+//	notes    由 releases/X.Y.Z.md 生成 Release 正文，并把相对链接展开成指向该版本的绝对地址
 package main
 
 import (
 	"flag"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,7 +30,7 @@ const (
 	zhArchivePath  = "CHANGELOG-archive.md"
 	enArchivePath  = "CHANGELOG-archive.en.md"
 	releasesDir    = "releases"
-	defaultKeep    = 8
+	defaultKeep    = 5
 	langZH         = "zh"
 	langEN         = "en"
 	unreleasedZH   = "未发布"
@@ -41,7 +42,8 @@ const (
 var (
 	releasedRE   = regexp.MustCompile(`^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?) - (\d{4}-\d{2}-\d{2})$`)
 	unreleasedRE = regexp.MustCompile(`^## (` + unreleasedZH + `|` + unreleasedEN + `)$`)
-	relLinkRE    = regexp.MustCompile(`\]\(\.\./([^)\s]+)\)`)
+	notesLinkRE  = regexp.MustCompile(`(!?\[[^\]]*\]\()([^)\s]+)(\))`)
+	absoluteRE   = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.-]*:|//|#)`)
 )
 
 func main() {
@@ -241,10 +243,11 @@ func runCheck(args []string) error {
 		}
 	}
 
-	fmt.Printf("更新日志一致：%d 个版本，中文与英文对得上\n", len(versions(roots[langZH])))
-	if n := len(versions(roots[langZH])); n > defaultKeep {
-		fmt.Printf("根文件已有 %d 个版本，超过保留量 %d：跑 make changelog-archive 拆出去\n", n, defaultKeep)
+	n := len(versions(roots[langZH]))
+	if n > defaultKeep {
+		return fmt.Errorf("根文件已有 %d 个版本，超过保留量 %d：运行 make changelog-archive 归档最旧的版本", n, defaultKeep)
 	}
+	fmt.Printf("更新日志一致：%d 个版本，中文与英文对得上\n", n)
 	return nil
 }
 
@@ -416,7 +419,6 @@ func runNotes(args []string) error {
 	fs := flag.NewFlagSet("notes", flag.ExitOnError)
 	version := fs.String("version", "", "版本标签，如 1.0.0")
 	repo := fs.String("repo", "", "owner/name，相对链接要展开成这个仓库的绝对地址")
-	ref := fs.String("ref", "", "链接指向的 ref，默认同版本")
 	dir := fs.String("dir", releasesDir, "发布说明目录")
 	log := fs.String("log", zhLogPath, "更新日志，用来确认这一版确实记了")
 	out := fs.String("out", "", "输出文件；留空打印到标准输出")
@@ -428,9 +430,6 @@ func runNotes(args []string) error {
 	}
 	if *repo == "" {
 		return fmt.Errorf("-repo 必填：Release 页没有文件路径，相对链接要换成绝对地址")
-	}
-	if *ref == "" {
-		*ref = *version
 	}
 
 	// 发布说明的「完整变更」指向更新日志，两边版本对不上就说明有人漏改了一份。
@@ -452,8 +451,11 @@ func runNotes(args []string) error {
 		return fmt.Errorf("读 %s：%w", src, err)
 	}
 
-	base := archiveRefBase + *repo + "/blob/" + *ref
-	body := relLinkRE.ReplaceAllString(string(raw), "]("+base+"/$1)")
+	// -dir 只决定从哪里读发布说明；链接按仓库里的 releases/<version>.md 解析。
+	body, err := expandReleaseLinks(string(raw), *repo, *version, path.Join(releasesDir, *version+".md"))
+	if err != nil {
+		return err
+	}
 	if *out == "" {
 		fmt.Print(body)
 		return nil
@@ -463,6 +465,55 @@ func runNotes(args []string) error {
 	}
 	fmt.Printf("已写出 %s（%d 字节）\n", *out, len(body))
 	return nil
+}
+
+// expandReleaseLinks 把发布说明里的相对链接展开成指向发布 tag 的绝对地址。
+// Release 页没有文件路径可供解析，仓库里的 ../CHANGELOG.md 到那里会变成死链；
+// 仓库内的源文件保留相对链接，发布出去的那份由这里改写。
+func expandReleaseLinks(source, repo, ref, notesPath string) (string, error) {
+	base := archiveRefBase + repo + "/blob/" + ref + "/"
+	dir := path.Dir(path.Clean(strings.ReplaceAll(notesPath, `\`, "/")))
+
+	var firstErr error
+	expanded := notesLinkRE.ReplaceAllStringFunc(source, func(match string) string {
+		if firstErr != nil {
+			return match
+		}
+		parts := notesLinkRE.FindStringSubmatch(match)
+		if len(parts) != 4 {
+			firstErr = fmt.Errorf("无法解析发布说明链接：%s", match)
+			return match
+		}
+		target := parts[2]
+		if absoluteRE.MatchString(target) {
+			return match
+		}
+		file, fragment, hasFragment := strings.Cut(target, "#")
+		resolved := path.Clean(path.Join(dir, file))
+		if resolved == ".." || strings.HasPrefix(resolved, "../") {
+			firstErr = fmt.Errorf("发布说明链接越出仓库：%s", target)
+			return match
+		}
+		suffix := ""
+		if hasFragment {
+			suffix = "#" + fragment
+		}
+		return parts[1] + base + resolved + suffix + parts[3]
+	})
+	if firstErr != nil {
+		return "", firstErr
+	}
+	for _, parts := range notesLinkRE.FindAllStringSubmatch(expanded, -1) {
+		if !absoluteRE.MatchString(parts[2]) {
+			return "", fmt.Errorf("发布说明仍有未展开的相对链接：%s", parts[2])
+		}
+	}
+	for _, kind := range []string{"blob", "tree"} {
+		if strings.Contains(expanded, archiveRefBase+repo+"/"+kind+"/main/") {
+			return "", fmt.Errorf("发布说明链接必须指向 %s，不能指向 main", ref)
+		}
+	}
+	return expanded, nil
 }
 
 func compareVersion(a, b string) int {

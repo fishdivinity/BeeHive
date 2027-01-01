@@ -1,8 +1,8 @@
 # 贡献约定
 
-欢迎提交 patch。所有约定都围绕一条底线：**BeeCount App 不用改**。
+[简体中文](CONTRIBUTING.md) · [English](CONTRIBUTING.en.md)
 
-改动前先跑一次 `make verify`（不含 lint），确认本机可以构建并通过测试。
+欢迎提交 patch。所有约定都围绕一条底线：**BeeCount App 不用改**。
 
 ## 代码怎么放
 
@@ -30,7 +30,7 @@ services 只被 routers 调用
 
 - 测试文件和实现放在同一目录（例如 `merge_test.go` 紧挨着 `merge.go`）；跨包的端到端测试用 `//go:build e2e` 隔离，默认不运行。
 - 修 bug 先补一条会失败的测试，再改实现。
-- 提交前运行 `make verify`：依次检查格式、vet、竞态、生成物、许可清单和仓库文本。
+- 提交前运行 `make verify`：依次检查格式、vet、竞态、生成物、许可清单和更新日志；它不包含 lint、漏洞扫描、覆盖率和 fuzz。
 
 ## 依赖
 

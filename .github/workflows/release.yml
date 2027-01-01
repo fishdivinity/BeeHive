@@ -50,7 +50,6 @@ jobs:
           go run ./cmd/changelog notes \
             -version "$GITHUB_REF_NAME" \
             -repo "$GITHUB_REPOSITORY" \
-            -ref "$GITHUB_REF_NAME" \
             -out "$RUNNER_TEMP/release-notes.md"
 
       - name: 测试

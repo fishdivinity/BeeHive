@@ -108,18 +108,18 @@ func TestArchiveMovesOldestAndKeepsChain(t *testing.T) {
 	writeFile(t, filepath.Join(dir, zhLogPath), logBody("# 更新日志", "未发布", zh.String()))
 	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "Unreleased", en.String()))
 
-	if err := runArchive([]string{"-dir", dir, "-keep", "8"}); err != nil {
+	if err := runArchive([]string{"-dir", dir}); err != nil {
 		t.Fatalf("归档失败：%v", err)
 	}
 
 	root := readFile(t, filepath.Join(dir, zhLogPath))
-	if strings.Contains(root, "1.1.0") || strings.Contains(root, "1.0.0") {
-		t.Fatal("最老的两个版本应当已从根文件移走")
+	if strings.Contains(root, "1.4.0") || strings.Contains(root, "1.0.0") {
+		t.Fatal("最老的五个版本应当已从根文件移走")
 	}
 	if !strings.Contains(root, "CHANGELOG-archive.md") {
 		t.Fatal("根文件末尾应当有归档链接")
 	}
-	if !strings.Contains(root, "1.2.0") {
+	if !strings.Contains(root, "1.5.0") {
 		t.Fatal("保留的版本不该被误删")
 	}
 
@@ -136,11 +136,28 @@ func TestArchiveMovesOldestAndKeepsChain(t *testing.T) {
 	}
 
 	// 再跑一次没有可搬的，不改文件。
-	if err := runArchive([]string{"-dir", dir, "-keep", "8"}); err != nil {
+	if err := runArchive([]string{"-dir", dir}); err != nil {
 		t.Fatalf("重复归档失败：%v", err)
 	}
 	if readFile(t, filepath.Join(dir, zhLogPath)) != root {
 		t.Fatal("没有可归档的版本时不该改根文件")
+	}
+}
+
+func TestCheckRejectsArchiveOverdue(t *testing.T) {
+	dir := t.TempDir()
+	versions := []string{"1.5.0", "1.4.0", "1.3.0", "1.2.0", "1.1.0", "1.0.0"}
+	var zh, en strings.Builder
+	for _, v := range versions {
+		zh.WriteString(versionBlock(v, "条目 "+v))
+		en.WriteString(versionBlock(v, "entry "+v))
+	}
+	writeFile(t, filepath.Join(dir, zhLogPath), logBody("# 更新日志", "", zh.String()))
+	writeFile(t, filepath.Join(dir, enLogPath), logBody("# Changelog", "", en.String()))
+
+	err := runCheck([]string{"-dir", dir})
+	if err == nil || !strings.Contains(err.Error(), "超过保留量 5") || !strings.Contains(err.Error(), "changelog-archive") {
+		t.Fatalf("超过保留量时应提示归档，得到 %v", err)
 	}
 }
 
@@ -182,6 +199,45 @@ func TestNotesExpandsRelativeLinks(t *testing.T) {
 	}
 	if strings.Contains(body, "](../") {
 		t.Fatal("不该残留相对链接")
+	}
+}
+
+func TestExpandReleaseLinks(t *testing.T) {
+	source := strings.Join([]string{
+		"见 [更新日志](../CHANGELOG.md#升级须知)、![架构图](../docs/架构图.png) 和 [本页](#这版做了什么)。",
+		"保留 [外部链接](https://example.com/a) 与 [协议相对链接](//example.com/b)。",
+	}, "\n")
+	got, err := expandReleaseLinks(source, "fishdivinity/BeeHive", "1.0.0", "releases/1.0.0.md")
+	if err != nil {
+		t.Fatalf("展开链接失败：%v", err)
+	}
+	for _, want := range []string{
+		"[更新日志](https://github.com/fishdivinity/BeeHive/blob/1.0.0/CHANGELOG.md#升级须知)",
+		"![架构图](https://github.com/fishdivinity/BeeHive/blob/1.0.0/docs/架构图.png)",
+		"[本页](#这版做了什么)",
+		"[外部链接](https://example.com/a)",
+		"[协议相对链接](//example.com/b)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("缺少 %s：\n%s", want, got)
+		}
+	}
+}
+
+func TestExpandReleaseLinksRejectsEscape(t *testing.T) {
+	_, err := expandReleaseLinks("[越界](../../secret.md)", "fishdivinity/BeeHive", "1.0.0", "releases/1.0.0.md")
+	if err == nil || !strings.Contains(err.Error(), "越出仓库") {
+		t.Fatalf("越出仓库的链接应失败，得到 %v", err)
+	}
+}
+
+func TestExpandReleaseLinksRejectsMain(t *testing.T) {
+	for _, kind := range []string{"blob", "tree"} {
+		source := "[旧地址](https://github.com/fishdivinity/BeeHive/" + kind + "/main/CHANGELOG.md)"
+		_, err := expandReleaseLinks(source, "fishdivinity/BeeHive", "1.0.0", "releases/1.0.0.md")
+		if err == nil || !strings.Contains(err.Error(), "不能指向 main") {
+			t.Fatalf("%s/main 应被拒绝，得到 %v", kind, err)
+		}
 	}
 }
 
