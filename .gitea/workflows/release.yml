@@ -1,8 +1,7 @@
 name: release
 
-# 只在 Gitea 的 tag 推送时运行，只创建或更新说明型 Release，不运行测试、不构建产物。
-# 优先用仓库 Secret RELEASE_TOKEN（名称不能以 GITEA_ 开头）；未配置时尝试内置 github.token。
-# 两种方式都需要仓库写权限。
+# 只在 Gitea 的 tag 推送时运行：只发布说明型 Release，不运行测试、不构建产物。
+# 需要先给 Gitea 注册 runner（Gitea 不提供托管 runner）；正文直接取 releases/<tag>.md。
 on:
   push:
     tags: ["[0-9]*.[0-9]*.[0-9]*"]
@@ -14,45 +13,11 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      # Gitea Runner 使用 v4；SHA-256 仓库的 GitHub Actions 使用 v7。
       - name: 取代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: 装 Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version: '1.27.5'
-          cache: false
-
-      - name: 校验版本标签与版本文件
-        run: |
-          tag="$GITHUB_REF_NAME"
-          if ! printf '%s\n' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$'; then
-            echo "版本标签必须为 MAJOR.MINOR.PATCH 或 MAJOR.MINOR.PATCH-alpha.N：$tag" >&2
-            exit 1
-          fi
-          expected="$(tr -d '\r\n' < internal/buildinfo/VERSION)"
-          if [ "$tag" != "$expected" ]; then
-            echo "版本标签 $tag 与 internal/buildinfo/VERSION 的 $expected 不一致" >&2
-            exit 1
-          fi
-
-      - name: 生成 Release 正文
-        run: |
-          go run ./cmd/changelog notes \
-            -version "$GITHUB_REF_NAME" \
-            -repo "$GITHUB_REPOSITORY" \
-            -ref "$GITHUB_REF_NAME" \
-            -out "$RUNNER_TEMP/release-notes.md"
-
       - name: 发布 Gitea Release
-        env:
-          GITEA_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          go run ./scripts/release/gitea_release \
-            -api "${{ github.api_url }}" \
-            -repo "$GITHUB_REPOSITORY" \
-            -tag "$GITHUB_REF_NAME" \
-            -commit "$GITHUB_SHA" \
-            -notes "$RUNNER_TEMP/release-notes.md"
+        uses: https://gitea.com/actions/gitea-release-action@5a83c90484ef4355121df5eb60558c8ce66e81ac # v1.3.7
+        with:
+          body_path: releases/${{ github.ref_name }}.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
