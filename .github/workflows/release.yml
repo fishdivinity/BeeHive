@@ -129,7 +129,8 @@ jobs:
             python: python3
             ext: tar.gz
           - target: macos-arm64
-            runner: macos-15
+            # GitHub 托管 macOS arm64 runner 容量不稳；在 Intel runner 交叉构建，发布不依赖 arm64 池。
+            runner: macos-15-intel
             python: python3
             ext: tar.gz
     runs-on: ${{ matrix.runner }}
@@ -162,7 +163,20 @@ jobs:
             --web-dir "$RUNNER_TEMP/web-static" \
             --out-dir "$RUNNER_TEMP/dist"
 
+      - name: 静态检查原生包（macOS arm64）
+        if: matrix.target == 'macos-arm64'
+        shell: bash
+        run: |
+          "${{ matrix.python }}" scripts/release/smoke_native.py \
+            --archive "$RUNNER_TEMP/dist/beehive-$VERSION-${{ matrix.target }}.${{ matrix.ext }}" \
+            --target "${{ matrix.target }}" \
+            --version "$VERSION" \
+            --commit "$COMMIT" \
+            --build-time "$BUILD_TIME" \
+            --static-only
+
       - name: 冒烟验证原生包
+        if: matrix.target != 'macos-arm64'
         shell: bash
         run: |
           "${{ matrix.python }}" scripts/release/smoke_native.py \

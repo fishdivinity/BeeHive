@@ -38,6 +38,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 OPENER = build_opener(ProxyHandler({}))
 TOP_LEVEL_DOCUMENTS = ("README.md", "LICENSE", "THIRD_PARTY_LICENSES.md")
+MACHO_CPU_TYPES = {"amd64": 0x01000007, "arm64": 0x0100000C}
 
 
 def check(condition: bool, message: str) -> None:
@@ -53,6 +54,14 @@ def extract_archive(archive: Path, extension: str, destination: Path) -> None:
     with tarfile.open(archive, "r:gz") as handle:
         kwargs = {"filter": "fully_trusted"} if hasattr(tarfile, "fully_trusted_filter") else {}
         handle.extractall(destination, **kwargs)
+
+
+def check_macho_architecture(binary: Path, goarch: str) -> None:
+    with binary.open("rb") as handle:
+        header = handle.read(8)
+    check(len(header) == 8 and header[:4] == b"\xcf\xfa\xed\xfe", f"不是 64 位小端 Mach-O：{binary.name}")
+    cpu_type = int.from_bytes(header[4:8], "little")
+    check(cpu_type == MACHO_CPU_TYPES[goarch], f"Mach-O 架构不符：{binary.name} 期望 {goarch}")
 
 
 def launcher_command(root: Path, *arguments: str) -> list[str]:
@@ -298,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--build-time", required=True)
+    parser.add_argument("--static-only", action="store_true", help="只做归档结构与二进制架构检查，不启动服务（用于 macOS 交叉构建）")
     args = parser.parse_args(argv)
 
     archive = Path(args.archive).resolve()
@@ -329,6 +339,15 @@ def main(argv: list[str] | None = None) -> int:
             for name in WEB_REQUIRED_FILES:
                 check((root / "web" / name).is_file(), f"归档的 Web 缺少 {name}")
             check(not list((root / "web").rglob("*.map")), "归档的 Web 含有 source map")
+            if args.static_only:
+                check(target_info["goos"] == "darwin", "--static-only 只用于 macOS 交叉构建归档")
+                check_macho_architecture(server_binary, target_info["goarch"])
+                check(
+                    os.access(root / target_info["launcher"], os.X_OK),
+                    f"启动脚本没有执行权限：{target_info['launcher']}",
+                )
+                print(f"静态检查通过：{archive.name}（目标 {args.target}；未运行二进制）")
+                return 0
             read_version(root, args.version, args.commit, args.build_time, args.target)
 
             port = free_port()
