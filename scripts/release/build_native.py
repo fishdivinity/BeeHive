@@ -20,6 +20,14 @@ from pathlib import Path
 
 from targets import TARGETS, WEB_REQUIRED_FILES
 
+# GitHub Windows runner 的重定向输出使用 cp1252；显式 UTF-8，避免中文提示触发编码错误。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except ValueError:
+            pass
+
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:-alpha\.\d+)?$")
 TOP_LEVEL_DOCUMENTS = ("README.md", "LICENSE", "THIRD_PARTY_LICENSES.md")
 EXECUTABLE_NAMES = {"beehive", "beehive.exe", "beehive.sh"}
