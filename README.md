@@ -82,7 +82,7 @@ pwsh -File scripts/run-local.ps1 -Lan -ResetData
    Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/auth/register -ContentType 'application/json' -Body $b
    ```
 
-这套局域网测试使用明文 HTTP，不要直接映射到公网；正式对外部署时用 `deploy/Caddyfile` 做 HTTPS 反向代理。
+这套局域网测试使用明文 HTTP，不要直接映射到公网；正式对外部署时按 `deploy/README.md` 选择 Caddy/Nginx/Apache 样例做 HTTPS 反向代理。
 
 ## 部署
 

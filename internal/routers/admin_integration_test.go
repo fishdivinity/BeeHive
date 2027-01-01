@@ -999,7 +999,7 @@ func TestAdminBackupsUploadListCreate(t *testing.T) {
 	}
 	dbArtifactID := body["id"].(string)
 	storedPath := env.scalarString(`SELECT storage_path FROM backup_artifacts WHERE id=?`, dbArtifactID)
-	wantPath := filepath.Join(env.cfg.BackupStorageDir, "EXT-BK", "db", dbArtifactID+"_na_me_.sqlite3")
+	wantPath := filepath.Join(env.cfg.BackupStorageDir, "l-bk", "db", dbArtifactID+"_na_me_.sqlite3")
 	if storedPath != wantPath {
 		t.Fatalf("stored path = %q want %q", storedPath, wantPath)
 	}

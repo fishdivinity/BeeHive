@@ -79,6 +79,36 @@ func (s *Service) backupRoot() (string, error) {
 	return root, nil
 }
 
+// backupUploadDir 返回备份根内由服务端账本内部 ID 与产物类型组成的目录。
+// 客户端 external_id 不参与磁盘路径；内部 ID 若不能作为单段目录，或清理后
+// 越出备份根，返回错误，调用方不得再创建目录。
+func backupUploadDir(root, ledgerInternalID, kind string) (string, error) {
+	if ledgerInternalID == "" || ledgerInternalID == "." || ledgerInternalID == ".." ||
+		strings.ContainsAny(ledgerInternalID, `/\`) || strings.ContainsRune(ledgerInternalID, 0) ||
+		filepath.IsAbs(ledgerInternalID) || filepath.VolumeName(ledgerInternalID) != "" {
+		return "", errors.New("invalid backup ledger directory")
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	absRoot = filepath.Clean(absRoot)
+	target := filepath.Clean(filepath.Join(absRoot, ledgerInternalID, kind))
+	rel, err := filepath.Rel(absRoot, target)
+	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("backup path outside storage root")
+	}
+	rootPrefix := absRoot
+	if !strings.HasSuffix(rootPrefix, string(filepath.Separator)) {
+		rootPrefix += string(filepath.Separator)
+	}
+	if !strings.HasPrefix(target, rootPrefix) {
+		return "", errors.New("backup path outside storage root")
+	}
+	return filepath.Join(filepath.Clean(root), ledgerInternalID, kind), nil
+}
+
 type ledgerRow struct {
 	ID         string
 	UserID     string
@@ -200,7 +230,10 @@ func (s *Service) UploadDB(ctx context.Context, actor *store.User, ledgerExterna
 	if err != nil {
 		return nil, s.internalErr("upload db root", err)
 	}
-	targetDir := filepath.Join(root, ledger.ExternalID, "db")
+	targetDir, err := backupUploadDir(root, ledger.ID, "db")
+	if err != nil {
+		return nil, s.internalErr("upload db dir", err)
+	}
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return nil, s.internalErr("upload db dir", err)
 	}
@@ -372,7 +405,10 @@ func (s *Service) UploadSnapshot(ctx context.Context, actor *store.User, ledgerI
 	if err != nil {
 		return nil, s.internalErr("upload snapshot root", err)
 	}
-	targetDir := filepath.Join(root, ledger.ExternalID, "snapshot")
+	targetDir, err := backupUploadDir(root, ledger.ID, "snapshot")
+	if err != nil {
+		return nil, s.internalErr("upload snapshot dir", err)
+	}
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return nil, s.internalErr("upload snapshot dir", err)
 	}

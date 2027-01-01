@@ -8,12 +8,18 @@
 | `beehive.service` | 裸二进制 + `systemd --user` | `%h/.local/bin/beehive --listen 127.0.0.1:8080`，`StateDirectory=beehive` |
 | `beehive.container` + `beehive-data.volume` | 无根 Podman Quadlet + `systemd --user` | 生成 `beehive.service`，发布 `127.0.0.1:8080`，命名卷挂 `/data` |
 | `Caddyfile` | 公网入口/TLS 反代 | Caddy 终结 HTTPS 并反代 `127.0.0.1:8080` |
+| `nginx.conf` | 宿主 Nginx 反代 | 站点片段，转发到 `127.0.0.1:8080`，域名与证书需自行替换 |
+| `apache.conf` | 宿主 Apache 2.4.47+ 反代 | VirtualHost 片段，转发到 `127.0.0.1:8080`，域名与证书需自行替换 |
 
 从旧 BeeCount Cloud 数据卷迁移到新的 BeeHive 数据卷见 [beecount-cloud-migrate.md](beecount-cloud-migrate.md)。
 
-`Caddyfile` 读取 `ACME_EMAIL`（必填，未设置时 `email` 无参数、Caddyfile 解析失败）与 `BEEHIVE_HOST`（默认 `beehive.example.com`）。启动或校验时显式传入两者，例如 `ACME_EMAIL=ops@example.com BEEHIVE_HOST=beehive.example.com caddy validate --config deploy/Caddyfile`，把 `validate` 换成 `run` 即启动；不要把真实邮箱写进仓库。上传上限 128MB，`flush_interval -1` 保持 WebSocket 与 MCP Streamable HTTP 不被缓冲。走反代时 BeeHive 只监听回环：`beehive.service` 与 `beehive.container` 已如此；`docker-compose.yml` 的 `8080:8080` 绑所有网卡，仅直连时使用，放到 Caddy 后面时改成 `127.0.0.1:8080:8080` 或由防火墙挡住 8080。对外域名不同源时把 `CORS_ORIGINS` 设为实际来源（非 development 环境拒绝 `*`）。
+`Caddyfile` 读取 `ACME_EMAIL`（必填，未设置时 `email` 无参数、Caddyfile 解析失败）与 `BEEHIVE_HOST`（默认 `beehive.example.com`）。启动或校验时显式传入两者，例如 `ACME_EMAIL=ops@example.com BEEHIVE_HOST=beehive.example.com caddy validate --config deploy/Caddyfile`，把 `validate` 换成 `run` 即启动；不要把真实邮箱写进仓库。上传上限 128MB，`flush_interval -1` 保持 WebSocket 与 MCP Streamable HTTP 不被缓冲。走反代时建议让 BeeHive 只监听回环：`beehive.service` 直接监听宿主回环；`beehive.container` 的 `PublishPort=127.0.0.1:8080:8080` 只限制宿主监听地址，端口转发进容器后 BeeHive 看到的对端不保证是回环；`docker-compose.yml` 的 `8080:8080` 绑所有网卡，仅直连时使用，放到 Caddy 后面时改成 `127.0.0.1:8080:8080` 或由防火墙挡住 8080。监听地址和客户端 IP 还原是两件事，见下段。对外域名不同源时把 `CORS_ORIGINS` 设为实际来源（非 development 环境拒绝 `*`）。
 
 共享账本的邀请 `share_url` 默认按本次请求的公开地址生成：反向代理部署优先使用 `X-Forwarded-Proto` 与 `X-Forwarded-Host`，否则使用请求自身的协议与 Host；因此域名只在反向代理配置，代理需把这两个头设成实际对外值（Caddy 的 `reverse_proxy` 默认会发送；自建 Nginx 需显式设置），BeeHive 不需要再填一份。没有反向代理且希望邀请链接固定使用主域名时，设置 `INVITE_SHARE_ORIGIN`；显式设置优先于请求地址。信任转发头的前提是 BeeHive 只经可信反向代理暴露，代理应覆盖客户端自带的同名头；不要把服务直接开放给不可信网络。
+
+客户端 IP 仅在 BeeHive 实际看到的 TCP 对端是回环地址时从 `X-Forwarded-For` 还原（校验为合法 IP，并从右向左跳过可信代理）；只有宿主进程直连宿主上的反向代理（例如裸二进制 `beehive.service` + 宿主 Nginx/Caddy）满足这个条件。代理必须把真实客户端地址追加或覆盖到该头，不能原样透传客户端输入。反代位于容器网络（如 Nginx 容器经 `beehive:8080` 访问 BeeHive 容器）时，对端是容器地址；宿主端口转发进容器时对端也不保证为回环。这些情况下 1.0.0 不会还原客户端 IP，认证/邀请限流与设备审计按代理地址计；显式可信代理白名单尚未在 1.0.0 提供。
+
+`nginx.conf` 与 `apache.conf` 是上述宿主回环反代的站点片段，都指向 `127.0.0.1:8080`，并设置 WebSocket、流式响应、128 MiB 请求体与转发头。Nginx 片段放在 `http {}` 的 `conf.d` 之类 include 位置；Apache 片段需要 Apache 2.4.47+，并启用 `mod_ssl`、`mod_proxy`、`mod_proxy_http`、`mod_headers`、`mod_alias`。两者都要先替换示例域名与 `/etc/beehive/certs/` 下的证书，并分别用 `nginx -t` / `apachectl configtest` 校验。把 upstream 改成容器网络中的 `beehive:8080` 或其他主机时，反代仍可工作，但客户端 IP 的还原条件与上段相同。
 
 ## 密钥与环境文件
 

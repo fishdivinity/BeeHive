@@ -26,9 +26,12 @@ const (
 
 // 拒绝 reason 的稳定字符串。它们会出现在 conflict_samples 与逐项回执中。
 const (
-	ReasonMissingLedger             = "missing_ledger"
-	ReasonLedgerUnavailable         = "ledger_unavailable"
-	ReasonLedgerOwnerRequired       = "ledger_owner_required"
+	ReasonMissingLedger       = "missing_ledger"
+	ReasonLedgerUnavailable   = "ledger_unavailable"
+	ReasonLedgerOwnerRequired = "ledger_owner_required"
+	// ReasonViewerWriteForbidden 表示 viewer 或未知角色写入共享账本的账本域实体；
+	// 逐项拒绝，不落事件、投影或回执，也不触发广播。
+	ReasonViewerWriteForbidden      = "viewer_write_forbidden"
 	ReasonOperationIdentityMismatch = "operation_identity_mismatch"
 	ReasonTransactionMoved          = "transaction_moved"
 	ReasonRestoreVersionMismatch    = "restore_version_mismatch"

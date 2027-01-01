@@ -347,6 +347,79 @@ func TestRealWALSourcePositive(t *testing.T) {
 	}
 }
 
+func TestRunCopiesAndVerifiesFromBackupSnapshot(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	src := filepath.Join(root, "wal-src.db")
+	copyFile(t, fixturePath(t), src)
+	dsn := "file:" + filepath.ToSlash(src) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(ctx, `PRAGMA wal_autocheckpoint=0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_logs(id,user_id,ledger_id,action,metadata_json,created_at)
+		VALUES (99,'u1','l1','before_snapshot','{}','2026-02-02 00:00:00.000000')`); err != nil {
+		t.Fatal(err)
+	}
+	assetsDir, backupsDir := fixtureAssets(t)
+	to := filepath.Join(root, "go.db")
+	backupOut := filepath.Join(root, "src-snapshot.db")
+	injected := false
+	var injectErr error
+	res, err := Run(ctx, Options{
+		From: src, To: to, Verify: true, SourceRunningOK: true, BackupOut: backupOut,
+		AttachmentDir: assetsDir, BackupDir: backupsDir,
+		Logf: func(format string, args ...any) {
+			if injected || !strings.HasPrefix(fmt.Sprintf(format, args...), "源库备份完成：") {
+				return
+			}
+			injected = true
+			writer, oerr := sql.Open("sqlite", "file:"+filepath.ToSlash(src)+"?_pragma=busy_timeout(5000)")
+			if oerr != nil {
+				injectErr = oerr
+				return
+			}
+			defer func() { _ = writer.Close() }()
+			_, injectErr = writer.ExecContext(ctx, `INSERT INTO audit_logs(id,user_id,ledger_id,action,metadata_json,created_at)
+				VALUES (100,'u1','l1','after_snapshot','{}','2026-02-02 00:00:01.000000')`)
+		},
+	})
+	if err != nil || res == nil || !res.OK || res.Verify == nil || !res.Verify.OK {
+		t.Fatalf("snapshot migration failed: err=%v res=%+v", err, res)
+	}
+	if !injected || injectErr != nil {
+		t.Fatalf("注入快照后的源库写入失败: injected=%v err=%v", injected, injectErr)
+	}
+	for _, path := range []string{to, backupOut} {
+		odb, err := OpenReadOnly(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var before, after int
+		if err := odb.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_logs WHERE id=99`).Scan(&before); err != nil {
+			_ = odb.Close()
+			t.Fatal(err)
+		}
+		if err := odb.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_logs WHERE id=100`).Scan(&after); err != nil {
+			_ = odb.Close()
+			t.Fatal(err)
+		}
+		_ = odb.Close()
+		if before != 1 || after != 0 {
+			t.Fatalf("%s 应等于备份快照而非快照后的活库: before=%d after=%d", path, before, after)
+		}
+	}
+	var liveAfter int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_logs WHERE id=100`).Scan(&liveAfter); err != nil || liveAfter != 1 {
+		t.Fatalf("源库应保留快照后的写入: count=%d err=%v", liveAfter, err)
+	}
+}
+
 func TestBackupExclusionETLTables(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

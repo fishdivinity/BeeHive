@@ -9,6 +9,7 @@ Documentation=https://github.com/fishdivinity/BeeHive
 Image=localhost/beehive:latest
 ContainerName=beehive
 PublishPort=127.0.0.1:8080:8080
+# PublishPort 只限制宿主监听地址；流量转发进容器后 BeeHive 看到的对端不保证为回环，客户端 IP 还原条件见 README。
 Environment=DATA_DIR=/data
 Environment=WEB_STATIC_DIR=/app/static
 Environment=TZ=Asia/Shanghai

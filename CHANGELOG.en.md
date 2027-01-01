@@ -28,10 +28,15 @@
 - Restored sync changes are now visible on every device when filtering by device, and carry the acting user instead of an empty operator field.
 - Shared-ledger owners' user-scope changes are no longer hidden by a stale `/sync/full` cache entry, and the cache is invalidated after a restore.
 - JSON number types no longer turn from integers into floats on round trips, and affected file bytes now match the Python version.
+- Shared-ledger viewer members can no longer write transactions, budgets or other ledger data through sync push; ledger-scoped writes accept owner/editor only, and viewer changes are rejected per item without changing projections or change records.
+- Authentication and invitation rate limits no longer collapse onto one client IP behind a reverse proxy, and recorded device IPs are accurate: the client IP is restored from a validated `X-Forwarded-For` chain only when the peer is a local loopback proxy.
+- Migrations run with `--source-running-ok` no longer copy tables from a moving live source; table copying and in-run verification both read the same source snapshot created by `VACUUM INTO`.
+- Backup artifact upload no longer derives its directory from a client-chosen ledger ID; artifacts are stored under the server-generated internal ledger ID and checked to remain inside the backup root.
 
 ### Upgrade
 
 - Upgrading from the Python version needs a maintenance window: stop the old service and all writers, run the one-time offline migration and verification, and keep the source database and source assets read-only as the rollback anchor. Back up the source database and assets before upgrading.
+- Client IP restoration through a reverse proxy applies only when the proxy connects from a local loopback address; proxies in a container network or on a separate host currently fall back to the proxy IP for rate limits and device audit, so check the deployment topology before upgrading.
 - Migration accepts only a source already upgraded on official BeeCount Cloud 1.13.1 to Alembic `0031_github_community`; earlier versions have no backward compatibility and cannot migrate directly. Upgrade to 1.13.1 with official Cloud and stop the source first.
 - Migration supports only SQLite sources: PostgreSQL connection strings, data directories, and dumps are detected and rejected. Do not switch DATABASE_URL to SQLite directly (that does not move data); for single-user instances, migrating through BeeCount App mobile sync is an alternative (not applicable to multi-user setups, shared ledgers, or data that exists only on the old server); see the migration guide.
 - After writes have started, prefer rolling back with `--reverse-export --verify` and the old image against the Python-schema database; review and accept the loss report (`change_log.created_at` and other items cannot be restored losslessly). If the loss is not acceptable, only the pre-switch backup can be restored, discarding writes made after the switch.

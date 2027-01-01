@@ -249,6 +249,14 @@ func (e *Engine) processChange(ctx context.Context, tx *sql.Tx, userID, deviceID
 			out.rejected = true
 			return out, nil
 		}
+		// 账本域实体统一按成员角色鉴权：viewer 与未知角色严格只读，逐项拒绝且不落回执。
+		// 放在 owner-only 规则之后以保留 ledger/ledger_snapshot 的既有 reason；
+		// 放在回执重放和任何写入之前，避免历史回执或拒绝项产生副作用。
+		if !store.CanWriteLedgerRole(ledger.Role) {
+			out.result.Reason = ReasonViewerWriteForbidden
+			out.rejected = true
+			return out, nil
+		}
 	}
 
 	var (

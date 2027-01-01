@@ -488,6 +488,16 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	res.BackupPath, res.BackupSHA256 = backupPath, backupSum
 	opts.logf("源库备份完成：%s sha256=%s", backupPath, backupSum)
+	// 后续复制与校验都读 VACUUM INTO 的同一快照。源服务可能在预检后继续写入；
+	// 逐表/逐批读活库会混入不同提交时点，而长时间持有读事务会固定 WAL、阻碍 checkpoint。
+	if err := src.Close(); err != nil {
+		return setErr(fmt.Errorf("关闭源库连接：%w", err))
+	}
+	snapshotSrc, err := OpenReadOnly(backupPath)
+	if err != nil {
+		return setErr(fmt.Errorf("打开源库快照：%w", err))
+	}
+	defer func() { _ = snapshotSrc.Close() }()
 
 	tmpPath := absTo + ".etl-tmp"
 	resumed := false
@@ -524,7 +534,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	tables := make([]TableResult, 0, len(CopyOrder))
 	for _, name := range CopyOrder {
 		spec, _ := SpecByName(name)
-		tr, err := copyTable(ctx, src, dst, spec, opts, resumed)
+		tr, err := copyTable(ctx, snapshotSrc, dst, spec, opts, resumed)
 		if err != nil {
 			return setErr(fmt.Errorf("复制表 %s 失败：%w", name, err))
 		}
@@ -562,7 +572,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			verifyAttachmentDir, verifyBackupDir = assetLayout.TargetAttachmentDir, assetLayout.TargetBackupDir
 			verifyMaps = layoutRootMaps(assetLayout)
 		}
-		rep, verr := Verify(ctx, absFrom, tmpPath, VerifyOptions{
+		rep, verr := Verify(ctx, backupPath, tmpPath, VerifyOptions{
 			AttachmentDir: verifyAttachmentDir, BackupDir: verifyBackupDir,
 			Sample: opts.Sample, AllowUncheckedAssets: opts.AllowUncheckedAssets,
 			AssetRootMaps: verifyMaps, Logf: opts.Logf,

@@ -1,4 +1,5 @@
-# 反代样例：TLS 由 Caddy 终结，BeeHive 只监听回环。
+# 反代样例：TLS 由 Caddy 终结，BeeHive 进程监听宿主回环 127.0.0.1:8080。
+# 客户端 IP 还原要求 BeeHive 实际看到的对端是回环；容器端口转发或容器网络中的反代见 README。
 # ACME_EMAIL 必填（未设置时 email 为空，Caddyfile 解析失败）；BEEHIVE_HOST 默认 beehive.example.com。
 # 直接跑：ACME_EMAIL=ops@example.com BEEHIVE_HOST=beehive.example.com caddy run --config deploy/Caddyfile
 {

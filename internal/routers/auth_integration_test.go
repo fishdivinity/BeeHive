@@ -37,7 +37,9 @@ func newAuthTestEnv(t *testing.T, mutate func(*config.Config), opts func(*AuthOp
 	return newAuthTestEnvImpl(t, mutate, opts, false)
 }
 
-// newProxyAuthTestEnv 用 X-Forwarded-For 模拟不同客户端 IP；生产默认不信任该头。
+// newProxyAuthTestEnv 用 X-Forwarded-For 模拟不同客户端 IP。app.Test 的连接对端固定为
+// 0.0.0.0，无法走生产只信任回环的配置，因此这里单独信任该对端并校验 IP；
+// 生产配置的 client IP 行为由 client_ip_test.go 覆盖。
 func newProxyAuthTestEnv(t *testing.T, mutate func(*config.Config), opts func(*AuthOptions)) *authTestEnv {
 	t.Helper()
 	return newAuthTestEnvImpl(t, mutate, opts, true)
@@ -90,10 +92,11 @@ func newAuthTestEnvImpl(t *testing.T, mutate func(*config.Config), opts func(*Au
 		}
 	} else {
 		app = fiber.New(fiber.Config{
-			AppName:      cfg.AppName,
-			ErrorHandler: httpx.ErrorHandler,
-			ProxyHeader:  "X-Forwarded-For",
-			TrustProxy:   true,
+			AppName:            cfg.AppName,
+			ErrorHandler:       httpx.ErrorHandler,
+			ProxyHeader:        "X-Forwarded-For",
+			TrustProxy:         true,
+			EnableIPValidation: true,
 			TrustProxyConfig: fiber.TrustProxyConfig{
 				Proxies: []string{"0.0.0.0"},
 			},

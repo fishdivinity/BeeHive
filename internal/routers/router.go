@@ -108,15 +108,7 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 	if deps.MaxHeaderCount <= 0 {
 		deps.MaxHeaderCount = transport.MaxHeaderCount
 	}
-	app := fiber.New(fiber.Config{
-		AppName:        cfg.AppName,
-		ErrorHandler:   backupUploadErrorHandler(cfg.APIPrefixOrDefault()),
-		BodyLimit:      policy.MaxBodyBytes(),
-		ReadTimeout:    transport.ReadTimeout,
-		WriteTimeout:   transport.WriteTimeout,
-		IdleTimeout:    transport.IdleTimeout,
-		ReadBufferSize: transport.MaxHeaderBytes,
-	})
+	app := fiber.New(fiberConfig(cfg, policy, transport))
 	httpx.Install(app, deps)
 
 	authSvc := opts.Auth
@@ -384,6 +376,27 @@ func Build(opts Options) (*fiber.App, *Registrar, error) {
 		})
 	}
 	return app, registrar, nil
+}
+
+// fiberConfig 组装 Fiber 应用配置。只信任本机回环代理的 X-Forwarded-For：
+// 同机反向代理的 TCP 对端是回环地址，私网直连或其它对端不能伪造客户端来源。
+// 必须开启 IP 校验，否则 Fiber 即使确认代理可信也会把整条 XFF 原样当作客户端 IP。
+func fiberConfig(cfg *config.Config, policy *httpx.RouteLimitPolicy, transport httpx.TransportConfig) fiber.Config {
+	return fiber.Config{
+		AppName:        cfg.AppName,
+		ErrorHandler:   backupUploadErrorHandler(cfg.APIPrefixOrDefault()),
+		BodyLimit:      policy.MaxBodyBytes(),
+		ReadTimeout:    transport.ReadTimeout,
+		WriteTimeout:   transport.WriteTimeout,
+		IdleTimeout:    transport.IdleTimeout,
+		ReadBufferSize: transport.MaxHeaderBytes,
+		TrustProxy:     true,
+		ProxyHeader:    fiber.HeaderXForwardedFor,
+		TrustProxyConfig: fiber.TrustProxyConfig{
+			Loopback: true,
+		},
+		EnableIPValidation: true,
+	}
 }
 
 // transportConfigFor 把 Config 中非空的传输限额覆盖到 httpx 的环境/默认值上。
