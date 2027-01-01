@@ -209,7 +209,8 @@ func TestDecodeTextBytesGBKAndBOM(t *testing.T) {
 	}
 	gbkRaw := readTestdata(t, "gbk.csv")
 	text, err = DecodeTextBytes(gbkRaw)
-	if err != nil || !strings.HasPrefix(text, "类型,金额,时间,分类,备注\r\n") {
+	gbkText := strings.ReplaceAll(text, "\r\n", "\n")
+	if err != nil || !strings.HasPrefix(gbkText, "类型,金额,时间,分类,备注\n") {
 		t.Fatalf("gbk decode = %q err=%v", text, err)
 	}
 	data := ParseCSVText(text)

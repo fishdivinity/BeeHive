@@ -25,7 +25,8 @@ jobs:
       - run: sh scripts/check-env.sh
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race -timeout 30m ./...
+      # 完整 -race 在 release.yml 的版本 tag 流程里执行；日常 CI 只跑普通测试。
+      - run: go test -timeout 30m ./...
       - run: go run ./cmd/contractgen gen -check -spec internal/contract/spec/contract.json -out internal/contract
       - run: go run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
       - run: go run ./cmd/changelog check
