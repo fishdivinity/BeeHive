@@ -1,20 +1,24 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
+  # 只在 PR 合并进 main 后运行；普通 push 和未合并关闭的 PR 不执行 job。
   pull_request:
     branches: [main]
+    types: [closed]
 
 permissions:
   contents: read
 
 jobs:
   test:
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
       # SHA-256 仓库需要 checkout v7（固定到 commit，升级由人工/Dependabot 改 SHA）。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # 合并事件检出的必须是 PR 合并后的 main 提交，而不是 PR 合并测试引用。
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -27,23 +31,24 @@ jobs:
       - run: go mod download
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      # 完整 -race 在 release.yml 的版本 tag 流程里执行；日常 CI 只跑普通测试。
+      # 完整 -race 在 release.yml 的版本 tag 流程里执行；合并后的 CI 只跑普通测试。
       - run: go test -timeout 30m ./...
       - run: go run ./cmd/contractgen gen -check -spec internal/contract/spec/contract.json -out internal/contract
       - run: go run ./cmd/licensegen -check -out THIRD_PARTY_LICENSES.md
       - run: go run ./cmd/changelog check
 
   quality:
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     env:
-      # PR 比较 base 提交，push 比较推送前的提交；scripts/qa/run_lint.sh 还有分支回退。
+      # 以 PR 的 base 提交为比较基线；完整历史已检出，可解析该提交。
       LINT_BASE: ${{ github.event.pull_request.base.sha }}
-      LINT_PUSH_BEFORE: ${{ github.event.before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # 需要完整历史来解析推送前提交与 PR 比较基线。
+          # 需要完整历史来解析 PR 的 base 提交。
           fetch-depth: 0
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
